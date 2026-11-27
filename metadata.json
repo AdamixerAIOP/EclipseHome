@@ -1,0 +1,6 @@
+{
+  "name": "EclipseHome",
+  "description": "Smart home dashboard with live sensor monitoring, automation rules, one-tap routines, Gemini AI device assistant, offline Room cache, and online/SMS Emergency SOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

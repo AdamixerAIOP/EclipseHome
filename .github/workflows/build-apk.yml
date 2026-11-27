@@ -1,0 +1,115 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apks:
+    name: Build Debug & Release APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Decode debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
+            echo "Decoded debug.keystore for debugConfig signing."
+          else
+            echo "::warning::debug.keystore.base64 not found; generating fallback debug.keystore"
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Configure release signing keystore
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_DEST="${{ github.workspace }}/my-upload-key.jks"
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            printf '%s' "$UPLOAD_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_DEST"
+            echo "KEYSTORE_PATH=$KEYSTORE_DEST" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "RELEASE_SIGNING_MODE=Repository Upload Keystore (GitHub Secrets)" >> "$GITHUB_ENV"
+          else
+            CI_PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_DEST" \
+              -storetype PKCS12 \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$CI_PASS" \
+              -keypass "$CI_PASS" \
+              -dname "CN=EclipseHome CI, O=EclipseHome, C=US"
+            echo "KEYSTORE_PATH=$KEYSTORE_DEST" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
+            echo "RELEASE_SIGNING_MODE=Temporary CI Keystore (add secrets to sign with your own upload key)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Debug & Release APKs
+        run: gradle :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: eclipsehome-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: eclipsehome-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Write build summary
+        if: always()
+        run: |
+          {
+            echo "### EclipseHome APK Build"
+            echo ""
+            echo "- **Debug APK Artifact**: \`eclipsehome-debug-apk\` (signed with project \`debug.keystore\`)"
+            echo "- **Release APK Artifact**: \`eclipsehome-release-apk\`"
+            echo "- **Release Signing Mode**: ${RELEASE_SIGNING_MODE:-Not set}"
+            echo ""
+            echo "Download the APK files from the **Artifacts** section of this workflow run."
+            echo 'To sign Release APKs with your own upload keystore, configure `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions**.'
+          } >> "$GITHUB_STEP_SUMMARY"

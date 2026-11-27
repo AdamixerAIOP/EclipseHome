@@ -1,0 +1,747 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.CapturedLocation
+import com.example.core.ConnectivityObserver
+import com.example.core.LanDeviceClient
+import com.example.data.local.CacheMetaEntity
+import com.example.data.model.AdminContact
+import com.example.data.model.AdminInvitation
+import com.example.data.model.AutomationRule
+import com.example.data.model.DeliveryChannel
+import com.example.data.model.DeviceType
+import com.example.data.model.EmergencyAlert
+import com.example.data.model.HomeRoutine
+import com.example.data.model.HomeSensor
+import com.example.data.model.Household
+import com.example.data.model.InvitationStatus
+import com.example.data.model.RuleOperator
+import com.example.data.model.SmartDevice
+import com.example.data.model.UiState
+import com.example.data.remote.InviteAdminOutcome
+import com.example.data.remote.SmartHomeRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SmartHomeViewModel(
+    private val repository: SmartHomeRepository,
+    private val connectivityObserver: ConnectivityObserver,
+    private val currentUserId: String,
+    private val currentUserEmail: String,
+    private val currentUserName: String,
+    private val isDeviceOnlyMode: Boolean = currentUserId == SmartHomeRepository.GUEST_USER_ID
+) : ViewModel() {
+
+    val isOnline: StateFlow<Boolean> = connectivityObserver.isOnline
+
+    private val _viewCachedOffline = MutableStateFlow(false)
+    val viewCachedOffline: StateFlow<Boolean> = _viewCachedOffline.asStateFlow()
+
+    private val _householdState = MutableStateFlow<UiState<Household>>(UiState.Loading)
+    val householdState: StateFlow<UiState<Household>> = _householdState.asStateFlow()
+
+    private val _feedbackMessage = MutableStateFlow<String?>(null)
+    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _selectedRoom = MutableStateFlow("All Rooms")
+    val selectedRoom: StateFlow<String> = _selectedRoom.asStateFlow()
+
+    private val _lanStatusByDeviceId = MutableStateFlow<Map<String, String>>(emptyMap())
+    val lanStatusByDeviceId: StateFlow<Map<String, String>> = _lanStatusByDeviceId.asStateFlow()
+
+    private val _isCheckingInviteAccount = MutableStateFlow(false)
+    val isCheckingInviteAccount: StateFlow<Boolean> = _isCheckingInviteAccount.asStateFlow()
+
+    private val _adminInviteEmailError = MutableStateFlow<String?>(null)
+    val adminInviteEmailError: StateFlow<String?> = _adminInviteEmailError.asStateFlow()
+
+    private val _adminInviteSuccessTick = MutableStateFlow(0)
+    val adminInviteSuccessTick: StateFlow<Int> = _adminInviteSuccessTick.asStateFlow()
+
+    private val _pendingEmailDispatch = MutableStateFlow<AdminInvitation?>(null)
+    val pendingEmailDispatch: StateFlow<AdminInvitation?> = _pendingEmailDispatch.asStateFlow()
+
+    private val _deepLinkInvitation = MutableStateFlow<AdminInvitation?>(null)
+    private val _isRespondingToInvite = MutableStateFlow(false)
+    val isRespondingToInvite: StateFlow<Boolean> = _isRespondingToInvite.asStateFlow()
+
+    val cacheMeta: StateFlow<CacheMetaEntity?> = repository.observeCacheMeta(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val cachedDevices: StateFlow<List<SmartDevice>> = repository.observeCachedDevices(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val cachedSensors: StateFlow<List<HomeSensor>> = repository.observeCachedSensors(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val cachedRoutines: StateFlow<List<HomeRoutine>> = repository.observeCachedRoutines(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val cachedRules: StateFlow<List<AutomationRule>> = repository.observeCachedRules(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val cachedAdmins: StateFlow<List<AdminContact>> = repository.observeCachedAdmins(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val cachedAlerts: StateFlow<List<EmergencyAlert>> = repository.observeCachedAlerts(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val activeHouseholdId: Flow<String?> = _householdState.map { state ->
+        (state as? UiState.Success)?.data?.id
+    }
+
+    val devicesState: StateFlow<UiState<List<SmartDevice>>> = activeHouseholdId
+        .flatMapLatest { hId ->
+            if (hId.isNullOrBlank()) flowOf(UiState.Loading)
+            else repository.observeDevices(hId, currentUserId)
+                .map<List<SmartDevice>, UiState<List<SmartDevice>>> { UiState.Success(it) }
+                .catch { emit(unwrapFirestoreError("devices", it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val sensorsState: StateFlow<UiState<List<HomeSensor>>> = activeHouseholdId
+        .flatMapLatest { hId ->
+            if (hId.isNullOrBlank()) flowOf(UiState.Loading)
+            else repository.observeSensors(hId, currentUserId)
+                .map<List<HomeSensor>, UiState<List<HomeSensor>>> { UiState.Success(it) }
+                .catch { emit(unwrapFirestoreError("sensors", it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val routinesState: StateFlow<UiState<List<HomeRoutine>>> = activeHouseholdId
+        .flatMapLatest { hId ->
+            if (hId.isNullOrBlank()) flowOf(UiState.Loading)
+            else repository.observeRoutines(hId, currentUserId)
+                .map<List<HomeRoutine>, UiState<List<HomeRoutine>>> { UiState.Success(it) }
+                .catch { emit(unwrapFirestoreError("routines", it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val rulesState: StateFlow<UiState<List<AutomationRule>>> = activeHouseholdId
+        .flatMapLatest { hId ->
+            if (hId.isNullOrBlank()) flowOf(UiState.Loading)
+            else repository.observeRules(hId, currentUserId)
+                .map<List<AutomationRule>, UiState<List<AutomationRule>>> { UiState.Success(it) }
+                .catch { emit(unwrapFirestoreError("rules", it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val adminsState: StateFlow<UiState<List<AdminContact>>> = activeHouseholdId
+        .flatMapLatest { hId ->
+            if (hId.isNullOrBlank()) flowOf(UiState.Loading)
+            else repository.observeAdmins(hId, currentUserId)
+                .map<List<AdminContact>, UiState<List<AdminContact>>> { UiState.Success(it) }
+                .catch { emit(unwrapFirestoreError("admins", it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val alertsState: StateFlow<UiState<List<EmergencyAlert>>> = activeHouseholdId
+        .flatMapLatest { hId ->
+            if (hId.isNullOrBlank()) flowOf(UiState.Loading)
+            else repository.observeAlerts(hId, currentUserId)
+                .map<List<EmergencyAlert>, UiState<List<EmergencyAlert>>> { UiState.Success(it) }
+                .catch { emit(unwrapFirestoreError("alerts", it)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    // Resolved lists (live when online & loaded, cached Room fallback when offline/loading)
+    val effectiveDevices: StateFlow<List<SmartDevice>> =
+        combine(devicesState, cachedDevices) { live, cached ->
+            (live as? UiState.Success)?.data ?: cached
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val effectiveSensors: StateFlow<List<HomeSensor>> =
+        combine(sensorsState, cachedSensors) { live, cached ->
+            (live as? UiState.Success)?.data ?: cached
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val effectiveRoutines: StateFlow<List<HomeRoutine>> =
+        combine(routinesState, cachedRoutines) { live, cached ->
+            (live as? UiState.Success)?.data ?: cached
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val effectiveRules: StateFlow<List<AutomationRule>> =
+        combine(rulesState, cachedRules) { live, cached ->
+            (live as? UiState.Success)?.data ?: cached
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val effectiveAdmins: StateFlow<List<AdminContact>> =
+        combine(adminsState, cachedAdmins) { live, cached ->
+            (live as? UiState.Success)?.data ?: cached
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val effectiveAlerts: StateFlow<List<EmergencyAlert>> =
+        combine(alertsState, cachedAlerts) { live, cached ->
+            (live as? UiState.Success)?.data ?: cached
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val outgoingInvitations: StateFlow<List<AdminInvitation>> =
+        if (isDeviceOnlyMode) MutableStateFlow(emptyList())
+        else repository.observeOutgoingInvitations(currentUserId)
+            .catch { error ->
+                unwrapFirestoreError<List<AdminInvitation>>("outgoingInvitations", error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val incomingInvitations: StateFlow<List<AdminInvitation>> =
+        if (isDeviceOnlyMode) MutableStateFlow(emptyList())
+        else repository.observeIncomingInvitations(currentUserId)
+            .catch { error ->
+                unwrapFirestoreError<List<AdminInvitation>>("incomingInvitations", error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val refusedInvitationPopup: StateFlow<AdminInvitation?> = outgoingInvitations
+        .map { list ->
+            list.firstOrNull {
+                it.parsedStatus == InvitationStatus.REFUSED && !it.refusalSeenByInviter
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val activeIncomingInvitation: StateFlow<AdminInvitation?> =
+        combine(_deepLinkInvitation, incomingInvitations) { deepLink, live ->
+            deepLink ?: live.firstOrNull()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    init {
+        bootstrapHousehold()
+        viewModelScope.launch {
+            isOnline.collect { online ->
+                if (!isDeviceOnlyMode && currentUserEmail.isNotBlank()) {
+                    repository.upsertUserDirectoryPresence(
+                        uid = currentUserId,
+                        email = currentUserEmail,
+                        displayName = currentUserName,
+                        online = online
+                    )
+                }
+                if (online) {
+                    _viewCachedOffline.value = false
+                    if (_householdState.value is UiState.Error) {
+                        bootstrapHousehold()
+                    }
+                }
+            }
+        }
+        if (!isDeviceOnlyMode && currentUserEmail.isNotBlank()) {
+            viewModelScope.launch {
+                while (true) {
+                    delay(90_000L)
+                    if (isOnline.value) {
+                        repository.upsertUserDirectoryPresence(
+                            uid = currentUserId,
+                            email = currentUserEmail,
+                            displayName = currentUserName,
+                            online = true
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                outgoingInvitations.collect { invites ->
+                    val accepted = invites.any { it.parsedStatus == InvitationStatus.ACCEPTED }
+                    val household = currentHousehold()
+                    if (accepted && household != null && household.ownerUid == currentUserId && household.memberUids.size > 1) {
+                        repository.syncMemberUidsToHouseholdDocs(household)
+                    }
+                }
+            }
+        }
+    }
+
+    fun bootstrapHousehold() {
+        viewModelScope.launch {
+            _householdState.value = UiState.Loading
+            val res = repository.ensureHouseholdInitialized(
+                uid = currentUserId,
+                email = currentUserEmail,
+                displayName = currentUserName
+            )
+            _householdState.value = res.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.localizedMessage ?: "Failed to load household") }
+            )
+        }
+    }
+
+    fun retryConnection(): Boolean {
+        val connected = connectivityObserver.refreshConnectivity()
+        if (connected && _householdState.value !is UiState.Success) {
+            bootstrapHousehold()
+        }
+        return connected
+    }
+
+    fun setViewCachedOffline(enabled: Boolean) {
+        _viewCachedOffline.value = enabled
+    }
+
+    fun selectRoom(room: String) {
+        _selectedRoom.value = room
+    }
+
+    fun clearFeedback() {
+        _feedbackMessage.value = null
+    }
+
+    fun currentHousehold(): Household? = (_householdState.value as? UiState.Success)?.data
+
+    fun toggleDevice(device: SmartDevice) {
+        val hId = currentHousehold()?.id ?: return
+        val newPower = !device.powerOn
+        viewModelScope.launch {
+            val res = repository.updateDeviceState(hId, device, newPower, device.numericValue)
+            res.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
+            }
+            if (res.isSuccess) {
+                dispatchLanCommandIfLinked(device, newPower, device.numericValue, device.parsedTools)
+            }
+        }
+    }
+
+    fun setDeviceNumericValue(device: SmartDevice, value: Long) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.updateDeviceState(hId, device, device.powerOn, value)
+            res.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Could not adjust ${device.name}"
+            }
+            if (res.isSuccess) {
+                dispatchLanCommandIfLinked(device, device.powerOn, value, device.parsedTools)
+            }
+        }
+    }
+
+    fun updateDeviceTools(
+        device: SmartDevice,
+        powerOn: Boolean,
+        numericValue: Long,
+        updatedTools: Map<String, String>
+    ) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.updateDeviceState(hId, device, powerOn, numericValue, updatedTools)
+            res.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
+            }
+            if (res.isSuccess) {
+                dispatchLanCommandIfLinked(device, powerOn, numericValue, updatedTools)
+            }
+        }
+    }
+
+    fun testDeviceLan(device: SmartDevice) {
+        if (!device.isIpLinked) return
+        viewModelScope.launch {
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Probing ${device.endpointLabel}…")
+            val probe = LanDeviceClient.testReachability(device.ipAddress, device.ipPort)
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to probe.statusLabel)
+        }
+    }
+
+    private fun dispatchLanCommandIfLinked(
+        device: SmartDevice,
+        powerOn: Boolean,
+        numericValue: Long,
+        tools: Map<String, String>
+    ) {
+        if (!device.isIpLinked) return
+        viewModelScope.launch {
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Sending LAN HTTP…")
+            val cmdRes = LanDeviceClient.sendDeviceCommand(
+                ip = device.ipAddress,
+                port = device.ipPort,
+                deviceName = device.name,
+                deviceType = device.parsedType,
+                powerOn = powerOn,
+                numericValue = numericValue,
+                tools = tools
+            )
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to cmdRes.statusLabel)
+        }
+    }
+
+    fun linkBluetoothOrManualDevice(
+        name: String,
+        room: String,
+        type: DeviceType,
+        bluetoothAddress: String,
+        connectionKind: String,
+        ipAddress: String = "",
+        ipPort: Int = 80,
+        ensureSensorEntry: Boolean = false
+    ) {
+        val household = currentHousehold() ?: return
+        viewModelScope.launch {
+            val res = repository.linkSmartDevice(
+                householdId = household.id,
+                memberUids = household.memberUids,
+                name = name,
+                room = room,
+                type = type,
+                bluetoothAddress = bluetoothAddress,
+                connectionKind = connectionKind,
+                ipAddress = ipAddress,
+                ipPort = ipPort,
+                ensureSensorEntry = ensureSensorEntry
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = {
+                    if (ipAddress.isNotBlank()) {
+                        "$name (${type.label}) linked to $room • $ipAddress:$ipPort"
+                    } else {
+                        "$name (${type.label}) linked to $room"
+                    }
+                },
+                onFailure = { it.localizedMessage ?: "Failed to link device" }
+            )
+        }
+    }
+
+    fun removeDevice(device: SmartDevice) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.removeDevice(hId, device.id)
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "${device.name} unlinked" },
+                onFailure = { it.localizedMessage ?: "Failed to unlink device" }
+            )
+        }
+    }
+
+    fun addDevice(name: String, room: String, type: DeviceType) {
+        linkBluetoothOrManualDevice(
+            name = name,
+            room = room,
+            type = type,
+            bluetoothAddress = "",
+            connectionKind = "MANUAL"
+        )
+    }
+
+    fun createRoutine(
+        name: String,
+        subtitle: String,
+        actionsSummary: String,
+        actionSpecs: List<com.example.data.model.RoutineActionSpec>
+    ) {
+        val household = currentHousehold() ?: return
+        viewModelScope.launch {
+            val res = repository.createRoutine(
+                householdId = household.id,
+                memberUids = household.memberUids,
+                name = name,
+                subtitle = subtitle,
+                actionsSummary = actionsSummary,
+                actionSpecs = actionSpecs
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "Routine '$name' created" },
+                onFailure = { it.localizedMessage ?: "Failed to create routine" }
+            )
+        }
+    }
+
+    fun runRoutine(routine: HomeRoutine) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.runRoutine(hId, routine, effectiveDevices.value)
+            _feedbackMessage.value = res.fold(
+                onSuccess = { count -> "Routine '${routine.name}' ran ($count devices updated)" },
+                onFailure = { it.localizedMessage ?: "Failed to run routine" }
+            )
+        }
+    }
+
+    fun updateSensorReading(sensor: HomeSensor, newReading: Double) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.updateSensorReading(
+                householdId = hId,
+                sensor = sensor,
+                newReading = newReading,
+                rules = effectiveRules.value,
+                devices = effectiveDevices.value
+            )
+            res.onSuccess { triggered ->
+                if (triggered.isNotEmpty()) {
+                    _feedbackMessage.value = "Automation triggered: ${triggered.joinToString(", ")}"
+                }
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Failed to update sensor"
+            }
+        }
+    }
+
+    fun toggleRule(rule: AutomationRule) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.toggleRuleEnabled(hId, rule.id, !rule.enabled)
+            res.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Failed to toggle rule"
+            }
+        }
+    }
+
+    fun createRule(
+        name: String,
+        sensor: HomeSensor,
+        operator: RuleOperator,
+        threshold: Double,
+        device: SmartDevice,
+        targetPowerOn: Boolean,
+        targetValue: Long
+    ) {
+        val household = currentHousehold() ?: return
+        viewModelScope.launch {
+            val res = repository.createAutomationRule(
+                householdId = household.id,
+                memberUids = household.memberUids,
+                name = name,
+                sensor = sensor,
+                operator = operator,
+                threshold = threshold,
+                device = device,
+                targetPowerOn = targetPowerOn,
+                targetValue = targetValue
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "Rule '$name' created" },
+                onFailure = { it.localizedMessage ?: "Failed to create rule" }
+            )
+        }
+    }
+
+    fun clearAdminInviteEmailError() {
+        _adminInviteEmailError.value = null
+    }
+
+    fun consumePendingEmailDispatch() {
+        _pendingEmailDispatch.value = null
+    }
+
+    suspend fun markOfflineBeforeSignOut() {
+        if (!isDeviceOnlyMode && currentUserEmail.isNotBlank()) {
+            repository.upsertUserDirectoryPresence(
+                uid = currentUserId,
+                email = currentUserEmail,
+                displayName = currentUserName,
+                online = false
+            )
+        }
+    }
+
+    fun openInvitationFromDeepLink(inviteId: String) {
+        if (isDeviceOnlyMode || inviteId.isBlank()) return
+        viewModelScope.launch {
+            val res = repository.fetchInvitationById(inviteId)
+            res.fold(
+                onSuccess = { invite ->
+                    when {
+                        invite == null -> _feedbackMessage.value = "Invitation link not found or expired."
+                        invite.inviteeUid != currentUserId &&
+                            invite.inviteeEmail.lowercase() != currentUserEmail.trim().lowercase() ->
+                            _feedbackMessage.value = "This invitation belongs to ${invite.inviteeEmail}."
+                        invite.parsedStatus == InvitationStatus.ACCEPTED ->
+                            _feedbackMessage.value = "You already accepted this admin invitation."
+                        invite.parsedStatus == InvitationStatus.REFUSED ->
+                            _feedbackMessage.value = "You previously declined this admin invitation."
+                        else -> _deepLinkInvitation.value = invite
+                    }
+                },
+                onFailure = {
+                    _feedbackMessage.value = it.localizedMessage ?: "Could not open invitation link."
+                }
+            )
+        }
+    }
+
+    fun respondToIncomingInvitation(invitation: AdminInvitation, accept: Boolean) {
+        if (_isRespondingToInvite.value) return
+        viewModelScope.launch {
+            _isRespondingToInvite.value = true
+            try {
+                val res = repository.respondToInvitation(invitation, accept)
+                res.fold(
+                    onSuccess = { joinedHousehold ->
+                        if (_deepLinkInvitation.value?.id == invitation.id) {
+                            _deepLinkInvitation.value = null
+                        }
+                        if (accept && joinedHousehold != null) {
+                            _householdState.value = UiState.Success(joinedHousehold)
+                            _feedbackMessage.value = "Joined ${joinedHousehold.name} as admin!"
+                        } else if (!accept) {
+                            _feedbackMessage.value = "Admin invitation declined."
+                        }
+                    },
+                    onFailure = {
+                        _feedbackMessage.value = it.localizedMessage ?: "Could not respond to invitation."
+                    }
+                )
+            } finally {
+                _isRespondingToInvite.value = false
+            }
+        }
+    }
+
+    fun dismissRefusedInvitationPopup(invitation: AdminInvitation) {
+        viewModelScope.launch {
+            repository.acknowledgeRefusedInvitation(invitation.id)
+        }
+    }
+
+    fun addAdminContact(displayName: String, email: String, phone: String, roleLabel: String) {
+        val household = currentHousehold() ?: return
+        if (isDeviceOnlyMode) {
+            _feedbackMessage.value = "Sign in with Google to verify and invite an admin."
+            return
+        }
+        viewModelScope.launch {
+            _isCheckingInviteAccount.value = true
+            _adminInviteEmailError.value = null
+            try {
+                val res = repository.sendAdminInvitation(
+                    household = household,
+                    inviterEmail = currentUserEmail,
+                    inviterName = currentUserName,
+                    displayName = displayName,
+                    inviteeEmail = email,
+                    phone = phone,
+                    roleLabel = roleLabel
+                )
+                res.fold(
+                    onSuccess = { outcome ->
+                        when (outcome) {
+                            is InviteAdminOutcome.AccountNotFound -> {
+                                _adminInviteEmailError.value = "The account doesn't exist"
+                            }
+                            is InviteAdminOutcome.SelfInviteNotAllowed -> {
+                                _adminInviteEmailError.value = "You cannot invite your own account"
+                            }
+                            is InviteAdminOutcome.AlreadyAdmin -> {
+                                _adminInviteSuccessTick.value += 1
+                                _feedbackMessage.value = "This Google account is already a household admin."
+                            }
+                            is InviteAdminOutcome.SentInApp -> {
+                                _adminInviteSuccessTick.value += 1
+                                _feedbackMessage.value =
+                                    "${outcome.invitation.inviteeEmail} is online — invitation prompt sent in-app!"
+                            }
+                            is InviteAdminOutcome.NeedsEmailDispatch -> {
+                                _adminInviteSuccessTick.value += 1
+                                _pendingEmailDispatch.value = outcome.invitation
+                                _feedbackMessage.value =
+                                    "${outcome.invitation.inviteeEmail} is offline — sending email invitation..."
+                            }
+                        }
+                    },
+                    onFailure = {
+                        _feedbackMessage.value = it.localizedMessage ?: "Failed to verify admin account"
+                    }
+                )
+            } finally {
+                _isCheckingInviteAccount.value = false
+            }
+        }
+    }
+
+    fun removeAdmin(admin: AdminContact) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.removeAdminContact(hId, admin.id)
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "${admin.displayName} removed from admins" },
+                onFailure = { it.localizedMessage ?: "Failed to remove admin" }
+            )
+        }
+    }
+
+    fun broadcastOnlineSos(
+        location: CapturedLocation?,
+        customMessage: String,
+        channel: DeliveryChannel = DeliveryChannel.IN_APP
+    ) {
+        val household = currentHousehold() ?: run {
+            _feedbackMessage.value = "Household not synced yet; use Offline SMS."
+            return
+        }
+        val effectiveChannel = if (isDeviceOnlyMode) DeliveryChannel.SMS else channel
+        viewModelScope.launch {
+            val res = repository.sendEmergencyAlert(
+                household = household,
+                senderName = currentUserName.ifBlank { if (isDeviceOnlyMode) "Guest User" else "Home Member" },
+                senderEmail = currentUserEmail,
+                latitude = location?.latitude ?: 0.0,
+                longitude = location?.longitude ?: 0.0,
+                accuracyMeters = location?.accuracyMeters ?: 0.0,
+                message = customMessage.ifBlank { "Emergency SOS alert triggered!" },
+                channel = effectiveChannel
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = {
+                    if (isDeviceOnlyMode) {
+                        "Emergency SOS SMS logged locally!"
+                    } else {
+                        "Emergency SOS alert shared with online admins!"
+                    }
+                },
+                onFailure = { it.localizedMessage ?: "Failed to send SOS alert" }
+            )
+        }
+    }
+
+    fun acknowledgeAlert(alert: EmergencyAlert) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            val res = repository.acknowledgeAlert(
+                householdId = hId,
+                alertId = alert.id,
+                acknowledgedByName = currentUserName.ifBlank { currentUserEmail.ifBlank { "Admin" } }
+            )
+            res.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Failed to acknowledge alert"
+            }
+        }
+    }
+
+    suspend fun resolveAdminPhonesOfflineSafe(): List<String> {
+        val livePhones = effectiveAdmins.value.map { it.phone }.filter { it.isNotBlank() }
+        if (livePhones.isNotEmpty()) return livePhones.distinct()
+        return repository.getCachedAdminPhonesOnce(currentUserId).distinct()
+    }
+
+    private fun <T> unwrapFirestoreError(label: String, error: Throwable): UiState<T> {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing $label", rootError)
+        return UiState.Error(rootError.message ?: "Failed to observe $label")
+    }
+
+    private companion object {
+        const val TAG = "SmartHomeVM"
+    }
+}

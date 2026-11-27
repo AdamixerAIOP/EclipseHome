@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer eclipse ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,24A30,30 0 1,1 53.99,24Z"
+        android:strokeWidth="4.5"
+        android:strokeColor="#FFA855F7" />
+    <!-- Eclipse crescent highlight -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31,36A28,28 0 0,1 74,34"
+        android:strokeWidth="3.2"
+        android:strokeColor="#FFE9D5FF"
+        android:strokeLineCap="round" />
+    <!-- Bold smart home silhouette inside safe zone -->
+    <path
+        android:fillColor="#FFF5F3FF"
+        android:pathData="M54,37L36,51V70C36,71.66 37.34,73 39,73H69C70.66,73 72,71.66 72,70V51L54,37Z" />
+    <!-- Inner telemetry core dot -->
+    <path
+        android:fillColor="#FF22D3EE"
+        android:pathData="M54,52A5.5,5.5 0 1,1 53.99,52Z" />
+    <path
+        android:fillColor="#FF7C3AED"
+        android:pathData="M49,64H59V73H49Z" />
+</vector>

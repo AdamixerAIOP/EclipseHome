@@ -1,0 +1,217 @@
+{
+  "entities": {
+    "Household": {
+      "title": "Household",
+      "description": "Shared smart home workspace owned by an authenticated user with authorized co-admin members.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the household owner." },
+        "name": { "type": "string", "description": "Display name of the smart home." },
+        "memberUids": { "type": "array", "description": "Authorized member UIDs (max 10)." },
+        "adminEmails": { "type": "array", "description": "Authorized admin email addresses (max 10)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["ownerUid", "name", "memberUids", "adminEmails", "createdAt", "updatedAt"]
+    },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Privacy-preserving account existence and online presence record keyed by lowercase email SHA-256 hash.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the registered user." },
+        "emailHash": { "type": "string", "description": "Lowercase hex SHA-256 digest of the normalized Google account email." },
+        "displayName": { "type": "string", "description": "Display name shown on invitations." },
+        "online": { "type": "boolean", "description": "Whether this account is currently active online in EclipseHome." },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the latest presence heartbeat." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["uid", "emailHash", "displayName", "online", "lastSeenAt", "createdAt", "updatedAt"]
+    },
+    "AdminInvitation": {
+      "title": "AdminInvitation",
+      "description": "Verifiable admin invitation delivered in-app when online or via email deep link when offline.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string" },
+        "householdName": { "type": "string" },
+        "inviterUid": { "type": "string" },
+        "inviterEmail": { "type": "string" },
+        "inviterName": { "type": "string" },
+        "inviteeUid": { "type": "string" },
+        "inviteeEmail": { "type": "string" },
+        "inviteeName": { "type": "string" },
+        "inviteePhone": { "type": "string" },
+        "roleLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REFUSED"] },
+        "deliveryMode": { "type": "string", "enum": ["IN_APP", "EMAIL_LINK"] },
+        "refusalSeenByInviter": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["householdId", "householdName", "inviterUid", "inviterEmail", "inviterName", "inviteeUid", "inviteeEmail", "inviteeName", "inviteePhone", "roleLabel", "status", "deliveryMode", "refusalSeenByInviter", "createdAt", "updatedAt"]
+    },
+    "SmartDevice": {
+      "title": "SmartDevice",
+      "description": "Controllable smart home device discovered via Bluetooth or manual link with tailored appliance tools.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "room": { "type": "string" },
+        "deviceType": { "type": "string", "enum": ["LIGHT", "THERMOSTAT", "LOCK", "PLUG", "CAMERA", "TV", "AIR_CONDITIONER", "SPEAKER", "FAN_PURIFIER", "SENSOR_HUB"] },
+        "powerOn": { "type": "boolean" },
+        "numericValue": { "type": "integer" },
+        "unit": { "type": "string" },
+        "statusText": { "type": "string" },
+        "bluetoothAddress": { "type": "string" },
+        "connectionKind": { "type": "string", "enum": ["BLUETOOTH", "MANUAL"] },
+        "ipAddress": { "type": "string" },
+        "ipPort": { "type": "integer" },
+        "toolsStateJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "name", "room", "deviceType", "powerOn", "numericValue", "unit", "statusText", "createdAt", "updatedAt"]
+    },
+    "HomeSensor": {
+      "title": "HomeSensor",
+      "description": "Real-time environmental or security sensor telemetry record.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "room": { "type": "string" },
+        "sensorType": { "type": "string", "enum": ["TEMPERATURE", "HUMIDITY", "AIR_QUALITY", "MOTION", "DOOR_CONTACT"] },
+        "readingValue": { "type": "number" },
+        "unit": { "type": "string" },
+        "alertLevel": { "type": "string", "enum": ["NORMAL", "ELEVATED", "CRITICAL"] },
+        "historyPoints": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "name", "room", "sensorType", "readingValue", "unit", "alertLevel", "historyPoints", "createdAt", "updatedAt"]
+    },
+    "HomeRoutine": {
+      "title": "HomeRoutine",
+      "description": "One-tap smart home routine executing a batch of device state changes.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "actionsSummary": { "type": "string" },
+        "actionSpecs": { "type": "array" },
+        "lastRunAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "name", "subtitle", "iconKey", "pinned", "actionsSummary", "actionSpecs", "createdAt", "updatedAt"]
+    },
+    "AutomationRule": {
+      "title": "AutomationRule",
+      "description": "IF-THEN automation rule triggered by sensor threshold conditions.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "triggerSensorId": { "type": "string" },
+        "triggerSensorName": { "type": "string" },
+        "operator": { "type": "string", "enum": ["GREATER_THAN", "LESS_THAN", "EQUALS"] },
+        "threshold": { "type": "number" },
+        "actionDeviceId": { "type": "string" },
+        "actionDeviceName": { "type": "string" },
+        "targetPowerOn": { "type": "boolean" },
+        "targetValue": { "type": "integer" },
+        "lastTriggeredAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "name", "enabled", "triggerSensorId", "triggerSensorName", "operator", "threshold", "actionDeviceId", "actionDeviceName", "targetPowerOn", "targetValue", "createdAt", "updatedAt"]
+    },
+    "AdminContact": {
+      "title": "AdminContact",
+      "description": "Household administrator contact invited by email with optional phone for offline SMS SOS (PII isolated to household members).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "roleLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "displayName", "email", "phone", "roleLabel", "createdAt", "updatedAt"]
+    },
+    "EmergencyAlert": {
+      "title": "EmergencyAlert",
+      "description": "Emergency SOS location alert shared with household admins.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderEmail": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "message": { "type": "string" },
+        "deliveryChannel": { "type": "string", "enum": ["IN_APP", "SMS"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "ACKNOWLEDGED"] },
+        "acknowledgedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "memberUids", "senderUid", "senderName", "senderEmail", "latitude", "longitude", "accuracyMeters", "message", "deliveryChannel", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/userDirectory/{emailHash}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "Hashed email lookup directory for verifying registered EclipseHome Google accounts and online presence."
+    },
+    "/adminInvitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvitation" },
+      "description": "Admin invitation workflow documents connecting inviters and invitees across in-app and offline email deep-link flows."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Shared smart home household metadata."
+    },
+    "/households/{householdId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/SmartDevice" },
+      "description": "Smart home devices belonging to the household."
+    },
+    "/households/{householdId}/sensors/{sensorId}": {
+      "schema": { "$ref": "#/entities/HomeSensor" },
+      "description": "Real-time sensors belonging to the household."
+    },
+    "/households/{householdId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/HomeRoutine" },
+      "description": "One-tap smart home routines."
+    },
+    "/households/{householdId}/rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutomationRule" },
+      "description": "Threshold automation rules."
+    },
+    "/households/{householdId}/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminContact" },
+      "description": "Household admin contacts for in-app and SMS SOS alerts."
+    },
+    "/households/{householdId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/EmergencyAlert" },
+      "description": "Emergency SOS location alerts for household admins."
+    }
+  }
+}

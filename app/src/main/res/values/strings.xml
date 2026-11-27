@@ -1,0 +1,66 @@
+<resources>
+    <string name="app_name">EclipseHome</string>
+
+    <!-- Auth -->
+    <string name="auth_title">EclipseHome</string>
+    <string name="auth_subtitle">Unified smart home orchestration, live sensor telemetry, AI command control, and fail-safe emergency alerts.</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_continue_guest">Continue as Guest</string>
+    <string name="auth_guest_caption">Local to this device only • No multi-device sync</string>
+    <string name="auth_signing_in">Connecting to your home…</string>
+    <string name="auth_sign_out">Sign Out</string>
+    <string name="auth_exit_guest">Exit Guest</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Home</string>
+    <string name="nav_sensors">Sensors</string>
+    <string name="nav_automations">Routines</string>
+    <string name="nav_assistant">AI</string>
+    <string name="nav_admins">Admins</string>
+
+    <!-- Connectivity Gate & Offline Cache -->
+    <string name="offline_gate_title">No Connection</string>
+    <string name="offline_gate_subtitle">No internet connection detected. Please come back later when your connection returns.</string>
+    <string name="offline_retry_connection">Retry Connection</string>
+    <string name="offline_view_cached">View Cached Mode (Read-Only)</string>
+    <string name="offline_emergency_sos">Emergency SOS (Offline SMS)</string>
+    <string name="offline_cached_banner">Offline Cached Mode • Read-only accessibility view</string>
+    <string name="offline_return_gate">Back to Offline Gate</string>
+
+    <!-- Dashboard & Empty States -->
+    <string name="dashboard_routine_button">Run Routine</string>
+    <string name="dashboard_add_device">Add a device</string>
+    <string name="empty_no_device_linked">No device linked</string>
+    <string name="empty_no_admin">No admin</string>
+    <string name="admins_add_with_email">Add an admin with E-Mail</string>
+    <string name="dashboard_emergency_sos">SOS</string>
+    <string name="dashboard_all_rooms">All Rooms</string>
+    <string name="manual_ip_label">Device IP Address (Required)</string>
+    <string name="manual_port_label">Port (Optional, default 80)</string>
+    <string name="lan_test_connection">Test LAN Connection</string>
+    <string name="lan_endpoint_title">LAN ENDPOINT</string>
+
+    <!-- AI Assistant -->
+    <string name="ai_title">Eclipse AI Assistant</string>
+    <string name="ai_subtitle">Ask anything about EclipseHome or command devices directly.</string>
+    <string name="ai_input_hint">Ask for help or say \"Dim living room lights to 30%\"</string>
+    <string name="ai_send">Send</string>
+
+    <!-- Emergency SOS -->
+    <string name="sos_sheet_title">Emergency SOS Alert</string>
+    <string name="sos_sheet_subtitle">Share your live GPS coordinates with household admins via app or offline SMS.</string>
+    <string name="sos_send_online">Broadcast In-App SOS to Admins</string>
+    <string name="sos_send_sms">Send Offline SMS to Admins</string>
+    <string name="sos_grant_location">Enable Location for Coordinates</string>
+    <string name="sos_acknowledge">Acknowledge</string>
+
+    <!-- Admin Verification & Invitations -->
+    <string name="admin_error_account_not_exist">The account doesn\'t exist</string>
+    <string name="admin_error_self_invite">You cannot invite your own account</string>
+    <string name="admin_invitation_refused_title">The invitation is refused!</string>
+    <string name="admin_invitation_incoming_title">Household Admin Invitation</string>
+    <string name="admin_invitation_accept">Accept</string>
+    <string name="admin_invitation_refuse">Refuse</string>
+    <string name="admin_guest_signin_title">Google Sign-In Required</string>
+    <string name="admin_guest_signin_message">Inviting and verifying a household admin sends the invitation from your Google account email. Sign in with Google to continue.</string>
+</resources>
