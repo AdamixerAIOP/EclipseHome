@@ -18,11 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Android SDK
         run: |
@@ -44,20 +44,16 @@ jobs:
           fi
 
           mkdir -p "$SDK_ROOT/licenses"
+          printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+
           if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
             { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;36.0.0" "platforms;android-36" || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1" || true
           else
             echo "::warning::sdkmanager not found; relying on Gradle SDK auto-download with pre-accepted licenses"
           fi
 
-          if [ ! -s "$SDK_ROOT/licenses/android-sdk-license" ]; then
-            printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" > "$SDK_ROOT/licenses/android-sdk-license"
-          fi
-          if [ ! -s "$SDK_ROOT/licenses/android-sdk-preview-license" ]; then
-            printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
-          fi
           echo "Using Android SDK at $SDK_ROOT"
           ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
 
@@ -115,20 +111,18 @@ jobs:
             echo "RELEASE_SIGNING_MODE=Temporary CI Keystore (add secrets to sign with your own upload key)" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Debug & Release APKs
+      - name: Build Debug APK
         run: |
           if [ ! -f app/google-services.json ]; then
             echo "::warning::app/google-services.json not found in repository; Google Sign-In resources (default_web_client_id) may fail to compile."
           fi
-          GRADLE_ARGS=(
-            --no-daemon
-            --max-workers=2
-            --console=plain
-            --stacktrace
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
-          )
-          gradle :app:assembleDebug "${GRADLE_ARGS[@]}"
-          gradle :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease "${GRADLE_ARGS[@]}"
+          gradle :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            --console=plain \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseG1GC -Dfile.encoding=UTF-8"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -137,6 +131,16 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
           if-no-files-found: error
+
+      - name: Build Release APK
+        run: |
+          gradle :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            --console=plain \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseG1GC -Dfile.encoding=UTF-8"
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
@@ -152,10 +156,10 @@ jobs:
           {
             echo "### EclipseHome APK Build"
             echo ""
-            echo "- **Debug APK Artifact**: \`eclipsehome-debug-apk\` (signed with project \`debug.keystore\`)"
+            echo "- **Debug APK Artifact**: \`eclipsehome-debug-apk\` (signed with project \`debug.keystore\` — SHA-1 registered in Firebase for Google Sign-In)"
             echo "- **Release APK Artifact**: \`eclipsehome-release-apk\`"
             echo "- **Release Signing Mode**: ${RELEASE_SIGNING_MODE:-Not set}"
             echo ""
-            echo "Download the APK files from the **Artifacts** section of this workflow run."
-            echo 'To sign Release APKs with your own upload keystore, configure `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions**.'
+            echo "Install **\`eclipsehome-debug-apk\`** on your Android phone for Google Sign-In to work immediately."
+            echo 'To sign Release APKs with your own upload keystore, configure `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** and register that key SHA-1 in Firebase.'
           } >> "$GITHUB_STEP_SUMMARY"
