@@ -26,36 +26,75 @@ jobs:
 
       - name: Set up Android SDK
         run: |
-          set +o pipefail
+          set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "$SDK_ROOT" ]; then
             echo "::error::Android SDK directory not found at $SDK_ROOT"
             exit 1
           fi
+
+          # Ensure runner user can write SDK packages & licenses inside SDK_ROOT
+          if [ ! -w "$SDK_ROOT" ] || { [ -d "$SDK_ROOT/platforms" ] && [ ! -w "$SDK_ROOT/platforms" ]; }; then
+            sudo chown -R "$(id -u):$(id -g)" "$SDK_ROOT" || true
+          fi
+
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          SDKMANAGER="$(command -v sdkmanager || true)"
-          if [ -z "$SDKMANAGER" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          fi
-          if [ -z "$SDKMANAGER" ] && [ -d "$SDK_ROOT/cmdline-tools" ]; then
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
-          fi
-
           mkdir -p "$SDK_ROOT/licenses"
-          printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n601085b94cd77f0b54ff86406957099ebe79c4d6\n" > "$SDK_ROOT/licenses/android-sdk-license"
           printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
 
-          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
-            { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1" || true
-          else
-            echo "::warning::sdkmanager not found; relying on Gradle SDK auto-download with pre-accepted licenses"
+          find_sdkmanager() {
+            local candidate=""
+            if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+              candidate="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            elif command -v sdkmanager >/dev/null 2>&1; then
+              candidate="$(command -v sdkmanager)"
+            elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
+              candidate="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            fi
+            printf '%s' "$candidate"
+          }
+
+          SDKMANAGER="$(find_sdkmanager)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Initial sdkmanager: $SDKMANAGER"
+
+          # Upgrade cmdline-tools first so newer SDK packages (platforms;android-36.1) resolve cleanly
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest" || true
+          SDKMANAGER="$(find_sdkmanager)"
+          echo "Active sdkmanager: $SDKMANAGER"
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1"
+
+          echo "Installed Android SDK platforms & build-tools:"
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools"
+
+          if [ ! -f "$SDK_ROOT/platforms/android-36.1/android.jar" ]; then
+            echo "::error::platforms;android-36.1/android.jar was not installed in $SDK_ROOT/platforms"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list | grep -E "platforms;android-36|build-tools;36" || true
+            exit 1
           fi
 
-          echo "Using Android SDK at $SDK_ROOT"
-          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
+      - name: Configure Gradle JVM tuning
+        run: |
+          TOTAL_MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+          if [ "$TOTAL_MEM_MB" -lt 10000 ]; then
+            echo "CI_GRADLE_JVMARGS=-Xmx3072m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
+          else
+            echo "CI_GRADLE_JVMARGS=-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
+          fi
+          echo "Detected runner memory: ${TOTAL_MEM_MB} MB"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -113,16 +152,21 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set -o pipefail
           if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json not found in repository; Google Sign-In resources (default_web_client_id) may fail to compile."
+            echo "::error::app/google-services.json not found in repository; Google Sign-In resources (default_web_client_id) require app/google-services.json."
           fi
-          gradle :app:assembleDebug \
+          if ! gradle :app:assembleDebug \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
             --console=plain \
-            --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseG1GC -Dfile.encoding=UTF-8"
+            -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" 2>&1 | tee build-debug.log; then
+            echo ""
+            echo "================ DEBUG BUILD ERROR DETAILS ================"
+            grep -n -C 8 -E "^(FAILURE:|\\* What went wrong:|> Task .* FAILED|e: file:|ERROR:|Execution failed)" build-debug.log | tail -n 80 || tail -n 60 build-debug.log
+            exit 1
+          fi
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -134,13 +178,18 @@ jobs:
 
       - name: Build Release APK
         run: |
-          gradle :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease \
+          set -o pipefail
+          if ! gradle :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
             --console=plain \
-            --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseG1GC -Dfile.encoding=UTF-8"
+            -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" 2>&1 | tee build-release.log; then
+            echo ""
+            echo "================ RELEASE BUILD ERROR DETAILS ================"
+            grep -n -C 8 -E "^(FAILURE:|\\* What went wrong:|> Task .* FAILED|e: file:|ERROR:|Execution failed)" build-release.log | tail -n 80 || tail -n 60 build-release.log
+            exit 1
+          fi
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
@@ -149,6 +198,17 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           retention-days: 30
           if-no-files-found: error
+
+      - name: Upload failure build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eclipsehome-ci-failure-logs
+          path: |
+            build-debug.log
+            build-release.log
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Write build summary
         if: always()
@@ -162,4 +222,13 @@ jobs:
             echo ""
             echo "Install **\`eclipsehome-debug-apk\`** on your Android phone for Google Sign-In to work immediately."
             echo 'To sign Release APKs with your own upload keystore, configure `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** and register that key SHA-1 in Firebase.'
+            for LOGFILE in build-debug.log build-release.log; do
+              if [ -f "$LOGFILE" ] && grep -q "BUILD FAILED" "$LOGFILE"; then
+                echo ""
+                echo "#### Failure excerpt from \`$LOGFILE\`"
+                echo '```text'
+                grep -n -C 6 -E "^(FAILURE:|\\* What went wrong:|> Task .* FAILED|e: file:|ERROR:|Execution failed)" "$LOGFILE" | tail -n 60 || tail -n 40 "$LOGFILE"
+                echo '```'
+              fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"
