@@ -182,6 +182,7 @@ fun AuthScreen(
                             scope = scope,
                             onAuthCancelled = {
                                 isLoading = false
+                                errorMessage = "Sign-in was dismissed. If the account selector closed immediately, please install eclipsehome-debug-apk or tap below to continue as Guest."
                             }
                         )
                     },

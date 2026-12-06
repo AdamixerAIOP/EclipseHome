@@ -132,6 +132,22 @@ jobs:
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "RELEASE_SIGNING_MODE=Repository Upload Keystore (GitHub Secrets)" >> "$GITHUB_ENV"
+          elif [ -f debug.keystore ]; then
+            # Import project debug key into upload keystore with alias 'upload'
+            # so BOTH Debug APK and Release APK share the registered Firebase SHA-1 (12:FC:A0:...)!
+            keytool -importkeystore \
+              -srckeystore debug.keystore \
+              -srcstorepass android \
+              -srcalias androiddebugkey \
+              -destkeystore "$KEYSTORE_DEST" \
+              -deststorepass android \
+              -destkeypass android \
+              -destalias upload \
+              -deststoretype PKCS12
+            echo "KEYSTORE_PATH=$KEYSTORE_DEST" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "RELEASE_SIGNING_MODE=Project Keystore (SHA-1 12:FC:A0:7A:80:1E:BB:5E:64:56:4D:88:76:B5:80:11:3B:84:80:59 registered in Firebase)" >> "$GITHUB_ENV"
           else
             CI_PASS="$(openssl rand -hex 16)"
             keytool -genkeypair -v \
@@ -211,6 +227,16 @@ jobs:
             grep -n -C 8 -E "^(FAILURE:|\\* What went wrong:|> Task .* FAILED|e: file:|ERROR:|Execution failed)" build-release.log | tail -n 80 || tail -n 60 build-release.log
             exit 1
           fi
+
+      - name: Verify APK Signatures
+        run: |
+          echo "================ VERIFYING APK SIGNATURES ================"
+          for APK in app/build/outputs/apk/*/*/*.apk; do
+            if [ -f "$APK" ]; then
+              echo ">>> Checking signature for: $APK"
+              keytool -printcert -jarfile "$APK" | grep -E "(Owner:|SHA1:|SHA256:)" || true
+            fi
+          done
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4

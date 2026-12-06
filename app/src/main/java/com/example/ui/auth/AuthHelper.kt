@@ -143,7 +143,17 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val msg = e.message.orEmpty()
+            if (
+                msg.contains("16") ||
+                msg.contains("10") ||
+                msg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                msg.contains("reauth", ignoreCase = true)
+            ) {
+                onAuthError("Google Sign-In certificate/OAuth check failed ($msg). Ensure the installed APK is signed with the registered Firebase SHA-1.")
+            } else {
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: NoCredentialException) {

@@ -192,8 +192,16 @@ fun AppNavigation(
         mutableStateOf(prefs.getBoolean("guest_mode_active", false))
     }
     val auth = remember { Firebase.auth }
+    var authenticatedUser by remember { mutableStateOf(auth.currentUser) }
+    DisposableEffect(auth) {
+        val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { fbAuth ->
+            authenticatedUser = fbAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
+    val user = authenticatedUser ?: currentUser ?: auth.currentUser
 
     LaunchedEffect(user) {
         if (user != null && guestModeActive) {
@@ -237,6 +245,7 @@ fun AppNavigation(
         EclipseHomeTheme {
             AuthScreen(
                 onAuthSuccess = {
+                    authenticatedUser = Firebase.auth.currentUser
                     guestModeActive = false
                     prefs.edit().putBoolean("guest_mode_active", false).apply()
                 },
