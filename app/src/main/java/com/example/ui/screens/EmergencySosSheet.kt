@@ -44,18 +44,14 @@ import com.example.core.CapturedLocation
 import com.example.core.EmergencyLocationHelper
 import com.example.data.model.AdminContact
 import com.example.data.model.DeliveryChannel
+import androidx.compose.ui.graphics.Color
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.CrimsonSosDeep
-import com.example.ui.theme.CyanTelemetry
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.MatteSheetSurface
-import com.example.ui.theme.OrchidGlow
-import com.example.ui.theme.VioletDeep
 import com.example.ui.theme.WhitePure
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -348,3 +344,10 @@ fun EmergencySosSheet(
         }
     }
 }
+
+private val InkPrimary: Color @Composable get() = EclipseTheme.palette.inkPrimary
+private val InkSecondary: Color @Composable get() = EclipseTheme.palette.inkSecondary
+private val MatteSheetSurface: Color @Composable get() = EclipseTheme.palette.sheetSurface
+private val VioletDeep: Color @Composable get() = EclipseTheme.palette.primaryDeep
+private val OrchidGlow: Color @Composable get() = EclipseTheme.palette.glow
+private val CyanTelemetry: Color @Composable get() = EclipseTheme.palette.accent

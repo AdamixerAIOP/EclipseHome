@@ -382,6 +382,13 @@ class SmartHomeViewModel(
         }
     }
 
+    private val _upgradePromptEvent = MutableStateFlow<String?>(null)
+    val upgradePromptEvent: StateFlow<String?> = _upgradePromptEvent.asStateFlow()
+
+    fun clearUpgradePromptEvent() {
+        _upgradePromptEvent.value = null
+    }
+
     fun linkBluetoothOrManualDevice(
         name: String,
         room: String,
@@ -390,9 +397,33 @@ class SmartHomeViewModel(
         connectionKind: String,
         ipAddress: String = "",
         ipPort: Int = 80,
-        ensureSensorEntry: Boolean = false
+        ensureSensorEntry: Boolean = false,
+        isPremium: Boolean = false
     ) {
         val household = currentHousehold() ?: return
+        if (!isPremium) {
+            if (effectiveDevices.value.size >= com.example.data.model.EclipsePlanLimits.FREE_MAX_DEVICES) {
+                val msg = "Free plan limit reached (up to ${com.example.data.model.EclipsePlanLimits.FREE_MAX_DEVICES} devices). Upgrade to EclipseHome Premium for unlimited devices."
+                _feedbackMessage.value = msg
+                _upgradePromptEvent.value = msg
+                return
+            }
+            if (effectiveSensors.value.size >= com.example.data.model.EclipsePlanLimits.FREE_MAX_SENSORS &&
+                (ensureSensorEntry || type in listOf(
+                    DeviceType.AIR_CONDITIONER,
+                    DeviceType.THERMOSTAT,
+                    DeviceType.FAN_PURIFIER,
+                    DeviceType.CAMERA,
+                    DeviceType.LOCK,
+                    DeviceType.SENSOR_HUB
+                ))
+            ) {
+                val msg = "Free plan limit reached (up to ${com.example.data.model.EclipsePlanLimits.FREE_MAX_SENSORS} sensors). Upgrade to EclipseHome Premium for unlimited sensors."
+                _feedbackMessage.value = msg
+                _upgradePromptEvent.value = msg
+                return
+            }
+        }
         viewModelScope.launch {
             val res = repository.linkSmartDevice(
                 householdId = household.id,
@@ -419,6 +450,83 @@ class SmartHomeViewModel(
         }
     }
 
+    fun applyCustomDeviceFunction(
+        device: SmartDevice,
+        function: com.example.data.model.CustomDeviceFunction
+    ) {
+        val hId = currentHousehold()?.id ?: return
+        val targetValue = function.targetNumericValue ?: device.numericValue
+        val updatedTools = if (function.modeOrInput.isNotBlank()) {
+            when (device.parsedType) {
+                DeviceType.TV -> mapOf("input" to function.modeOrInput)
+                DeviceType.AIR_CONDITIONER -> mapOf("mode" to function.modeOrInput)
+                DeviceType.THERMOSTAT -> mapOf("hvacMode" to function.modeOrInput)
+                DeviceType.LIGHT -> mapOf("colorPreset" to function.modeOrInput)
+                DeviceType.SPEAKER -> mapOf("eqMode" to function.modeOrInput)
+                DeviceType.FAN_PURIFIER -> mapOf("mode" to function.modeOrInput)
+                DeviceType.CAMERA -> mapOf("nightVision" to function.modeOrInput)
+                else -> emptyMap()
+            }
+        } else null
+
+        viewModelScope.launch {
+            val res = repository.updateDeviceState(
+                householdId = hId,
+                device = device,
+                powerOn = function.targetPowerOn,
+                numericValue = targetValue,
+                updatedTools = updatedTools
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "Ran '${function.name}' on ${device.name}" },
+                onFailure = { it.localizedMessage ?: "Failed to run custom function" }
+            )
+            if (res.isSuccess) {
+                dispatchLanCommandIfLinked(
+                    device = device,
+                    powerOn = function.targetPowerOn,
+                    numericValue = targetValue,
+                    tools = updatedTools?.let { device.parsedTools + it } ?: device.parsedTools
+                )
+            }
+        }
+    }
+
+    fun addCustomDeviceFunction(
+        device: SmartDevice,
+        functionName: String,
+        description: String,
+        targetPowerOn: Boolean,
+        targetNumericValue: Long?,
+        modeOrInput: String,
+        isPremium: Boolean
+    ) {
+        if (!isPremium) {
+            val msg = "Custom device functions require EclipseHome Premium."
+            _feedbackMessage.value = msg
+            _upgradePromptEvent.value = msg
+            return
+        }
+        val hId = currentHousehold()?.id ?: return
+        val fn = com.example.data.model.CustomDeviceFunction(
+            id = "fn_${java.util.UUID.randomUUID().toString().take(8)}",
+            name = functionName.trim().ifBlank { "Custom Preset" }.take(36),
+            description = description.trim().ifBlank { "Saved device preset" }.take(120),
+            targetPowerOn = targetPowerOn,
+            targetNumericValue = targetNumericValue,
+            modeOrInput = modeOrInput.trim().take(32),
+            createdWithUranium = true
+        )
+        val next = (device.parsedCustomFunctions + fn).takeLast(12)
+        viewModelScope.launch {
+            val res = repository.updateDeviceCustomFunctions(hId, device, next)
+            _feedbackMessage.value = res.fold(
+                onSuccess = { "Saved '${fn.name}' to ${device.name}" },
+                onFailure = { it.localizedMessage ?: "Failed to save custom function" }
+            )
+        }
+    }
+
     fun removeDevice(device: SmartDevice) {
         val hId = currentHousehold()?.id ?: return
         viewModelScope.launch {
@@ -430,13 +538,14 @@ class SmartHomeViewModel(
         }
     }
 
-    fun addDevice(name: String, room: String, type: DeviceType) {
+    fun addDevice(name: String, room: String, type: DeviceType, isPremium: Boolean = false) {
         linkBluetoothOrManualDevice(
             name = name,
             room = room,
             type = type,
             bluetoothAddress = "",
-            connectionKind = "MANUAL"
+            connectionKind = "MANUAL",
+            isPremium = isPremium
         )
     }
 
@@ -611,10 +720,22 @@ class SmartHomeViewModel(
         }
     }
 
-    fun addAdminContact(displayName: String, email: String, phone: String, roleLabel: String) {
+    fun addAdminContact(
+        displayName: String,
+        email: String,
+        phone: String,
+        roleLabel: String,
+        isPremium: Boolean = false
+    ) {
         val household = currentHousehold() ?: return
         if (isDeviceOnlyMode) {
             _feedbackMessage.value = "Sign in with Google to verify and invite an admin."
+            return
+        }
+        if (!isPremium && effectiveAdmins.value.size >= com.example.data.model.EclipsePlanLimits.FREE_MAX_ADMINS) {
+            val msg = "Free plan limit reached (up to ${com.example.data.model.EclipsePlanLimits.FREE_MAX_ADMINS} admins). Upgrade to EclipseHome Premium for unlimited admins."
+            _feedbackMessage.value = msg
+            _upgradePromptEvent.value = msg
             return
         }
         viewModelScope.launch {

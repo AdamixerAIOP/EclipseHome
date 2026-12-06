@@ -27,14 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import com.example.R
 import com.example.data.model.AdminInvitation
 import com.example.ui.theme.CrimsonSos
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.MatteSheetSurface
-import com.example.ui.theme.OrchidGlow
-import com.example.ui.theme.VioletDeep
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.WhitePure
 
 fun buildAdminInviteEmailBody(invite: AdminInvitation): String =
@@ -233,3 +230,9 @@ fun OfflineInviteEmailFallbackDialog(
         }
     )
 }
+
+private val InkPrimary: Color @Composable get() = EclipseTheme.palette.inkPrimary
+private val InkSecondary: Color @Composable get() = EclipseTheme.palette.inkSecondary
+private val MatteSheetSurface: Color @Composable get() = EclipseTheme.palette.sheetSurface
+private val VioletDeep: Color @Composable get() = EclipseTheme.palette.primaryDeep
+private val OrchidGlow: Color @Composable get() = EclipseTheme.palette.glow

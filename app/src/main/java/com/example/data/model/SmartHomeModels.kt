@@ -126,11 +126,13 @@ data class SmartDevice(
     val ipAddress: String = "",
     val ipPort: Int = 80,
     val toolsStateJson: String = "",
+    val customFunctionsJson: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedType: DeviceType get() = DeviceType.fromRaw(deviceType)
     val parsedTools: Map<String, String> get() = DeviceToolsHelper.parseTools(parsedType, toolsStateJson)
+    val parsedCustomFunctions: List<CustomDeviceFunction> get() = DeviceToolsHelper.parseCustomFunctions(customFunctionsJson)
     val isBluetoothLinked: Boolean get() = connectionKind == "BLUETOOTH" && bluetoothAddress.isNotBlank()
     val isIpLinked: Boolean get() = ipAddress.isNotBlank()
     val endpointLabel: String get() = if (ipAddress.isNotBlank()) "$ipAddress:$ipPort" else ""
@@ -215,6 +217,23 @@ object DeviceToolsHelper {
             k.take(32) to JsonPrimitive(v.take(64))
         }
         return JsonObject(limited).toString().take(1450)
+    }
+
+    fun parseCustomFunctions(rawJson: String): List<CustomDeviceFunction> {
+        if (rawJson.isBlank()) return emptyList()
+        return try {
+            jsonParser.decodeFromString<List<CustomDeviceFunction>>(rawJson)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun encodeCustomFunctions(functions: List<CustomDeviceFunction>): String {
+        if (functions.isEmpty()) return ""
+        return kotlinx.serialization.json.Json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(CustomDeviceFunction.serializer()),
+            functions.take(12)
+        ).take(3500)
     }
 
     fun defaultUnit(type: DeviceType): String = when (type) {

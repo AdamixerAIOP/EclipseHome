@@ -1,0 +1,548 @@
+package com.example.core
+
+import android.content.Context
+import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Log
+import com.example.data.model.EclipseAiModel
+import com.example.data.model.EclipsePlanLimits
+import com.example.data.model.EncryptedWalletPayload
+import com.example.data.model.WalletUiState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Hardware-backed Android Keystore AES-256-GCM + HMAC-SHA256 encrypted wallet store.
+ * Prevents local tampering with coin balances, daily streaks, token pool resets, or Premium flags.
+ */
+class EncryptedWalletStore(context: Context) {
+
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val lock = Any()
+
+    private val _walletState = MutableStateFlow(WalletUiState())
+    val walletState: StateFlow<WalletUiState> = _walletState.asStateFlow()
+
+    private var activeUserId: String = ""
+    private var activeEmail: String = ""
+    private var activeEmailVerified: Boolean = false
+    private var cachedPayload: EncryptedWalletPayload = EncryptedWalletPayload()
+    private var lastForegroundTickElapsedMs: Long = 0L
+    private var lastSessionOpenElapsedMs: Long = 0L
+
+    fun loadForUser(
+        userId: String,
+        email: String,
+        emailVerified: Boolean
+    ): WalletUiState = synchronized(lock) {
+        activeUserId = userId
+        activeEmail = email.trim().lowercase(Locale.ROOT)
+        activeEmailVerified = emailVerified
+
+        var payload = readDecryptedPayloadLocked(userId)
+        val integrityOk = payload != null
+        if (payload == null) {
+            payload = EncryptedWalletPayload(
+                userId = userId,
+                normalizedEmail = activeEmail,
+                todayEpochDay = effectiveEpochDayLocked(null),
+                lastTokenRefillEpochMs = safeNowMsLocked(null)
+            )
+        }
+
+        payload = applyEntitlementAndHourlyResetLocked(payload)
+        cachedPayload = payload
+        persistEncryptedLocked(payload)
+        emitStateLocked(payload, integrityOk)
+    }
+
+    fun onForegroundSessionStart(): WalletUiState = synchronized(lock) {
+        if (activeUserId.isBlank()) return _walletState.value
+        val nowElapsed = SystemClock.elapsedRealtime()
+        lastForegroundTickElapsedMs = nowElapsed
+
+        // Prevent rapid open spamming (< 1.5s) from counting as multiple deliberate opens,
+        // while counting normal app opens cleanly toward the 15-opens/day streak threshold.
+        val countOpen = lastSessionOpenElapsedMs == 0L || (nowElapsed - lastSessionOpenElapsedMs) >= 1500L
+        if (countOpen) {
+            lastSessionOpenElapsedMs = nowElapsed
+        }
+
+        var payload = rollDayIfNeededLocked(cachedPayload)
+        payload = applyTokenRefillIfDueLocked(payload)
+        if (countOpen) {
+            payload = payload.copy(todayOpenCount = (payload.todayOpenCount + 1).coerceAtMost(500))
+        }
+        payload = evaluateDailyStreakLocked(payload)
+        cachedPayload = payload
+        persistEncryptedLocked(payload)
+        emitStateLocked(payload, true)
+    }
+
+    fun onForegroundTick(): WalletUiState = synchronized(lock) {
+        if (activeUserId.isBlank()) return _walletState.value
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val deltaSec = if (lastForegroundTickElapsedMs > 0L) {
+            ((nowElapsed - lastForegroundTickElapsedMs) / 1000L).coerceIn(0L, 15L)
+        } else {
+            0L
+        }
+        lastForegroundTickElapsedMs = nowElapsed
+
+        var payload = rollDayIfNeededLocked(cachedPayload)
+        payload = applyTokenRefillIfDueLocked(payload)
+        if (deltaSec > 0L) {
+            payload = payload.copy(
+                todayActiveSeconds = (payload.todayActiveSeconds + deltaSec).coerceAtMost(86_400L)
+            )
+        }
+        payload = evaluateDailyStreakLocked(payload)
+        cachedPayload = payload
+        persistEncryptedLocked(payload)
+        emitStateLocked(payload, true)
+    }
+
+    fun claimGoogleSignInBonusIfEligible(): Pair<WalletUiState, Boolean> = synchronized(lock) {
+        if (activeUserId.isBlank() || activeUserId == "guest_local" || activeEmail.isBlank()) {
+            return _walletState.value to false
+        }
+        if (cachedPayload.googleSignInBonusClaimed) {
+            return _walletState.value to false
+        }
+        val updated = applyEntitlementAndHourlyResetLocked(
+            cachedPayload.copy(
+                coins = (cachedPayload.coins + EclipsePlanLimits.GOOGLE_SIGNIN_BONUS_COINS).coerceAtMost(1_000_000),
+                googleSignInBonusClaimed = true
+            )
+        )
+        cachedPayload = updated
+        persistEncryptedLocked(updated)
+        return emitStateLocked(updated, true) to true
+    }
+
+    fun canUseSharedFreePool(requiredTokens: Int = 1): Boolean = synchronized(lock) {
+        val refreshed = applyTokenRefillIfDueLocked(cachedPayload)
+        if (refreshed != cachedPayload) {
+            cachedPayload = refreshed
+            persistEncryptedLocked(refreshed)
+            emitStateLocked(refreshed, true)
+        }
+        refreshed.hasPremiumAccess || refreshed.freeTokensRemaining >= requiredTokens.coerceAtLeast(1)
+    }
+
+    fun tryReserveTokensForModel(model: EclipseAiModel, tokenCost: Int): Result<WalletUiState> = synchronized(lock) {
+        var payload = applyTokenRefillIfDueLocked(cachedPayload)
+        if (payload.hasPremiumAccess || !model.usesSharedFreePool || tokenCost <= 0) {
+            if (payload != cachedPayload) {
+                cachedPayload = payload
+                persistEncryptedLocked(payload)
+            }
+            return Result.success(emitStateLocked(payload, true))
+        }
+
+        val modelRem = remainingModelCurrencyLocked(payload, model)
+        val poolRem = payload.freeTokensRemaining.toLong().coerceAtLeast(0L)
+        val available = minOf(modelRem, poolRem)
+
+        if (available <= 0L) {
+            cachedPayload = payload
+            persistEncryptedLocked(payload)
+            emitStateLocked(payload, true)
+            return Result.failure(
+                IllegalStateException(
+                    "${model.displayName} stopped: 0 / ${EclipsePlanLimits.FREE_SHARED_TOKEN_CAP} hourly tokens left. Wait for hourly reset or upgrade to Premium."
+                )
+            )
+        }
+
+        if (tokenCost.toLong() > available) {
+            cachedPayload = payload
+            persistEncryptedLocked(payload)
+            emitStateLocked(payload, true)
+            return Result.failure(
+                IllegalStateException(
+                    "${model.displayName} stopped: your message uses $tokenCost tokens (1 token = 1 letter), but only $available tokens remain. Reduce letters or upgrade to Premium."
+                )
+            )
+        }
+
+        val refillAnchor = if (payload.lastTokenRefillEpochMs <= 0L) {
+            safeNowMsLocked(payload)
+        } else {
+            payload.lastTokenRefillEpochMs
+        }
+        val nextPool = (payload.freeTokensRemaining - tokenCost).coerceAtLeast(0)
+        payload = withAddedModelUsageLocked(
+            payload = payload.copy(
+                freeTokensRemaining = nextPool,
+                lastTokenRefillEpochMs = refillAnchor
+            ),
+            model = model,
+            delta = tokenCost.toLong()
+        )
+        cachedPayload = payload
+        persistEncryptedLocked(payload)
+        Result.success(emitStateLocked(payload, true))
+    }
+
+    fun refundReservedTokensForModel(model: EclipseAiModel, tokenCost: Int): WalletUiState = synchronized(lock) {
+        if (tokenCost <= 0 || cachedPayload.hasPremiumAccess || !model.usesSharedFreePool) {
+            return _walletState.value
+        }
+        val restoredPool = (cachedPayload.freeTokensRemaining + tokenCost)
+            .coerceIn(0, EclipsePlanLimits.FREE_SHARED_TOKEN_CAP)
+        val updated = withAddedModelUsageLocked(
+            payload = cachedPayload.copy(freeTokensRemaining = restoredPool),
+            model = model,
+            delta = -tokenCost.toLong()
+        )
+        cachedPayload = updated
+        persistEncryptedLocked(updated)
+        emitStateLocked(updated, true)
+    }
+
+    fun consumeFreePoolTokens(tokensUsed: Int): WalletUiState = synchronized(lock) {
+        var payload = applyTokenRefillIfDueLocked(cachedPayload)
+        if (!payload.hasPremiumAccess && tokensUsed > 0) {
+            val debit = tokensUsed.coerceIn(0, EclipsePlanLimits.FREE_SHARED_TOKEN_CAP)
+            val remaining = (payload.freeTokensRemaining - debit).coerceAtLeast(0)
+            val refillAnchor = if (payload.lastTokenRefillEpochMs <= 0L) {
+                safeNowMsLocked(payload)
+            } else {
+                payload.lastTokenRefillEpochMs
+            }
+            payload = payload.copy(
+                freeTokensRemaining = remaining,
+                lastTokenRefillEpochMs = refillAnchor
+            )
+        }
+        cachedPayload = payload
+        persistEncryptedLocked(payload)
+        emitStateLocked(payload, true)
+    }
+
+    private fun remainingModelCurrencyLocked(payload: EncryptedWalletPayload, model: EclipseAiModel): Long {
+        val cap = model.maxCurrencyTokens ?: return Long.MAX_VALUE
+        val used = when (model) {
+            EclipseAiModel.HELIUM -> payload.heliumTokensUsed
+            EclipseAiModel.HYDROGEN -> payload.hydrogenTokensUsed
+            EclipseAiModel.RADIUM -> payload.radiumTokensUsed
+            else -> 0L
+        }
+        return (cap - used).coerceAtLeast(0L)
+    }
+
+    private fun withAddedModelUsageLocked(
+        payload: EncryptedWalletPayload,
+        model: EclipseAiModel,
+        delta: Long
+    ): EncryptedWalletPayload = when (model) {
+        EclipseAiModel.HELIUM -> payload.copy(heliumTokensUsed = (payload.heliumTokensUsed + delta).coerceAtLeast(0L))
+        EclipseAiModel.HYDROGEN -> payload.copy(hydrogenTokensUsed = (payload.hydrogenTokensUsed + delta).coerceAtLeast(0L))
+        EclipseAiModel.RADIUM -> payload.copy(radiumTokensUsed = (payload.radiumTokensUsed + delta).coerceAtLeast(0L))
+        else -> payload
+    }
+
+    fun redeemPremiumWithCoins(): Result<WalletUiState> = synchronized(lock) {
+        val current = applyEntitlementAndHourlyResetLocked(cachedPayload)
+        if (current.hasPremiumAccess) {
+            return Result.success(emitStateLocked(current, true))
+        }
+        if (current.coins < EclipsePlanLimits.PREMIUM_COIN_COST) {
+            return Result.failure(
+                IllegalStateException(
+                    "Need ${EclipsePlanLimits.PREMIUM_COIN_COST} coins to unlock EclipseHome Premium (you have ${current.coins})."
+                )
+            )
+        }
+        val upgraded = current.copy(
+            coins = current.coins - EclipsePlanLimits.PREMIUM_COIN_COST,
+            premiumUnlocked = true
+        )
+        cachedPayload = upgraded
+        persistEncryptedLocked(upgraded)
+        Result.success(emitStateLocked(upgraded, true))
+    }
+
+    fun mergeWithCloudWallet(
+        cloudCoins: Int,
+        cloudStreakDays: Int,
+        cloudLastStreakEpochDay: Long,
+        cloudGoogleBonusClaimed: Boolean,
+        cloudPremiumUnlocked: Boolean,
+        cloudLifetimeOwner: Boolean,
+        cloudFreeTokensRemaining: Int,
+        cloudLastRefillEpochMs: Long,
+        cloudServerTimestampMs: Long
+    ): WalletUiState = synchronized(lock) {
+        val local = cachedPayload
+        val mergedPremium = local.premiumUnlocked || cloudPremiumUnlocked
+        val mergedLifetime = local.lifetimeOwner || cloudLifetimeOwner || isVerifiedOwnerEmail()
+        val mergedGoogleBonus = local.googleSignInBonusClaimed || cloudGoogleBonusClaimed
+
+        // If user spent coins to buy Premium on either side, respect the lower balance post-purchase.
+        val mergedCoins = if (mergedPremium && !local.premiumUnlocked && cloudPremiumUnlocked) {
+            cloudCoins
+        } else if (mergedPremium && local.premiumUnlocked && !cloudPremiumUnlocked) {
+            local.coins
+        } else {
+            maxOf(local.coins, cloudCoins)
+        }
+
+        val mergedStreak = maxOf(local.streakDays, cloudStreakDays)
+        val mergedLastStreakDay = maxOf(local.lastStreakEpochDay, cloudLastStreakEpochDay)
+        val mergedServerTime = maxOf(local.lastKnownServerEpochMs, cloudServerTimestampMs)
+
+        var merged = local.copy(
+            coins = mergedCoins.coerceIn(0, 1_000_000),
+            streakDays = mergedStreak.coerceIn(0, 36_500),
+            lastStreakEpochDay = mergedLastStreakDay,
+            googleSignInBonusClaimed = mergedGoogleBonus,
+            premiumUnlocked = mergedPremium,
+            lifetimeOwner = mergedLifetime,
+            freeTokensRemaining = if (cloudLastRefillEpochMs > local.lastTokenRefillEpochMs) {
+                cloudFreeTokensRemaining.coerceIn(0, EclipsePlanLimits.FREE_SHARED_TOKEN_CAP)
+            } else {
+                local.freeTokensRemaining
+            },
+            lastTokenRefillEpochMs = maxOf(local.lastTokenRefillEpochMs, cloudLastRefillEpochMs),
+            lastKnownServerEpochMs = mergedServerTime
+        )
+        merged = applyEntitlementAndHourlyResetLocked(merged)
+        cachedPayload = merged
+        persistEncryptedLocked(merged)
+        emitStateLocked(merged, true)
+    }
+
+    fun currentPayload(): EncryptedWalletPayload = synchronized(lock) { cachedPayload }
+
+    private fun isVerifiedOwnerEmail(): Boolean =
+        activeEmail == EclipsePlanLimits.OWNER_LIFETIME_EMAIL && activeEmailVerified
+
+    private fun safeNowMsLocked(payload: EncryptedWalletPayload?): Long {
+        val systemNow = System.currentTimeMillis()
+        val floor = payload?.lastKnownServerEpochMs ?: 0L
+        return if (systemNow < floor - 60_000L) floor else systemNow
+    }
+
+    private fun effectiveEpochDayLocked(payload: EncryptedWalletPayload?): Long =
+        safeNowMsLocked(payload) / 86_400_000L
+
+    private fun rollDayIfNeededLocked(payload: EncryptedWalletPayload): EncryptedWalletPayload {
+        val today = effectiveEpochDayLocked(payload)
+        if (payload.todayEpochDay == today) return payload
+        if (payload.todayEpochDay > today) {
+            // Device clock moved backwards — reject backward clock cheat
+            return payload
+        }
+        val streakBroken = payload.lastStreakEpochDay >= 0L && (today - payload.lastStreakEpochDay) > 1L
+        return payload.copy(
+            todayEpochDay = today,
+            todayActiveSeconds = 0L,
+            todayOpenCount = 0,
+            todayStreakRewarded = false,
+            streakDays = if (streakBroken) 0 else payload.streakDays
+        )
+    }
+
+    private fun applyTokenRefillIfDueLocked(payload: EncryptedWalletPayload): EncryptedWalletPayload {
+        if (payload.hasPremiumAccess) {
+            return payload.copy(freeTokensRemaining = EclipsePlanLimits.FREE_SHARED_TOKEN_CAP)
+        }
+        val now = safeNowMsLocked(payload)
+        val anchor = payload.lastTokenRefillEpochMs
+        if (anchor <= 0L) {
+            return payload.copy(lastTokenRefillEpochMs = now)
+        }
+        return if ((now - anchor) >= EclipsePlanLimits.TOKEN_REFILL_INTERVAL_MS) {
+            payload.copy(
+                freeTokensRemaining = EclipsePlanLimits.FREE_SHARED_TOKEN_CAP,
+                lastTokenRefillEpochMs = now
+            )
+        } else {
+            payload
+        }
+    }
+
+    private fun evaluateDailyStreakLocked(payload: EncryptedWalletPayload): EncryptedWalletPayload {
+        val today = effectiveEpochDayLocked(payload)
+        if (payload.todayStreakRewarded) return payload
+        val qualified = payload.todayActiveSeconds >= EclipsePlanLimits.STREAK_MIN_ACTIVE_SECONDS ||
+            payload.todayOpenCount >= EclipsePlanLimits.STREAK_MIN_APP_OPENS
+        if (!qualified) return payload
+
+        val consecutive = payload.lastStreakEpochDay == (today - 1L)
+        val newStreak = if (consecutive) payload.streakDays + 1 else 1
+        val weeklyBonus = if (newStreak > 0 && newStreak % 7 == 0) {
+            EclipsePlanLimits.WEEKLY_STREAK_BONUS_COINS
+        } else {
+            0
+        }
+        val earned = EclipsePlanLimits.DAILY_STREAK_COINS + weeklyBonus
+        return payload.copy(
+            coins = (payload.coins + earned).coerceAtMost(1_000_000),
+            streakDays = newStreak,
+            lastStreakEpochDay = today,
+            todayStreakRewarded = true
+        )
+    }
+
+    private fun applyEntitlementAndHourlyResetLocked(input: EncryptedWalletPayload): EncryptedWalletPayload {
+        var payload = rollDayIfNeededLocked(input)
+        payload = applyTokenRefillIfDueLocked(payload)
+        if (isVerifiedOwnerEmail()) {
+            payload = payload.copy(
+                lifetimeOwner = true,
+                premiumUnlocked = true,
+                freeTokensRemaining = EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
+            )
+        }
+        return payload
+    }
+
+    private fun emitStateLocked(payload: EncryptedWalletPayload, integrityVerified: Boolean): WalletUiState {
+        val refillAt = if (payload.lastTokenRefillEpochMs > 0L) {
+            payload.lastTokenRefillEpochMs + EclipsePlanLimits.TOKEN_REFILL_INTERVAL_MS
+        } else {
+            0L
+        }
+        val state = WalletUiState(
+            coins = payload.coins,
+            streakDays = payload.streakDays,
+            todayActiveSeconds = payload.todayActiveSeconds,
+            todayOpenCount = payload.todayOpenCount,
+            todayStreakCompleted = payload.todayStreakRewarded,
+            googleSignInBonusClaimed = payload.googleSignInBonusClaimed,
+            isPremium = payload.hasPremiumAccess,
+            isLifetimeOwner = payload.lifetimeOwner,
+            freeTokensRemaining = if (payload.hasPremiumAccess) EclipsePlanLimits.FREE_SHARED_TOKEN_CAP else payload.freeTokensRemaining,
+            heliumTokensUsed = payload.heliumTokensUsed,
+            hydrogenTokensUsed = payload.hydrogenTokensUsed,
+            radiumTokensUsed = payload.radiumTokensUsed,
+            nextTokenRefillEpochMs = refillAt,
+            integrityVerified = integrityVerified
+        )
+        _walletState.value = state
+        return state
+    }
+
+    private fun persistEncryptedLocked(payload: EncryptedWalletPayload) {
+        try {
+            val serialized = json.encodeToString(payload)
+            val aad = payload.userId.toByteArray(StandardCharsets.UTF_8)
+
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
+            cipher.updateAAD(aad)
+            val ciphertext = cipher.doFinal(serialized.toByteArray(StandardCharsets.UTF_8))
+            val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val cipherB64 = Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+            val combined = "$ivB64:$cipherB64"
+
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(getOrCreateHmacKey())
+            val digest = mac.doFinal("${userKeyPrefix(payload.userId)}|$combined".toByteArray(StandardCharsets.UTF_8))
+            val macB64 = Base64.encodeToString(digest, Base64.NO_WRAP)
+
+            prefs.edit()
+                .putString(dataKey(payload.userId), combined)
+                .putString(macKey(payload.userId), macB64)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to encrypt wallet state", e)
+        }
+    }
+
+    private fun readDecryptedPayloadLocked(userId: String): EncryptedWalletPayload? {
+        val combined = prefs.getString(dataKey(userId), null) ?: return EncryptedWalletPayload(
+            userId = userId,
+            normalizedEmail = activeEmail,
+            todayEpochDay = System.currentTimeMillis() / 86_400_000L,
+            lastTokenRefillEpochMs = System.currentTimeMillis()
+        )
+        val storedMac = prefs.getString(macKey(userId), null) ?: return null
+        return try {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(getOrCreateHmacKey())
+            val expected = mac.doFinal("${userKeyPrefix(userId)}|$combined".toByteArray(StandardCharsets.UTF_8))
+            val storedBytes = Base64.decode(storedMac, Base64.NO_WRAP)
+            if (!java.security.MessageDigest.isEqual(expected, storedBytes)) {
+                Log.w(TAG, "Wallet HMAC integrity mismatch detected for $userId")
+                return null
+            }
+
+            val parts = combined.split(":")
+            if (parts.size != 2) return null
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
+
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(), GCMParameterSpec(128, iv))
+            cipher.updateAAD(userId.toByteArray(StandardCharsets.UTF_8))
+            val plain = String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
+            val decoded = json.decodeFromString<EncryptedWalletPayload>(plain)
+            if (decoded.userId != userId) null else decoded
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed decrypting wallet state; resetting local cache safely", e)
+            null
+        }
+    }
+
+    private fun getOrCreateAesKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(AES_KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                AES_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun getOrCreateHmacKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(HMAC_KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, ANDROID_KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                HMAC_KEY_ALIAS,
+                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+            ).build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun userKeyPrefix(userId: String) = "v1:$userId"
+    private fun dataKey(userId: String) = "wallet_enc_$userId"
+    private fun macKey(userId: String) = "wallet_mac_$userId"
+
+    private companion object {
+        const val TAG = "EncryptedWalletStore"
+        const val PREFS_NAME = "eclipse_encrypted_wallet_v1"
+        const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        const val AES_KEY_ALIAS = "eclipse_wallet_aes_v1"
+        const val HMAC_KEY_ALIAS = "eclipse_wallet_hmac_v1"
+    }
+}

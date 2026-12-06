@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AlertLevel
@@ -38,15 +39,11 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.SensorSparkline
 import com.example.ui.components.StatusPill
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
-import com.example.ui.theme.CyanTelemetry
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.MatteHairline
-import com.example.ui.theme.OrchidGlow
-import com.example.ui.theme.VioletDeep
 import com.example.ui.theme.WhitePure
 
 @Composable
@@ -56,11 +53,17 @@ fun SensorsScreen(
     isDeviceOnlyMode: Boolean = false,
     onSimulateSensorReading: (HomeSensor, Double) -> Unit,
     onOpenAddDevice: () -> Unit,
+    extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = extraBottomPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -255,3 +258,10 @@ fun SensorsScreen(
         item { Spacer(modifier = Modifier.height(24.dp)) }
     }
 }
+
+private val InkPrimary: Color @Composable get() = EclipseTheme.palette.inkPrimary
+private val InkSecondary: Color @Composable get() = EclipseTheme.palette.inkSecondary
+private val MatteHairline: Color @Composable get() = EclipseTheme.palette.hairline
+private val VioletDeep: Color @Composable get() = EclipseTheme.palette.primaryDeep
+private val OrchidGlow: Color @Composable get() = EclipseTheme.palette.glow
+private val CyanTelemetry: Color @Composable get() = EclipseTheme.palette.accent

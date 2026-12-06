@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AdminContact
@@ -56,19 +57,15 @@ import com.example.data.model.AlertStatus
 import com.example.data.model.EmergencyAlert
 import com.example.data.model.InvitationDeliveryMode
 import com.example.data.model.InvitationStatus
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.ui.graphics.Color
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.CrimsonSosDeep
-import com.example.ui.theme.CyanTelemetry
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.MatteHairline
-import com.example.ui.theme.MatteSheetSurface
-import com.example.ui.theme.OrchidGlow
-import com.example.ui.theme.VioletDeep
 import com.example.ui.theme.WhitePure
 import java.util.Locale
 
@@ -89,7 +86,10 @@ fun AdminsSosScreen(
     onOpenSosSheet: () -> Unit,
     onAcknowledgeAlert: (EmergencyAlert) -> Unit,
     onRequireGoogleSignIn: () -> Unit = {},
+    isPremium: Boolean = false,
+    onOpenStudio: () -> Unit = {},
     onSignOut: () -> Unit,
+    extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     var showAddAdminDialog by remember { mutableStateOf(false) }
@@ -118,7 +118,12 @@ fun AdminsSosScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = extraBottomPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -158,6 +163,48 @@ fun AdminsSosScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(signOutLabel, color = OrchidGlow)
+                }
+            }
+        }
+
+        // Studio: Plans, Coins, Themes, Logo & Trusted Apps
+        item {
+            GlassCard(
+                highlighted = isPremium,
+                accentColor = OrchidGlow,
+                onClick = onOpenStudio,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admins_open_studio_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.WorkspacePremium,
+                            contentDescription = "EclipseHome Studio",
+                            tint = OrchidGlow
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (isPremium) "EclipseHome Studio (Premium Active)" else "Plans, Themes & Trusted Apps",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = InkPrimary
+                            )
+                            Text(
+                                text = "Coins, Light/Dark & Custom Themes, App Logo, SmartThings/Google Home/SmartLife & History",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                        }
+                    }
+                    TextButton(onClick = onOpenStudio) {
+                        Text(if (isPremium) "Customize" else "Open", color = OrchidGlow)
+                    }
                 }
             }
         }
@@ -671,3 +718,11 @@ private fun AddAdminWithEmailDialog(
         }
     )
 }
+
+private val InkPrimary: Color @Composable get() = EclipseTheme.palette.inkPrimary
+private val InkSecondary: Color @Composable get() = EclipseTheme.palette.inkSecondary
+private val MatteHairline: Color @Composable get() = EclipseTheme.palette.hairline
+private val MatteSheetSurface: Color @Composable get() = EclipseTheme.palette.sheetSurface
+private val VioletDeep: Color @Composable get() = EclipseTheme.palette.primaryDeep
+private val OrchidGlow: Color @Composable get() = EclipseTheme.palette.glow
+private val CyanTelemetry: Color @Composable get() = EclipseTheme.palette.accent

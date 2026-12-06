@@ -71,6 +71,7 @@
         "ipAddress": { "type": "string" },
         "ipPort": { "type": "integer" },
         "toolsStateJson": { "type": "string" },
+        "customFunctionsJson": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -174,6 +175,90 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "memberUids", "senderUid", "senderName", "senderEmail", "latitude", "longitude", "accuracyMeters", "message", "deliveryChannel", "status", "createdAt", "updatedAt"]
+    },
+    "WalletRecord": {
+      "title": "WalletRecord",
+      "description": "Server-validated coin, daily streak, token pool, and EclipseHome Premium entitlement state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "coins": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "lastStreakEpochDay": { "type": "integer" },
+        "googleSignInBonusClaimed": { "type": "boolean" },
+        "premiumUnlocked": { "type": "boolean" },
+        "lifetimeOwner": { "type": "boolean" },
+        "freeTokensRemaining": { "type": "integer" },
+        "lastTokenRefillEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "coins", "streakDays", "lastStreakEpochDay", "googleSignInBonusClaimed", "premiumUnlocked", "lifetimeOwner", "freeTokensRemaining", "lastTokenRefillEpochMs", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Synced Light/Dark/Custom theme, animation preset, custom logo preset, and default AI model.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "themeMode": { "type": "string", "enum": ["LIGHT", "DARK", "CUSTOM"] },
+        "customThemePreset": { "type": "string" },
+        "customPrimaryHex": { "type": "integer" },
+        "customAccentHex": { "type": "integer" },
+        "customSurfaceHex": { "type": "integer" },
+        "customDarkSurface": { "type": "boolean" },
+        "animationStyle": { "type": "string" },
+        "ambientMotionEnabled": { "type": "boolean" },
+        "launcherLogoPreset": { "type": "string" },
+        "customBadgeBase64": { "type": "string" },
+        "selectedAiModel": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "radium", "uranium"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "themeMode", "customThemePreset", "customPrimaryHex", "customAccentHex", "customSurfaceHex", "customDarkSurface", "animationStyle", "ambientMotionEnabled", "launcherLogoPreset", "customBadgeBase64", "selectedAiModel", "createdAt", "updatedAt"]
+    },
+    "AiThreadRecord": {
+      "title": "AiThreadRecord",
+      "description": "Saved Eclipse AI conversation history synced to Google Cloud for Premium members.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "modelId": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "radium", "uranium"] },
+        "previewText": { "type": "string" },
+        "messagesJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "modelId", "previewText", "messagesJson", "createdAt", "updatedAt"]
+    },
+    "ActivityLogRecord": {
+      "title": "ActivityLogRecord",
+      "description": "Cloud-synced activity log entry for device control, AI actions, rewards, and ecosystem events.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "title", "details", "createdAt"]
+    },
+    "LinkedEcosystemRecord": {
+      "title": "LinkedEcosystemRecord",
+      "description": "Allowlisted smart-home ecosystem link restricted strictly to SmartThings, Google Home, or SmartLife.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "provider": { "type": "string", "enum": ["SMARTTHINGS", "GOOGLE_HOME", "SMARTLIFE"] },
+        "linked": { "type": "boolean" },
+        "accountLabel": { "type": "string" },
+        "syncedDeviceCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "provider", "linked", "accountLabel", "syncedDeviceCount", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -212,6 +297,26 @@
     "/households/{householdId}/alerts/{alertId}": {
       "schema": { "$ref": "#/entities/EmergencyAlert" },
       "description": "Emergency SOS location alerts for household admins."
+    },
+    "/users/{userId}/private/{walletDocId}": {
+      "schema": { "$ref": "#/entities/WalletRecord" },
+      "description": "Owner-isolated encrypted rewards, streaks, and Premium entitlement record."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "User appearance, animation, app logo, and AI model preferences."
+    },
+    "/users/{userId}/aiThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/AiThreadRecord" },
+      "description": "Cloud-synced AI conversation history."
+    },
+    "/users/{userId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogRecord" },
+      "description": "Cloud-synced Premium activity logs."
+    },
+    "/users/{userId}/linkedEcosystems/{ecoId}": {
+      "schema": { "$ref": "#/entities/LinkedEcosystemRecord" },
+      "description": "Trusted smart-home ecosystem bridge records (SmartThings, Google Home, SmartLife only)."
     }
   }
 }

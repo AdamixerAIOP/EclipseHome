@@ -13,9 +13,11 @@ import androidx.room.RoomDatabase
         CachedRuleEntity::class,
         CachedAdminEntity::class,
         CachedAlertEntity::class,
-        CacheMetaEntity::class
+        CacheMetaEntity::class,
+        CachedAiThreadEntity::class,
+        CachedActivityLogEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class EclipseCacheDatabase : RoomDatabase() {

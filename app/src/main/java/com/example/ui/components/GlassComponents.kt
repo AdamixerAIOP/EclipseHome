@@ -1,11 +1,17 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,21 +48,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.core.LauncherIconManager
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.CrimsonSosDeep
-import com.example.ui.theme.LavenderSoftWash
-import com.example.ui.theme.MatteCardLavender
-import com.example.ui.theme.MatteCardWhite
-import com.example.ui.theme.MatteHairline
-import com.example.ui.theme.ResidentialCloud
-import com.example.ui.theme.ResidentialMist
-import com.example.ui.theme.VioletDeep
-import com.example.ui.theme.VioletPrimary
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.WhitePure
 
 @Composable
@@ -64,47 +66,66 @@ fun EclipseBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val palette = EclipseTheme.palette
+    val drift = if (palette.ambientMotionEnabled) {
+        val transition = rememberInfiniteTransition(label = "backdrop_ambient")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween((6000 * palette.animationScale).toInt().coerceAtLeast(1800)),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ambient_drift"
+        )
+        value
+    } else {
+        0.5f
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        ResidentialCloud,
-                        ResidentialMist,
-                        Color(0xFFF9FAFD)
+                        palette.backdropTop,
+                        palette.backdropMid,
+                        palette.backdropBottom
                     )
                 )
             )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Subtle top-right frosted lavender whisper (SmartThings-inspired airy wash)
+            val topAlpha = if (palette.isDark) 0.42f else 0.65f
+            val bottomAlpha = if (palette.isDark) 0.34f else 0.45f
+            val topCenter = Offset(size.width * (0.86f - 0.08f * drift), size.height * (0.08f + 0.04f * drift))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        LavenderSoftWash.copy(alpha = 0.65f),
-                        LavenderSoftWash.copy(alpha = 0.20f),
+                        palette.ambientTopGlow.copy(alpha = topAlpha),
+                        palette.ambientTopGlow.copy(alpha = topAlpha * 0.32f),
                         Color.Transparent
                     ),
-                    center = Offset(size.width * 0.88f, size.height * 0.08f),
-                    radius = size.minDimension * 0.72f
+                    center = topCenter,
+                    radius = size.minDimension * 0.78f
                 ),
-                center = Offset(size.width * 0.88f, size.height * 0.08f),
-                radius = size.minDimension * 0.72f
+                center = topCenter,
+                radius = size.minDimension * 0.78f
             )
 
-            // Ultra-soft bottom-left warm-cool mist balance
+            val botCenter = Offset(size.width * (0.14f + 0.06f * drift), size.height * 0.88f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFFE8F3F5).copy(alpha = 0.45f),
+                        palette.ambientBottomGlow.copy(alpha = bottomAlpha),
                         Color.Transparent
                     ),
-                    center = Offset(size.width * 0.14f, size.height * 0.88f),
-                    radius = size.minDimension * 0.60f
+                    center = botCenter,
+                    radius = size.minDimension * 0.64f
                 ),
-                center = Offset(size.width * 0.14f, size.height * 0.88f),
-                radius = size.minDimension * 0.60f
+                center = botCenter,
+                radius = size.minDimension * 0.64f
             )
         }
         content()
@@ -115,24 +136,26 @@ fun EclipseBackdrop(
 fun GlassCard(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
-    accentColor: Color = VioletPrimary,
+    accentColor: Color = EclipseTheme.palette.primary,
     cornerRadius: Dp = 24.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = EclipseTheme.palette
+    val stiffness = if (palette.animationScale < 0.5f) Spring.StiffnessHigh else Spring.StiffnessMediumLow
     val bgColor by animateColorAsState(
-        targetValue = if (highlighted) MatteCardLavender else MatteCardWhite,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (highlighted) palette.cardHighlightedColor else palette.cardColor,
+        animationSpec = spring(stiffness = stiffness),
         label = "matteBg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (highlighted) accentColor.copy(alpha = 0.28f) else MatteHairline,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (highlighted) accentColor.copy(alpha = 0.36f) else palette.hairline,
+        animationSpec = spring(stiffness = stiffness),
         label = "matteBorder"
     )
     val elevation by animateDpAsState(
         targetValue = if (highlighted) 4.dp else 1.5.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(stiffness = stiffness),
         label = "matteElevation"
     )
     val shape = RoundedCornerShape(cornerRadius)
@@ -159,16 +182,17 @@ fun StatusPill(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val isDark = EclipseTheme.palette.isDark
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = accentColor.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.22f))
+        color = accentColor.copy(alpha = if (isDark) 0.18f else 0.11f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (isDark) 0.38f else 0.22f))
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = accentColor,
+            color = if (isDark) accentColor.copy(alpha = 0.96f) else accentColor,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -218,6 +242,7 @@ fun SensorSparkline(
     lineColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val primary = EclipseTheme.palette.primary
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -279,7 +304,7 @@ fun SensorSparkline(
             center = Offset(lastX, lastY)
         )
         drawCircle(
-            color = VioletPrimary,
+            color = primary,
             radius = 3.8.dp.toPx(),
             center = Offset(lastX, lastY)
         )
@@ -289,32 +314,50 @@ fun SensorSparkline(
 @Composable
 fun EclipseBadgeOrb(
     modifier: Modifier = Modifier,
-    size: Dp = 44.dp
+    size: Dp = 44.dp,
+    customBadgeBase64: String = ""
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(VioletDeep, VioletPrimary, Color(0xFF917AF7))
+    val palette = EclipseTheme.palette
+    val customBitmap = androidx.compose.runtime.remember(customBadgeBase64) {
+        LauncherIconManager.decodeBase64Badge(customBadgeBase64)
+    }
+
+    if (customBitmap != null) {
+        Image(
+            bitmap = customBitmap.asImageBitmap(),
+            contentDescription = "Custom EclipseHome Logo",
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .border(2.dp, palette.glow.copy(alpha = 0.85f), CircleShape)
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(palette.primaryDeep, palette.primary, palette.accent)
+                    )
                 )
+                .border(2.dp, WhitePure.copy(alpha = 0.9f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(size * 0.46f)
+                    .clip(CircleShape)
+                    .background(WhitePure.copy(alpha = 0.92f))
             )
-            .border(2.dp, WhitePure, CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(size * 0.46f)
-                .clip(CircleShape)
-                .background(WhitePure.copy(alpha = 0.92f))
-        )
-        Box(
-            modifier = Modifier
-                .size(size * 0.34f)
-                .offset(x = size * 0.10f, y = -size * 0.08f)
-                .clip(CircleShape)
-                .background(VioletPrimary.copy(alpha = 0.85f))
-        )
+            Box(
+                modifier = Modifier
+                    .size(size * 0.34f)
+                    .offset(x = size * 0.10f, y = -size * 0.08f)
+                    .clip(CircleShape)
+                    .background(palette.primary.copy(alpha = 0.85f))
+            )
+        }
     }
 }

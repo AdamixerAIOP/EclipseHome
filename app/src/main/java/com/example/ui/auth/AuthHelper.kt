@@ -80,7 +80,7 @@ fun attemptAutoSignIn(
     scope.launch {
         try {
             val activityContext = context.findActivity() ?: context
-            val result = withTimeoutOrNull(4_000L) {
+            val result = withTimeoutOrNull(1_800L) {
                 credentialManager.getCredential(activityContext, request)
             }
             val cred = result?.credential

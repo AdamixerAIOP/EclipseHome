@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AutomationRule
 import com.example.data.model.HomeRoutine
@@ -47,16 +48,8 @@ import com.example.data.model.SmartDevice
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
 import androidx.compose.ui.graphics.Color
-import com.example.ui.theme.CyanTelemetry
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.MatteCardWhite
-import com.example.ui.theme.MatteSheetSurface
-import com.example.ui.theme.OrchidGlow
-import com.example.ui.theme.SwitchTrackOff
-import com.example.ui.theme.VioletDeep
-import com.example.ui.theme.VioletPrimary
 import com.example.ui.theme.WhitePure
 
 @Composable
@@ -70,6 +63,7 @@ fun AutomationsScreen(
     onCreateRoutine: (String, String, String, List<RoutineActionSpec>) -> Unit,
     onToggleRule: (AutomationRule) -> Unit,
     onCreateRule: (String, HomeSensor, RuleOperator, Double, SmartDevice, Boolean, Long) -> Unit,
+    extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     var showCreateRuleDialog by remember { mutableStateOf(false) }
@@ -77,7 +71,12 @@ fun AutomationsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = extraBottomPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -491,3 +490,13 @@ private fun CreateRuleDialog(
         }
     )
 }
+
+private val InkPrimary: Color @Composable get() = EclipseTheme.palette.inkPrimary
+private val InkSecondary: Color @Composable get() = EclipseTheme.palette.inkSecondary
+private val MatteCardWhite: Color @Composable get() = EclipseTheme.palette.cardColor
+private val MatteSheetSurface: Color @Composable get() = EclipseTheme.palette.sheetSurface
+private val SwitchTrackOff: Color @Composable get() = EclipseTheme.palette.switchTrackOff
+private val VioletPrimary: Color @Composable get() = EclipseTheme.palette.primary
+private val VioletDeep: Color @Composable get() = EclipseTheme.palette.primaryDeep
+private val OrchidGlow: Color @Composable get() = EclipseTheme.palette.glow
+private val CyanTelemetry: Color @Composable get() = EclipseTheme.palette.accent

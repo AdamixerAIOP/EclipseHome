@@ -166,6 +166,7 @@ fun AuthScreen(
                 Button(
                     onClick = {
                         errorMessage = null
+                        isCheckingSilent = false
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,
@@ -184,7 +185,7 @@ fun AuthScreen(
                             }
                         )
                     },
-                    enabled = !isLoading && !isCheckingSilent,
+                    enabled = !isLoading,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = VioletDeep,
                         contentColor = WhitePure
@@ -194,7 +195,7 @@ fun AuthScreen(
                         .height(54.dp)
                         .testTag("google_sign_in_button")
                 ) {
-                    if (isLoading || isCheckingSilent) {
+                    if (isLoading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             color = WhitePure,

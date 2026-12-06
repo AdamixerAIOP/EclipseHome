@@ -547,6 +547,7 @@ class SmartHomeRepository(
                         ipAddress = device.ipAddress,
                         ipPort = device.ipPort,
                         toolsStateJson = toolsJson,
+                        customFunctionsJson = device.customFunctionsJson,
                         cachedAtMillis = System.currentTimeMillis()
                     )
                 )
@@ -570,6 +571,64 @@ class SmartHomeRepository(
                         "numericValue" to clamped,
                         "statusText" to status,
                         "toolsStateJson" to toolsJson,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDeviceCustomFunctions(
+        householdId: String,
+        device: SmartDevice,
+        functions: List<com.example.data.model.CustomDeviceFunction>
+    ): Result<Unit> {
+        val encoded = DeviceToolsHelper.encodeCustomFunctions(functions)
+        if (isDeviceOnlyHousehold(householdId)) {
+            return try {
+                cacheDao.upsertDevice(
+                    CachedDeviceEntity(
+                        id = device.id,
+                        householdId = GUEST_HOUSEHOLD_ID,
+                        userId = GUEST_USER_ID,
+                        name = device.name,
+                        room = device.room,
+                        deviceType = device.deviceType,
+                        powerOn = device.powerOn,
+                        numericValue = device.numericValue,
+                        unit = device.unit,
+                        statusText = device.statusText,
+                        bluetoothAddress = device.bluetoothAddress,
+                        connectionKind = device.connectionKind,
+                        ipAddress = device.ipAddress,
+                        ipPort = device.ipPort,
+                        toolsStateJson = device.toolsStateJson,
+                        customFunctionsJson = encoded,
+                        cachedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+        val path = "households/$householdId/devices/${device.id}"
+        return try {
+            requireUserId()
+            require(device.id.isNotBlank()) { "Device ID cannot be blank" }
+            db.collection("households").document(householdId)
+                .collection("devices").document(device.id)
+                .update(
+                    mapOf(
+                        "customFunctionsJson" to encoded,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -913,6 +972,7 @@ class SmartHomeRepository(
                             ipAddress = dev.ipAddress,
                             ipPort = dev.ipPort,
                             toolsStateJson = dev.toolsStateJson,
+                            customFunctionsJson = dev.customFunctionsJson,
                             cachedAtMillis = now
                         )
                     )
@@ -1024,6 +1084,7 @@ class SmartHomeRepository(
                                     ipAddress = targetDevice.ipAddress,
                                     ipPort = targetDevice.ipPort,
                                     toolsStateJson = targetDevice.toolsStateJson,
+                                    customFunctionsJson = targetDevice.customFunctionsJson,
                                     cachedAtMillis = now
                                 )
                             )

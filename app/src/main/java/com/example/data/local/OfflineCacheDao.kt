@@ -147,4 +147,22 @@ interface OfflineCacheDao {
         clearAlerts(userId)
         if (items.isNotEmpty()) insertAlerts(items)
     }
+
+    @Query("SELECT * FROM cached_ai_threads WHERE userId = :userId ORDER BY updatedAtMillis DESC")
+    fun observeAiThreads(userId: String): Flow<List<CachedAiThreadEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAiThread(item: CachedAiThreadEntity)
+
+    @Query("DELETE FROM cached_ai_threads WHERE id = :threadId AND userId = :userId")
+    suspend fun deleteAiThread(threadId: String, userId: String)
+
+    @Query("SELECT * FROM cached_activity_logs WHERE userId = :userId ORDER BY createdAtMillis DESC LIMIT 100")
+    fun observeActivityLogs(userId: String): Flow<List<CachedActivityLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertActivityLog(item: CachedActivityLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertActivityLogs(items: List<CachedActivityLogEntity>)
 }

@@ -1,0 +1,355 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.EncryptedWalletStore
+import com.example.core.LauncherIconManager
+import com.example.data.ai.UraniumMediaEngine
+import com.example.data.local.CachedActivityLogEntity
+import com.example.data.local.CachedAiThreadEntity
+import com.example.data.model.AnimationStyleSetting
+import com.example.data.model.CustomThemePreset
+import com.example.data.model.EclipseAiModel
+import com.example.data.model.EclipsePlanLimits
+import com.example.data.model.LauncherLogoPreset
+import com.example.data.model.LinkedEcosystemDoc
+import com.example.data.model.ThemeModeSetting
+import com.example.data.model.TrustedEcosystem
+import com.example.data.model.UserPreferencesDoc
+import com.example.data.model.WalletUiState
+import com.example.data.remote.EclipseCloudRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class EclipseAccountViewModel(
+    private val appContext: Context,
+    private val walletStore: EncryptedWalletStore,
+    private val cloudRepository: EclipseCloudRepository,
+    private val mediaEngine: UraniumMediaEngine,
+    private val currentUserId: String,
+    private val currentUserEmail: String,
+    private val currentEmailVerified: Boolean
+) : ViewModel() {
+
+    val walletState: StateFlow<WalletUiState> = walletStore.walletState
+
+    private val _preferences = MutableStateFlow(UserPreferencesDoc(userId = currentUserId))
+    val preferences: StateFlow<UserPreferencesDoc> = _preferences.asStateFlow()
+
+    val aiThreads: StateFlow<List<CachedAiThreadEntity>> =
+        cloudRepository.observeAiThreads(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val activityLogs: StateFlow<List<CachedActivityLogEntity>> =
+        cloudRepository.observeActivityLogs(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val linkedEcosystems: StateFlow<List<LinkedEcosystemDoc>> =
+        cloudRepository.observeLinkedEcosystems(currentUserId)
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _feedbackMessage = MutableStateFlow<String?>(null)
+    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _isGeneratingLogo = MutableStateFlow(false)
+    val isGeneratingLogo: StateFlow<Boolean> = _isGeneratingLogo.asStateFlow()
+
+    private var lastSyncedStreakDays = -1
+
+    init {
+        val loaded = walletStore.loadForUser(
+            userId = currentUserId,
+            email = currentUserEmail,
+            emailVerified = currentEmailVerified
+        )
+        lastSyncedStreakDays = loaded.streakDays
+
+        viewModelScope.launch {
+            cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified)
+            cloudRepository.syncAiThreadsFromCloud(currentUserId)
+            cloudRepository.syncActivityLogsFromCloud(currentUserId)
+        }
+
+        viewModelScope.launch {
+            cloudRepository.observePreferences(currentUserId)
+                .catch { }
+                .collect { doc ->
+                    _preferences.value = doc
+                }
+        }
+    }
+
+    fun onAppForeground() {
+        val updated = walletStore.onForegroundSessionStart()
+        syncStreakAwardIfChanged(updated)
+    }
+
+    fun onForegroundTick() {
+        val updated = walletStore.onForegroundTick()
+        syncStreakAwardIfChanged(updated)
+    }
+
+    private fun syncStreakAwardIfChanged(updated: WalletUiState) {
+        if (updated.streakDays > lastSyncedStreakDays && updated.todayStreakCompleted) {
+            val prevStreak = lastSyncedStreakDays
+            lastSyncedStreakDays = updated.streakDays
+            viewModelScope.launch {
+                cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = false)
+                val weeklyMsg = if (updated.streakDays > 0 && updated.streakDays % 7 == 0) {
+                    " (+${EclipsePlanLimits.WEEKLY_STREAK_BONUS_COINS} weekly bonus!)"
+                } else ""
+                if (prevStreak >= 0) {
+                    _feedbackMessage.value = "Daily streak ${updated.streakDays}d! Earned coins$weeklyMsg"
+                }
+                cloudRepository.recordActivity(
+                    userId = currentUserId,
+                    isPremium = updated.isPremium,
+                    category = "STREAK",
+                    title = "Day ${updated.streakDays} Streak Completed",
+                    details = "Earned daily streak coins$weeklyMsg"
+                )
+            }
+        }
+    }
+
+    fun pushWalletStateAfterAiConsumption() {
+        viewModelScope.launch {
+            cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = false)
+        }
+    }
+
+    fun redeemPremiumWithCoins() {
+        viewModelScope.launch {
+            val res = walletStore.redeemPremiumWithCoins()
+            res.fold(
+                onSuccess = {
+                    cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
+                    _feedbackMessage.value = "EclipseHome Premium unlocked! Enjoy Uranium, Custom Themes & Cloud Sync."
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Not enough coins yet."
+                }
+            )
+        }
+    }
+
+    fun setThemeMode(mode: ThemeModeSetting) {
+        if (mode == ThemeModeSetting.CUSTOM && !walletState.value.isPremium) {
+            _feedbackMessage.value = "Custom Themes require EclipseHome Premium."
+            return
+        }
+        val next = _preferences.value.copy(themeMode = mode.name)
+        updatePreferences(next)
+    }
+
+    fun applyCustomThemePreset(preset: CustomThemePreset) {
+        if (!walletState.value.isPremium) {
+            _feedbackMessage.value = "Custom Themes require EclipseHome Premium."
+            return
+        }
+        val next = _preferences.value.copy(
+            themeMode = ThemeModeSetting.CUSTOM.name,
+            customThemePreset = preset.name,
+            customPrimaryHex = preset.primaryHex,
+            customAccentHex = preset.accentHex,
+            customSurfaceHex = preset.surfaceHex,
+            customDarkSurface = preset.isDark
+        )
+        updatePreferences(next)
+    }
+
+    fun updateCustomColors(primaryHex: Long, accentHex: Long, surfaceHex: Long, darkSurface: Boolean) {
+        if (!walletState.value.isPremium) {
+            _feedbackMessage.value = "Custom Themes require EclipseHome Premium."
+            return
+        }
+        val next = _preferences.value.copy(
+            themeMode = ThemeModeSetting.CUSTOM.name,
+            customThemePreset = CustomThemePreset.CUSTOM_BUILDER.name,
+            customPrimaryHex = primaryHex,
+            customAccentHex = accentHex,
+            customSurfaceHex = surfaceHex,
+            customDarkSurface = darkSurface
+        )
+        updatePreferences(next)
+    }
+
+    fun setAnimationStyle(style: AnimationStyleSetting, ambientMotion: Boolean) {
+        if (!walletState.value.isPremium) {
+            _feedbackMessage.value = "Custom Animations require EclipseHome Premium."
+            return
+        }
+        val next = _preferences.value.copy(
+            animationStyle = style.name,
+            ambientMotionEnabled = ambientMotion
+        )
+        updatePreferences(next)
+    }
+
+    fun setLauncherLogoPreset(preset: LauncherLogoPreset) {
+        if (!walletState.value.isPremium && preset != LauncherLogoPreset.DEFAULT_ECLIPSE) {
+            _feedbackMessage.value = "Custom App Logo requires EclipseHome Premium."
+            return
+        }
+        LauncherIconManager.applyLauncherPreset(appContext, preset)
+        updatePreferences(_preferences.value.copy(launcherLogoPreset = preset.id))
+        _feedbackMessage.value = "App icon preset set to ${preset.label}"
+    }
+
+    fun applyCustomLogoBitmap(bitmap: Bitmap) {
+        if (!walletState.value.isPremium) {
+            _feedbackMessage.value = "Custom App Logo requires EclipseHome Premium."
+            return
+        }
+        viewModelScope.launch {
+            val encoded = withContext(Dispatchers.IO) {
+                LauncherIconManager.encodeBadgeBitmapToBase64(bitmap)
+            }
+            updatePreferences(_preferences.value.copy(customBadgeBase64 = encoded))
+            _feedbackMessage.value = "Custom in-app EclipseHome logo updated!"
+        }
+    }
+
+    fun importCustomLogoFromUri(uri: Uri) {
+        if (!walletState.value.isPremium) {
+            _feedbackMessage.value = "Custom App Logo requires EclipseHome Premium."
+            return
+        }
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+            }
+            if (bmp == null) {
+                _feedbackMessage.value = "Could not load selected image."
+            } else {
+                applyCustomLogoBitmap(bmp)
+            }
+        }
+    }
+
+    fun clearCustomLogoBadge() {
+        updatePreferences(_preferences.value.copy(customBadgeBase64 = ""))
+        _feedbackMessage.value = "Reverted to EclipseHome classic badge"
+    }
+
+    fun generateCustomLogoWithUranium(prompt: String) {
+        if (!walletState.value.isPremium) {
+            _feedbackMessage.value = "Eclipse AI 5 Uranium requires EclipseHome Premium."
+            return
+        }
+        val clean = prompt.trim().ifBlank { "Sleek glowing cosmic obsidian & cobalt eclipse emblem" }
+        viewModelScope.launch {
+            _isGeneratingLogo.value = true
+            try {
+                val bundle = mediaEngine.generateImageOrLogo(clean, asAppLogo = true)
+                val bmp = bundle.generatedImage
+                if (bmp != null) {
+                    applyCustomLogoBitmap(bmp)
+                    recordActivity(
+                        category = "AI_URANIUM",
+                        title = "Generated Custom App Logo",
+                        details = clean.take(120)
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _feedbackMessage.value = e.localizedMessage ?: "Logo generation failed."
+            } finally {
+                _isGeneratingLogo.value = false
+            }
+        }
+    }
+
+    fun saveSelectedAiModel(model: EclipseAiModel) {
+        updatePreferences(_preferences.value.copy(selectedAiModel = model.id))
+    }
+
+    fun toggleTrustedEcosystem(
+        ecosystem: TrustedEcosystem,
+        link: Boolean,
+        accountLabel: String,
+        currentDeviceCount: Int
+    ) {
+        if (!walletState.value.isPremium) {
+            _feedbackMessage.value = "Trusted ecosystem bridges require EclipseHome Premium."
+            return
+        }
+        viewModelScope.launch {
+            val res = cloudRepository.setTrustedEcosystemLink(
+                userId = currentUserId,
+                isPremium = true,
+                providerInput = ecosystem.providerId,
+                linked = link,
+                accountLabel = accountLabel.ifBlank { currentUserEmail.ifBlank { ecosystem.displayName } },
+                syncedDeviceCount = if (link) currentDeviceCount.coerceAtLeast(1) else 0
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = {
+                    if (link) "${ecosystem.displayName} linked securely!" else "${ecosystem.displayName} disconnected."
+                },
+                onFailure = { it.localizedMessage ?: "Could not update ecosystem bridge." }
+            )
+        }
+    }
+
+    fun saveAiThreadIfPremium(
+        threadId: String,
+        title: String,
+        modelId: String,
+        previewText: String,
+        messagesJson: String
+    ) {
+        if (!walletState.value.isPremium) return
+        viewModelScope.launch {
+            cloudRepository.saveAiThread(
+                userId = currentUserId,
+                isPremium = true,
+                threadId = threadId,
+                title = title,
+                modelId = modelId,
+                previewText = previewText,
+                messagesJson = messagesJson
+            )
+        }
+    }
+
+    fun recordActivity(category: String, title: String, details: String) {
+        if (!walletState.value.isPremium) return
+        viewModelScope.launch {
+            cloudRepository.recordActivity(
+                userId = currentUserId,
+                isPremium = true,
+                category = category,
+                title = title,
+                details = details
+            )
+        }
+    }
+
+    private fun updatePreferences(next: UserPreferencesDoc) {
+        _preferences.value = next
+        viewModelScope.launch {
+            cloudRepository.savePreferences(currentUserId, next)
+        }
+    }
+
+    fun clearFeedback() {
+        _feedbackMessage.value = null
+    }
+}

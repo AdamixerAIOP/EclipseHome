@@ -53,10 +53,17 @@ service cloud.firestore {
     function isValidMemberUids(listVal) {
       return listVal is list &&
              listVal.size() >= 1 &&
-             listVal.size() <= 10 &&
+             listVal.size() <= 50 &&
              listVal[0] is string &&
              listVal[0].size() >= 1 &&
              listVal[0].size() <= 128;
+    }
+
+    function isOwnerEmailVerified() {
+      return isSignedIn() &&
+             request.auth.token.email != null &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'bououkdaadam962@gmail.com';
     }
 
     function isValidUserDirectory(data) {
@@ -91,7 +98,7 @@ service cloud.firestore {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
              isValidMemberUids(data.memberUids) &&
-             data.adminEmails is list && data.adminEmails.size() <= 10 &&
+             data.adminEmails is list && data.adminEmails.size() <= 50 &&
              (data.adminEmails.size() == 0 || (data.adminEmails[0] is string && data.adminEmails[0].size() <= 120)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -112,6 +119,7 @@ service cloud.firestore {
              (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 45)) &&
              (!('ipPort' in data) || (data.ipPort is int && data.ipPort >= 0 && data.ipPort <= 65535)) &&
              (!('toolsStateJson' in data) || (data.toolsStateJson is string && data.toolsStateJson.size() <= 1500)) &&
+             (!('customFunctionsJson' in data) || (data.customFunctionsJson is string && data.customFunctionsJson.size() <= 4000)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -338,7 +346,7 @@ service cloud.firestore {
           isValidId(deviceId) &&
           isValidDevice(incoming()) &&
           incoming().keys().hasAll(['ownerUid', 'memberUids', 'name', 'room', 'deviceType', 'powerOn', 'numericValue', 'unit', 'statusText', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['ownerUid', 'memberUids', 'name', 'room', 'deviceType', 'powerOn', 'numericValue', 'unit', 'statusText', 'bluetoothAddress', 'connectionKind', 'ipAddress', 'ipPort', 'toolsStateJson', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerUid', 'memberUids', 'name', 'room', 'deviceType', 'powerOn', 'numericValue', 'unit', 'statusText', 'bluetoothAddress', 'connectionKind', 'ipAddress', 'ipPort', 'toolsStateJson', 'customFunctionsJson', 'createdAt', 'updatedAt']) &&
           request.auth.uid in incoming().memberUids &&
           isHouseholdMember(householdId);
 
@@ -351,7 +359,8 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           (
             (incoming().diff(existing()).affectedKeys().hasOnly(['powerOn', 'numericValue', 'statusText', 'toolsStateJson', 'updatedAt'])) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'room', 'powerOn', 'numericValue', 'statusText', 'ipAddress', 'ipPort', 'toolsStateJson', 'memberUids', 'updatedAt']))
+            (incoming().diff(existing()).affectedKeys().hasOnly(['customFunctionsJson', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'room', 'powerOn', 'numericValue', 'statusText', 'ipAddress', 'ipPort', 'toolsStateJson', 'customFunctionsJson', 'memberUids', 'updatedAt']))
           );
 
         allow delete: if isSignedIn() && isValidId(householdId) && isValidId(deviceId) && request.auth.uid in existing().memberUids;
@@ -494,6 +503,188 @@ service cloud.firestore {
           );
 
         allow delete: if isSignedIn() && isValidId(householdId) && isValidId(alertId) && existing().ownerUid == request.auth.uid;
+      }
+    }
+
+    function isValidWalletRecord(data, userId) {
+      return data.userId == userId &&
+             data.coins is int && data.coins >= 0 && data.coins <= 1000000 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500 &&
+             data.lastStreakEpochDay is int && data.lastStreakEpochDay >= -1 && data.lastStreakEpochDay <= 100000 &&
+             data.googleSignInBonusClaimed is bool &&
+             data.premiumUnlocked is bool &&
+             data.lifetimeOwner is bool &&
+             data.freeTokensRemaining is int && data.freeTokensRemaining >= 0 && data.freeTokensRemaining <= 1000 &&
+             data.lastTokenRefillEpochMs is int && data.lastTokenRefillEpochMs >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.userId == userId &&
+             data.themeMode in ['LIGHT', 'DARK', 'CUSTOM'] &&
+             data.customThemePreset is string && data.customThemePreset.size() >= 1 && data.customThemePreset.size() <= 32 &&
+             data.customPrimaryHex is int &&
+             data.customAccentHex is int &&
+             data.customSurfaceHex is int &&
+             data.customDarkSurface is bool &&
+             data.animationStyle is string && data.animationStyle.size() >= 1 && data.animationStyle.size() <= 32 &&
+             data.ambientMotionEnabled is bool &&
+             data.launcherLogoPreset is string && data.launcherLogoPreset.size() >= 1 && data.launcherLogoPreset.size() <= 32 &&
+             data.customBadgeBase64 is string && data.customBadgeBase64.size() <= 25000 &&
+             data.selectedAiModel in ['carbon', 'helium', 'hydrogen', 'radium', 'uranium'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAiThreadRecord(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.modelId in ['carbon', 'helium', 'hydrogen', 'radium', 'uranium'] &&
+             data.previewText is string && data.previewText.size() <= 180 &&
+             data.messagesJson is string && data.messagesJson.size() <= 50000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActivityLogRecord(data, userId) {
+      return data.userId == userId &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 24 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.details is string && data.details.size() <= 240 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidLinkedEcosystemRecord(data, userId, ecoId) {
+      return data.userId == userId &&
+             ecoId in ['SMARTTHINGS', 'GOOGLE_HOME', 'SMARTLIFE'] &&
+             data.provider == ecoId &&
+             data.linked is bool &&
+             data.accountLabel is string && data.accountLabel.size() <= 80 &&
+             data.syncedDeviceCount is int && data.syncedDeviceCount >= 0 && data.syncedDeviceCount <= 1000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /private/{walletDocId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+          request.auth.uid == userId &&
+          walletDocId == 'wallet' &&
+          isValidWalletRecord(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumUnlocked', 'lifetimeOwner', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumUnlocked', 'lifetimeOwner', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'createdAt', 'updatedAt']) &&
+          (incoming().lifetimeOwner == false || isOwnerEmailVerified()) &&
+          (incoming().premiumUnlocked == false || incoming().lifetimeOwner == true) &&
+          (incoming().coins <= 20 || isOwnerEmailVerified());
+
+        allow update: if isSignedIn() &&
+          request.auth.uid == userId &&
+          walletDocId == 'wallet' &&
+          isValidWalletRecord(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (existing().googleSignInBonusClaimed == false || incoming().googleSignInBonusClaimed == true) &&
+          (incoming().lifetimeOwner == existing().lifetimeOwner || isOwnerEmailVerified()) &&
+          (
+            incoming().premiumUnlocked == existing().premiumUnlocked ||
+            isOwnerEmailVerified() ||
+            (
+              existing().premiumUnlocked == false &&
+              incoming().premiumUnlocked == true &&
+              existing().coins >= 500 &&
+              incoming().coins == existing().coins - 500
+            )
+          ) &&
+          (incoming().coins <= existing().coins + 13 || isOwnerEmailVerified()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumUnlocked', 'lifetimeOwner', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      match /preferences/{prefId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidId(prefId) &&
+          isValidUserPreferences(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'themeMode', 'customThemePreset', 'customPrimaryHex', 'customAccentHex', 'customSurfaceHex', 'customDarkSurface', 'animationStyle', 'ambientMotionEnabled', 'launcherLogoPreset', 'customBadgeBase64', 'selectedAiModel', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'themeMode', 'customThemePreset', 'customPrimaryHex', 'customAccentHex', 'customSurfaceHex', 'customDarkSurface', 'animationStyle', 'ambientMotionEnabled', 'launcherLogoPreset', 'customBadgeBase64', 'selectedAiModel', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidId(prefId) &&
+          isValidUserPreferences(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['themeMode', 'customThemePreset', 'customPrimaryHex', 'customAccentHex', 'customSurfaceHex', 'customDarkSurface', 'animationStyle', 'ambientMotionEnabled', 'launcherLogoPreset', 'customBadgeBase64', 'selectedAiModel', 'updatedAt']);
+
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(prefId);
+      }
+
+      match /aiThreads/{threadId} {
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow get: if isSignedIn() && request.auth.uid == userId && isValidId(threadId);
+
+        allow create: if isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidId(threadId) &&
+          isValidAiThreadRecord(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'modelId', 'previewText', 'messagesJson', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'modelId', 'previewText', 'messagesJson', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidId(threadId) &&
+          isValidAiThreadRecord(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'previewText', 'messagesJson', 'updatedAt']);
+
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(threadId);
+      }
+
+      match /activityLogs/{logId} {
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow get: if isSignedIn() && request.auth.uid == userId && isValidId(logId);
+
+        allow create: if isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidId(logId) &&
+          isValidActivityLogRecord(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'category', 'title', 'details', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'category', 'title', 'details', 'createdAt']);
+
+        allow update: if false;
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(logId);
+      }
+
+      match /linkedEcosystems/{ecoId} {
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow get: if isSignedIn() && request.auth.uid == userId && isValidId(ecoId);
+
+        allow create: if isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidId(ecoId) &&
+          isValidLinkedEcosystemRecord(incoming(), userId, ecoId) &&
+          incoming().keys().hasAll(['userId', 'provider', 'linked', 'accountLabel', 'syncedDeviceCount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'provider', 'linked', 'accountLabel', 'syncedDeviceCount', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidId(ecoId) &&
+          isValidLinkedEcosystemRecord(incoming(), userId, ecoId) &&
+          incoming().userId == existing().userId &&
+          incoming().provider == existing().provider &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['linked', 'accountLabel', 'syncedDeviceCount', 'updatedAt']);
+
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(ecoId);
       }
     }
   }

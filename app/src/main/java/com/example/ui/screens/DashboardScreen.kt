@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AlertStatus
@@ -58,23 +59,21 @@ import com.example.data.model.SmartDevice
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SosQuickButton
 import com.example.ui.components.StatusPill
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import com.example.data.model.WalletUiState
+import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
-import com.example.ui.theme.CyanTelemetry
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.LavenderSoftWash
-import com.example.ui.theme.MatteCardWhite
-import com.example.ui.theme.OrchidGlow
-import com.example.ui.theme.SwitchTrackOff
-import com.example.ui.theme.VioletDeep
-import com.example.ui.theme.VioletPrimary
 import com.example.ui.theme.WhitePure
 import java.util.Locale
 
@@ -88,6 +87,9 @@ fun DashboardScreen(
     selectedRoom: String,
     readOnlyOffline: Boolean,
     isDeviceOnlyMode: Boolean = false,
+    customBadgeBase64: String = "",
+    walletState: WalletUiState? = null,
+    onOpenStudio: () -> Unit = {},
     onSelectRoom: (String) -> Unit,
     onToggleDevice: (SmartDevice) -> Unit,
     onAdjustDeviceValue: (SmartDevice, Long) -> Unit,
@@ -97,6 +99,7 @@ fun DashboardScreen(
     onAcknowledgeAlert: (EmergencyAlert) -> Unit,
     onOpenSosSheet: () -> Unit,
     onOpenRoutinesTab: () -> Unit,
+    extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val rooms = remember(devices) {
@@ -114,7 +117,12 @@ fun DashboardScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = extraBottomPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header Row
@@ -124,27 +132,65 @@ fun DashboardScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = householdName,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = InkPrimary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    val activeCount = devices.count { it.powerOn }
-                    StatusPill(
-                        text = when {
-                            readOnlyOffline -> "CACHED READ-ONLY • ${devices.size} DEVICES"
-                            isDeviceOnlyMode -> "DEVICE-ONLY GUEST • $activeCount/${devices.size} ACTIVE"
-                            else -> "SYNCED • $activeCount/${devices.size} ACTIVE"
-                        },
-                        accentColor = when {
-                            readOnlyOffline -> AmberWarning
-                            isDeviceOnlyMode -> OrchidGlow
-                            else -> EmeraldSafe
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clickable(onClick = onOpenStudio)
+                            .testTag("home_badge_studio_button")
+                    ) {
+                        EclipseBadgeOrb(
+                            size = 40.dp,
+                            customBadgeBase64 = customBadgeBase64
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = householdName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = InkPrimary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val activeCount = devices.count { it.powerOn }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatusPill(
+                                text = when {
+                                    readOnlyOffline -> "CACHED • ${devices.size}"
+                                    isDeviceOnlyMode -> "GUEST • $activeCount/${devices.size}"
+                                    else -> "SYNCED • $activeCount/${devices.size}"
+                                },
+                                accentColor = when {
+                                    readOnlyOffline -> AmberWarning
+                                    isDeviceOnlyMode -> OrchidGlow
+                                    else -> EmeraldSafe
+                                }
+                            )
+                            if (walletState != null) {
+                                Surface(
+                                    onClick = onOpenStudio,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = EclipseTheme.palette.lavenderWash,
+                                    border = BorderStroke(1.dp, EclipseTheme.palette.primary.copy(alpha = 0.28f)),
+                                    modifier = Modifier.testTag("home_plan_coins_chip")
+                                ) {
+                                    Text(
+                                        text = if (walletState.isPremium) "PRO • ${walletState.coins}c" else "${walletState.coins}c",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EclipseTheme.palette.glow,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
-                    )
+                    }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 SosQuickButton(onClick = onOpenSosSheet)
             }
         }
@@ -623,3 +669,13 @@ internal fun formatSensorValue(v: Double): String {
     return if (v % 1.0 == 0.0) v.toInt().toString()
     else String.format(Locale.US, "%.1f", v)
 }
+
+private val InkPrimary: Color @Composable get() = EclipseTheme.palette.inkPrimary
+private val InkSecondary: Color @Composable get() = EclipseTheme.palette.inkSecondary
+private val MatteCardWhite: Color @Composable get() = EclipseTheme.palette.cardColor
+private val LavenderSoftWash: Color @Composable get() = EclipseTheme.palette.lavenderWash
+private val SwitchTrackOff: Color @Composable get() = EclipseTheme.palette.switchTrackOff
+private val VioletPrimary: Color @Composable get() = EclipseTheme.palette.primary
+private val VioletDeep: Color @Composable get() = EclipseTheme.palette.primaryDeep
+private val OrchidGlow: Color @Composable get() = EclipseTheme.palette.glow
+private val CyanTelemetry: Color @Composable get() = EclipseTheme.palette.accent

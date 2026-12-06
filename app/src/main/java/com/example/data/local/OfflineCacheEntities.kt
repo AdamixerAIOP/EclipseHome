@@ -26,6 +26,7 @@ data class CachedDeviceEntity(
     val ipAddress: String = "",
     val ipPort: Int = 80,
     val toolsStateJson: String = "",
+    val customFunctionsJson: String = "",
     val cachedAtMillis: Long
 ) {
     fun toDomain(): SmartDevice = SmartDevice(
@@ -41,7 +42,8 @@ data class CachedDeviceEntity(
         connectionKind = connectionKind,
         ipAddress = ipAddress,
         ipPort = ipPort,
-        toolsStateJson = toolsStateJson
+        toolsStateJson = toolsStateJson,
+        customFunctionsJson = customFunctionsJson
     )
 }
 
@@ -184,4 +186,25 @@ data class CacheMetaEntity(
     val householdId: String,
     val householdName: String,
     val lastSyncedMillis: Long
+)
+
+@Entity(tableName = "cached_ai_threads")
+data class CachedAiThreadEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val title: String,
+    val modelId: String,
+    val previewText: String,
+    val messagesJson: String,
+    val updatedAtMillis: Long
+)
+
+@Entity(tableName = "cached_activity_logs")
+data class CachedActivityLogEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val category: String,
+    val title: String,
+    val details: String,
+    val createdAtMillis: Long
 )
