@@ -487,6 +487,31 @@ fun AuthScreen(
                             color = VioletPrimary
                         )
                     }
+
+                    if (!isSignUpMode) {
+                        TextButton(
+                            onClick = {
+                                focusManager.clearFocus()
+                                errorMessage = null
+                                onSendPasswordReset(
+                                    email = emailInput,
+                                    onSuccess = { msg -> errorMessage = msg },
+                                    onError = { err -> errorMessage = err },
+                                    scope = scope
+                                )
+                            },
+                            enabled = !isBusy && emailInput.isNotBlank(),
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("forgot_password_button")
+                        ) {
+                            Text(
+                                text = "Forgot / Set Password via Email",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VioletPrimary
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

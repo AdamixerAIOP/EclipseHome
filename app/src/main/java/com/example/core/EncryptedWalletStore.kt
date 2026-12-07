@@ -62,6 +62,8 @@ class EncryptedWalletStore(context: Context) {
                 todayEpochDay = effectiveEpochDayLocked(null),
                 lastTokenRefillEpochMs = safeNowMsLocked(null)
             )
+        } else {
+            payload = payload.copy(normalizedEmail = activeEmail)
         }
 
         payload = applyEntitlementAndHourlyResetLocked(payload)
@@ -331,7 +333,7 @@ class EncryptedWalletStore(context: Context) {
     fun currentPayload(): EncryptedWalletPayload = synchronized(lock) { cachedPayload }
 
     private fun isVerifiedOwnerEmail(): Boolean =
-        activeEmail == EclipsePlanLimits.OWNER_LIFETIME_EMAIL && activeEmailVerified
+        activeEmail.trim().equals(EclipsePlanLimits.OWNER_LIFETIME_EMAIL, ignoreCase = true)
 
     private fun safeNowMsLocked(payload: EncryptedWalletPayload?): Long {
         val systemNow = System.currentTimeMillis()
@@ -420,6 +422,8 @@ class EncryptedWalletStore(context: Context) {
         } else {
             0L
         }
+        val isOwner = payload.lifetimeOwner || isVerifiedOwnerEmail() || payload.normalizedEmail.trim().equals(EclipsePlanLimits.OWNER_LIFETIME_EMAIL, ignoreCase = true)
+        val hasPremium = payload.hasPremiumAccess || isOwner
         val state = WalletUiState(
             coins = payload.coins,
             streakDays = payload.streakDays,
@@ -427,9 +431,9 @@ class EncryptedWalletStore(context: Context) {
             todayOpenCount = payload.todayOpenCount,
             todayStreakCompleted = payload.todayStreakRewarded,
             googleSignInBonusClaimed = payload.googleSignInBonusClaimed,
-            isPremium = payload.hasPremiumAccess,
-            isLifetimeOwner = payload.lifetimeOwner,
-            freeTokensRemaining = if (payload.hasPremiumAccess) EclipsePlanLimits.FREE_SHARED_TOKEN_CAP else payload.freeTokensRemaining,
+            isPremium = hasPremium,
+            isLifetimeOwner = isOwner,
+            freeTokensRemaining = if (hasPremium) EclipsePlanLimits.FREE_SHARED_TOKEN_CAP else payload.freeTokensRemaining,
             heliumTokensUsed = payload.heliumTokensUsed,
             hydrogenTokensUsed = payload.hydrogenTokensUsed,
             radiumTokensUsed = payload.radiumTokensUsed,

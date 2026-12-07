@@ -282,6 +282,27 @@ fun onEmailSignUp(
     }
 }
 
+fun onSendPasswordReset(
+    email: String,
+    onSuccess: (String) -> Unit,
+    onError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val cleanEmail = email.trim()
+    if (cleanEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+        onError("Please enter your email address to receive a password reset link.")
+        return
+    }
+    scope.launch {
+        try {
+            Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
+            onSuccess("Password reset link sent to $cleanEmail! Check your email to set a password, then sign in.")
+        } catch (e: Exception) {
+            onError(e.localizedMessage ?: "Failed to send password reset email.")
+        }
+    }
+}
+
 fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,

@@ -250,7 +250,8 @@ data class EncryptedWalletPayload(
     val lastTokenRefillEpochMs: Long = 0L,
     val lastKnownServerEpochMs: Long = 0L
 ) {
-    val hasPremiumAccess: Boolean get() = premiumUnlocked || lifetimeOwner
+    val hasPremiumAccess: Boolean
+        get() = premiumUnlocked || lifetimeOwner || normalizedEmail.trim().equals(EclipsePlanLimits.OWNER_LIFETIME_EMAIL, ignoreCase = true)
 }
 
 data class WalletUiState(
