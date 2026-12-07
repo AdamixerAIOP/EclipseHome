@@ -5,6 +5,14 @@
     <string name="auth_title">EclipseHome</string>
     <string name="auth_subtitle">Unified smart home orchestration, live sensor telemetry, AI command control, and fail-safe emergency alerts.</string>
     <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_sign_in_email">Sign In with Email</string>
+    <string name="auth_sign_up_email">Create Account</string>
+    <string name="auth_email_label">Email Address</string>
+    <string name="auth_password_label">Password</string>
+    <string name="auth_or_divider">OR CONTINUE WITH EMAIL</string>
+    <string name="auth_create_account_action">Create Account &amp; Password</string>
+    <string name="auth_switch_to_signup">Need an account? Create one with password</string>
+    <string name="auth_switch_to_signin">Already have an account? Sign in with password</string>
     <string name="auth_continue_guest">Continue as Guest</string>
     <string name="auth_guest_caption">Local to this device only • No multi-device sync</string>
     <string name="auth_signing_in">Connecting to your home…</string>

@@ -131,7 +131,24 @@ fun onGoogleSignInClicked(
     scope.launch {
         try {
             val activityContext = context.findActivity() ?: context
-            val cred = credentialManager.getCredential(activityContext, request).credential
+            val credentialResponse = try {
+                credentialManager.getCredential(activityContext, request)
+            } catch (firstAttempt: Exception) {
+                if (firstAttempt is CancellationException && firstAttempt !is GetCredentialCancellationException) {
+                    throw firstAttempt
+                }
+                Log.w(TAG, "GetSignInWithGoogleOption failed or cancelled (${firstAttempt.message}), trying GetGoogleIdOption fallback...")
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .setFilterByAuthorizedAccounts(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activityContext, fallbackRequest)
+            }
+            val cred = credentialResponse.credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(
@@ -158,13 +175,13 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: NoCredentialException) {
             Log.e(TAG, "No Google credentials available", e)
-            onAuthError("No Google account found on this device. Add a Google account in Android Settings or continue as Guest.")
+            onAuthError("No Google account found on this device. Add a Google account in Android Settings or use Email & Password.")
         } catch (e: GetCredentialProviderConfigurationException) {
             Log.e(TAG, "Credential provider configuration error", e)
-            onAuthError("Google Play Services credential provider unavailable. Update Google Play Services or continue as Guest.")
+            onAuthError("Google Play Services credential provider unavailable. Update Google Play Services or use Email & Password.")
         } catch (e: GetCredentialUnsupportedException) {
             Log.e(TAG, "Credential Manager unsupported", e)
-            onAuthError("Google Sign-In is unsupported on this device configuration. You can continue as Guest.")
+            onAuthError("Google Sign-In is unsupported on this device configuration. You can sign in with Email & Password.")
         } catch (e: FirebaseNetworkException) {
             Log.e(TAG, "Firebase network error during sign-in", e)
             onAuthError("Network error while signing in with Google. Check your internet connection and retry.")
@@ -177,7 +194,7 @@ fun onGoogleSignInClicked(
                 msg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
                 msg.contains("reauth", ignoreCase = true)
             ) {
-                "Google Sign-In certificate/OAuth check failed ($msg). If you built a custom release APK, register its SHA-1 in Firebase or install the debug APK."
+                "Google Sign-In certificate/OAuth check failed ($msg). You can sign in with Email & Password below."
             } else {
                 e.localizedMessage ?: "Google Sign-In failed ($msg)."
             }
@@ -185,6 +202,82 @@ fun onGoogleSignInClicked(
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+        }
+    }
+}
+
+fun onEmailSignIn(
+    email: String,
+    password: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val cleanEmail = email.trim()
+    if (cleanEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+        onError("Please enter a valid email address.")
+        return
+    }
+    if (password.length < 6) {
+        onError("Password must be at least 6 characters.")
+        return
+    }
+    scope.launch {
+        try {
+            Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            onSuccess()
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Sign-in failed."
+            val friendly = when {
+                msg.contains("no user record", ignoreCase = true) || msg.contains("invalid-credential", ignoreCase = true) ->
+                    "Invalid email or password. If you don't have an account yet, switch to 'Create Account'."
+                msg.contains("password is invalid", ignoreCase = true) ->
+                    "Incorrect password. Please try again."
+                msg.contains("disabled", ignoreCase = true) ->
+                    "Email/Password provider is not enabled in Firebase Console. Please enable it in Firebase Console under Authentication > Sign-in method."
+                msg.contains("network", ignoreCase = true) ->
+                    "Network error. Check your internet connection and try again."
+                else -> msg
+            }
+            onError(friendly)
+        }
+    }
+}
+
+fun onEmailSignUp(
+    email: String,
+    password: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    val cleanEmail = email.trim()
+    if (cleanEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+        onError("Please enter a valid email address.")
+        return
+    }
+    if (password.length < 6) {
+        onError("Password must be at least 6 characters.")
+        return
+    }
+    scope.launch {
+        try {
+            Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            onSuccess()
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Registration failed."
+            val friendly = when {
+                msg.contains("already in use", ignoreCase = true) || msg.contains("email-already-in-use", ignoreCase = true) ->
+                    "An account with this email already exists. Switch to 'Sign In' to enter your password."
+                msg.contains("weak-password", ignoreCase = true) || msg.contains("weak", ignoreCase = true) ->
+                    "Password is too weak. Please choose at least 6 characters."
+                msg.contains("disabled", ignoreCase = true) ->
+                    "Email/Password provider is not enabled in Firebase Console. Please enable it in Firebase Console under Authentication > Sign-in method."
+                msg.contains("network", ignoreCase = true) ->
+                    "Network error. Check your internet connection and try again."
+                else -> msg
+            }
+            onError(friendly)
         }
     }
 }
