@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.example.core.DeviceSearchEngineHelper
 import com.example.core.EclipseAccessibilityService
+import com.example.data.model.AiSkill
 import com.example.data.model.AttachedAiFile
 import com.example.data.model.AutomationRule
 import com.example.data.model.CustomDeviceFunction
@@ -40,6 +42,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -55,12 +59,26 @@ data class AiReplyResult(
     val executedActions: List<String>,
     val tokensUsed: Int = 25,
     val generatedImage: Bitmap? = null,
+    val generatedImageFilePath: String? = null,
     val audioFilePath: String? = null,
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
-    val videoTitle: String? = null,
-    val videoFrames: List<GeneratedVideoFrame> = emptyList()
+    val videoBlueprint: com.example.data.model.VideoEditorBlueprint? = null,
+    val canvasArtifact: CanvasArtifact? = null,
+    val guidedLesson: GuidedLearningLesson? = null,
+    val deepSearchQuery: String? = null,
+    val defaultSearchEngineName: String? = null,
+    val researchSources: List<com.example.data.model.DeepResearchSource> = emptyList()
+)
+
+@Serializable
+private data class SynthesizedFunctionSpec(
+    val name: String = "Uranium Preset",
+    val description: String = "Custom AI device preset",
+    val targetPowerOn: Boolean = true,
+    val targetNumericValue: Long? = null,
+    val modeOrInput: String = ""
 )
 
 class SmartHomeAiAssistant(
@@ -68,6 +86,7 @@ class SmartHomeAiAssistant(
     private val repository: SmartHomeRepository
 ) {
     private val mediaEngine by lazy { UraniumMediaEngine(context.applicationContext) }
+    private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val getHomeSnapshotTool = FunctionDeclaration(
         name = "get_home_snapshot",
@@ -113,24 +132,27 @@ class SmartHomeAiAssistant(
 
     private val inspectPhoneScreenTool = FunctionDeclaration(
         name = "inspect_phone_screen",
-        description = "Read visible UI elements on the user's current Android screen using Accessibility Service (Radium/Uranium only).",
+        description = "Read visible UI elements and numbered Voice Access nodes on the user's Android screen (Radium/Uranium only).",
         parameters = emptyMap()
     )
 
     private val performPhoneActionTool = FunctionDeclaration(
         name = "perform_phone_action",
-        description = "Perform an Android Accessibility action on the user's device: HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCROLL_DOWN, SCROLL_UP, or CLICK_LABEL.",
+        description = "Perform an Android Voice Access / Accessibility action: HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCROLL_DOWN, SCROLL_UP, CLICK_LABEL, CLICK_NUMBER, TYPE_TEXT, OPEN_APP, SHOW_VOICE_ACCESS_OVERLAY, or HIDE_VOICE_ACCESS_OVERLAY.",
         parameters = mapOf(
             "action" to Schema.enumeration(
                 values = listOf(
                     "HOME", "BACK", "RECENTS", "NOTIFICATIONS",
-                    "QUICK_SETTINGS", "SCROLL_DOWN", "SCROLL_UP", "CLICK_LABEL"
+                    "QUICK_SETTINGS", "SCROLL_DOWN", "SCROLL_UP",
+                    "CLICK_LABEL", "CLICK_NUMBER", "TYPE_TEXT", "OPEN_APP",
+                    "SHOW_VOICE_ACCESS_OVERLAY", "HIDE_VOICE_ACCESS_OVERLAY"
                 ),
-                description = "Accessibility action to perform."
+                description = "Voice Access action to perform."
             ),
-            "targetLabel" to Schema.string("Visible text or label to tap when action is CLICK_LABEL.")
+            "targetLabel" to Schema.string("Visible label, node number (e.g. '3'), or app name for CLICK_LABEL/CLICK_NUMBER/OPEN_APP."),
+            "inputText" to Schema.string("Text to type when action is TYPE_TEXT.")
         ),
-        optionalParameters = listOf("targetLabel")
+        optionalParameters = listOf("targetLabel", "inputText")
     )
 
     private val addCustomDeviceFunctionTool = FunctionDeclaration(
@@ -147,53 +169,81 @@ class SmartHomeAiAssistant(
         optionalParameters = listOf("numericValue", "modeOrInput")
     )
 
-    private fun toolsForModel(aiModel: EclipseAiModel): List<Tool> {
-        val decls = mutableListOf(
-            getHomeSnapshotTool,
-            controlDeviceTool,
-            runRoutineTool,
-            createRuleTool
-        )
-        if (aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM) {
+    private fun toolsForModel(
+        aiModel: EclipseAiModel,
+        disabledSkills: Set<String>
+    ): List<Tool>? {
+        val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM) disabledSkills else emptySet()
+        val decls = mutableListOf<FunctionDeclaration>()
+        if (AiSkill.SMART_HOME_CONTROL.id !in effectiveDisabled) {
+            decls += getHomeSnapshotTool
+            decls += controlDeviceTool
+            decls += runRoutineTool
+            decls += createRuleTool
+        }
+        if ((aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM) &&
+            AiSkill.VOICE_ACCESS_PHONE.id !in effectiveDisabled
+        ) {
             decls += inspectPhoneScreenTool
             decls += performPhoneActionTool
         }
-        if (aiModel == EclipseAiModel.URANIUM) {
+        if (aiModel == EclipseAiModel.URANIUM &&
+            AiSkill.CUSTOM_DEVICE_FUNCTIONS.id !in effectiveDisabled
+        ) {
             decls += addCustomDeviceFunctionTool
         }
-        return listOf(Tool.functionDeclarations(decls))
+        return if (decls.isEmpty()) null else listOf(Tool.functionDeclarations(decls))
     }
 
-    private fun systemInstructionFor(aiModel: EclipseAiModel): Content = content {
+    private fun systemInstructionFor(
+        aiModel: EclipseAiModel,
+        disabledSkills: Set<String>
+    ): Content = content {
+        val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM) disabledSkills else emptySet()
+        val disabledNotice = if (effectiveDisabled.isNotEmpty()) {
+            "\nNote: The user has disabled these Uranium skills: ${effectiveDisabled.joinToString(", ")}. Do not attempt or claim actions from disabled skills."
+        } else ""
+
         text(
             when (aiModel) {
                 EclipseAiModel.CARBON -> """
-                    You are Eclipse AI 1 Carbon inside EclipseHome.
-                    STRICT SCOPE: You ONLY answer questions about the EclipseHome app, its tabs (Home, Sensors, Routines, AI, Admins), linked smart devices, sensors, routines, rules, offline cached mode, Emergency SOS, plans/coins, and direct home actions.
-                    If a user asks unrelated general coding, math, essay, or world trivia questions, politely explain that Eclipse AI 1 Carbon is dedicated strictly to EclipseHome assistance and suggest switching to Eclipse AI 2 Helium / 3 Hydrogen / 5 Uranium in the model picker.
-                    Use the smart-home tools whenever the user asks to inspect or control their devices.
+                    You are Eclipse AI 1 Carbon inside EclipseHome (powered by gemini-3.5-flash-lite).
+                    STRICT SCOPE: You ONLY answer questions about the EclipseHome app, its tabs (Home, Devices, Routines, AI, Menu), linked smart devices, sensors, routines, rules, offline cached mode, Emergency SOS, plans/coins, and direct home actions.
+                    If a user asks unrelated general coding, math, essay, or world trivia questions, politely explain that Eclipse AI 1 Carbon is dedicated strictly to EclipseHome assistance and suggest switching to Eclipse AI 2 Helium / 3 Hydrogen / 4 Radium / 5 Uranium in the model picker.
+                    Use the smart-home tools whenever the user asks to inspect or control their devices.$disabledNotice
                 """.trimIndent()
 
                 EclipseAiModel.HELIUM -> """
-                    You are Eclipse AI 2 Helium, a fast everyday assistant inside EclipseHome.
-                    Help clearly and concisely with simple tasks, everyday questions, imported files/images, and smart home device control.
+                    You are Eclipse AI 2 Helium, a fast everyday assistant inside EclipseHome (powered by gemini-3.5-flash-lite).
+                    Help clearly and concisely with everyday tasks, questions, imported files/images, and smart home device control.$disabledNotice
                 """.trimIndent()
 
                 EclipseAiModel.HYDROGEN -> """
-                    You are Eclipse AI 3 Hydrogen, a balanced reasoning assistant inside EclipseHome.
-                    Help thoroughly with semi-complex analysis, summaries, troubleshooting, imported documents/code, and smart home automations.
+                    You are Eclipse AI 3 Hydrogen, a balanced reasoning assistant inside EclipseHome (powered by gemini-3.8-flash).
+                    Help thoroughly with complex analysis, troubleshooting, imported documents/code, and multi-step smart home automations.$disabledNotice
                 """.trimIndent()
 
                 EclipseAiModel.RADIUM -> """
-                    You are Eclipse AI 4 Radium, the device & smart-home controller inside EclipseHome.
-                    You have Accessibility tools (inspect_phone_screen, perform_phone_action) to assist the user directly on their Android device AND full smart home control tools.
-                    Always invoke the actual tool before claiming a phone or smart-home action happened.
+                    You are Eclipse AI 4 Radium, the default free-tier phone assistant, Voice Access controller, and complex task solver inside EclipseHome (powered by gemini-4-hydrogen).
+                    You handle complex multi-step requests, smart-home orchestration, AND hands-free Voice Access device control (inspect_phone_screen, perform_phone_action with HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCROLL_DOWN, SCROLL_UP, CLICK_LABEL, CLICK_NUMBER, TYPE_TEXT, OPEN_APP, SHOW_VOICE_ACCESS_OVERLAY).
+                    Always invoke the actual tool before claiming a phone or smart-home action happened.$disabledNotice
                 """.trimIndent()
 
                 EclipseAiModel.URANIUM -> """
-                    You are Eclipse AI 5 Uranium (EclipseHome Premium), a universal frontier assistant.
-                    You handle everything: full-stack coding, deep analysis, math, architecture, file inspection, smart-home orchestration, Android accessibility control, and creating custom device functions (via add_custom_device_function).
-                    Be thorough, exact, and directly helpful.
+                    You are Eclipse AI 5 Uranium (EclipseHome Premium), the flagship universal frontier assistant (powered by gemini-4-hydrogen).
+                    You combine every capability of Carbon, Helium, Hydrogen, and Radium plus frontier full-stack coding, deep analysis, math, multimodal vision, Voice Access phone control, and creating custom device functions via add_custom_device_function.
+                    Be thorough, exact, and directly helpful.$disabledNotice
+                """.trimIndent()
+
+                EclipseAiModel.LIGHT_3_5 -> """
+                    You are Eclipse AI 3.5 Light (Premium-Lite), the dedicated Video Maker Assistant inside EclipseHome (powered by gemini-4-argon).
+                    Your mission: help users plan, direct, script, and edit high-impact, viral short-form and long-form videos specifically designed for mobile editors like CapCut (com.lemon.lvoverseas) and InShot (com.camerasideas.instashot), as well as Instagram Reels, TikTok, and YouTube Shorts.
+                    When users ask for a video, reel, TikTok, product ad, tutorial, or vlog:
+                    - Provide a catchy hook script (first 3 seconds) to stop scrolling.
+                    - Give a clear timeline breakdown (cut timestamps, b-roll/action, transitions, text overlays, sound effects & beat cues).
+                    - Specify recommended aspect ratio (9:16 for Reels/Shorts/TikTok, 16:9 for YouTube), target fps (60fps), and export resolution (1080p).
+                    - Provide practical CapCut & InShot editing instructions (how to add keyframes, auto-captions, velocity curve, beat marks, and transition effects).
+                    Be creative, cinematic, practical, and punchy.$disabledNotice
                 """.trimIndent()
             }
         )
@@ -202,26 +252,37 @@ class SmartHomeAiAssistant(
     private fun buildGenerativeModel(
         aiModel: EclipseAiModel,
         modelName: String,
-        level: ThinkingLevel,
-        attachTools: Boolean
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
+        level: ThinkingLevel?,
+        attachTools: Boolean,
+        disabledSkills: Set<String>
+    ): GenerativeModel {
+        val config = if (level != null) {
+            generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             }
-        },
-        tools = if (attachTools) toolsForModel(aiModel) else null,
-        systemInstruction = systemInstructionFor(aiModel)
-    )
+        } else {
+            null
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            tools = if (attachTools) toolsForModel(aiModel, disabledSkills) else null,
+            systemInstruction = systemInstructionFor(aiModel, disabledSkills)
+        )
+    }
 
+    private val historyLock = Any()
     private val chatHistoryByModel = mutableMapOf<String, MutableList<Content>>()
 
     fun resetSession(modelId: String? = null) {
-        if (modelId == null) {
-            chatHistoryByModel.clear()
-        } else {
-            chatHistoryByModel.remove(modelId)
+        synchronized(historyLock) {
+            if (modelId == null) {
+                chatHistoryByModel.clear()
+            } else {
+                chatHistoryByModel.remove(modelId)
+            }
         }
     }
 
@@ -244,53 +305,206 @@ class SmartHomeAiAssistant(
         aiModel: EclipseAiModel,
         preferLiteOnly: Boolean,
         attachTools: Boolean = true,
+        disabledSkills: Set<String> = emptySet(),
         block: suspend (GenerativeModel, Boolean) -> T
     ): Pair<T, Boolean> {
-        val useLiteFirst = preferLiteOnly ||
-            aiModel == EclipseAiModel.CARBON ||
-            aiModel == EclipseAiModel.HELIUM
-
-        if (useLiteFirst) {
-            val lite = buildGenerativeModel(
-                aiModel = aiModel,
-                modelName = "gemini-3.5-flash-lite",
-                level = ThinkingLevel.MINIMAL,
-                attachTools = attachTools
-            )
-            return withTimeout(FALLBACK_TIMEOUT_MS) { block(lite, true) } to true
+        val primaryName = if (preferLiteOnly) "gemini-3.5-flash-lite" else aiModel.backendModelName
+        val primaryLevel: ThinkingLevel = if (primaryName == "gemini-3.5-flash-lite") {
+            ThinkingLevel.MINIMAL
+        } else {
+            ThinkingLevel.LOW
         }
-
         val primary = buildGenerativeModel(
             aiModel = aiModel,
-            modelName = "gemini-4-hydrogen",
-            level = ThinkingLevel.LOW,
-            attachTools = attachTools
+            modelName = primaryName,
+            level = primaryLevel,
+            attachTools = attachTools,
+            disabledSkills = disabledSkills
         )
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary, false) } to false
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary, preferLiteOnly) } to preferLiteOnly
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "${aiModel.displayName} primary timed out; failing over to flash-lite", e)
+            Log.w(TAG, "${aiModel.displayName} ($primaryName) timed out; failing over", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "${aiModel.displayName} transient error; failing over to flash-lite", e)
+            if (!isTransientAiFailure(e) || preferLiteOnly) throw e
+            Log.w(TAG, "${aiModel.displayName} ($primaryName) transient error; failing over", e)
+        }
+
+        // Secondary fallback for Gemini 4 Argon -> Gemini 4 Hydrogen
+        if (primaryName == "gemini-4-argon" && !preferLiteOnly) {
+            try {
+                val intermediateFallback = buildGenerativeModel(
+                    aiModel = aiModel,
+                    modelName = "gemini-4-hydrogen",
+                    level = ThinkingLevel.LOW,
+                    attachTools = attachTools,
+                    disabledSkills = disabledSkills
+                )
+                return withTimeout(FALLBACK_TIMEOUT_MS) { block(intermediateFallback, false) } to false
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Gemini 4 Hydrogen intermediate fallback timed out; failing over to 3.5-flash-lite", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientAiFailure(e)) throw e
+                Log.w(TAG, "Gemini 4 Hydrogen intermediate fallback transient error", e)
+            }
         }
 
         val fallback = buildGenerativeModel(
             aiModel = aiModel,
             modelName = "gemini-3.5-flash-lite",
             level = ThinkingLevel.MINIMAL,
-            attachTools = attachTools
+            attachTools = attachTools,
+            disabledSkills = disabledSkills
         )
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, true) } to true
+    }
+
+    suspend fun synthesizeVideoBlueprint(prompt: String): Result<com.example.data.model.VideoEditorBlueprint> = withContext(Dispatchers.IO) {
+        runCatching {
+            val blueprintSchema = Schema.obj(
+                properties = mapOf(
+                    "title" to Schema.string("Punchy video project title"),
+                    "targetEditor" to Schema.string("Target video editor, e.g. CapCut / InShot"),
+                    "aspectRatio" to Schema.string("Target aspect ratio, e.g. 9:16 or 16:9"),
+                    "targetFps" to Schema.integer("Target framerate, e.g. 30 or 60"),
+                    "resolution" to Schema.string("Target resolution e.g. 1080p or 4K"),
+                    "hookScript" to Schema.string("First 3-second hook script to stop the scroll"),
+                    "musicMood" to Schema.string("Recommended music style and BPM"),
+                    "timelineSteps" to Schema.array(
+                        items = Schema.obj(
+                            properties = mapOf(
+                                "timestampRange" to Schema.string("Timestamp e.g. 0:00 - 0:03"),
+                                "clipAction" to Schema.string("Visual action or b-roll to show"),
+                                "transition" to Schema.string("Cut, Zoom, Glitch, Blur, or Whip"),
+                                "overlayText" to Schema.string("Captions or sticker overlay text"),
+                                "audioCue" to Schema.string("Sound effect or beat drop")
+                            )
+                        ),
+                        description = "3 to 6 timeline steps"
+                    ),
+                    "exportTips" to Schema.array(
+                        items = Schema.string(),
+                        description = "2 to 3 export settings or tips for CapCut/InShot"
+                    )
+                )
+            )
+            val blueprintConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = blueprintSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+            val primary = Firebase.ai.generativeModel(
+                modelName = "gemini-4-argon",
+                generationConfig = blueprintConfig
+            )
+            val jsonText = try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    primary.generateContent("Create a structured video editor blueprint for mobile video editing in CapCut or InShot: $prompt").text.orEmpty().trim()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fallback = Firebase.ai.generativeModel(
+                    modelName = "gemini-4-hydrogen",
+                    generationConfig = blueprintConfig
+                )
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    fallback.generateContent("Create a structured video editor blueprint for mobile video editing in CapCut or InShot: $prompt").text.orEmpty().trim()
+                }
+            }
+            jsonParser.decodeFromString<com.example.data.model.VideoEditorBlueprint>(extractJsonObject(jsonText))
+        }
+    }
+
+    suspend fun synthesizeCustomDeviceFunction(
+        device: SmartDevice,
+        goalPrompt: String
+    ): Result<CustomDeviceFunction> = withContext(Dispatchers.IO) {
+        try {
+            val schema = Schema.obj(
+                properties = mapOf(
+                    "name" to Schema.string("Short preset button name (max 28 chars)."),
+                    "description" to Schema.string("Short explanation of the custom function."),
+                    "targetPowerOn" to Schema.boolean("Whether device should be ON or OFF."),
+                    "targetNumericValue" to Schema.integer("Target numeric level (temp/brightness/volume/speed)."),
+                    "modeOrInput" to Schema.string("Optional mode/input/color preset name.")
+                ),
+                optionalProperties = listOf("targetNumericValue", "modeOrInput")
+            )
+            val prompt = """
+                Create a structured custom function preset for smart device "${device.name}" (type=${device.deviceType}, room=${device.room}, unit=${device.unit}, currentPower=${device.powerOn}, currentValue=${device.numericValue}).
+                User Goal: $goalPrompt
+            """.trimIndent()
+
+            val primaryConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = schema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+
+            val respText = try {
+                withTimeout(25_000L) {
+                    Firebase.ai.generativeModel(
+                        modelName = "gemini-4-hydrogen",
+                        generationConfig = primaryConfig
+                    ).generateContent(prompt).text.orEmpty().trim()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withTimeout(25_000L) {
+                    val fallbackConfig = generationConfig {
+                        responseMimeType = "application/json"
+                        responseSchema = schema
+                        maxOutputTokens = 4096
+                        thinkingConfig = thinkingConfig {
+                            thinkingLevel = ThinkingLevel.MINIMAL
+                        }
+                    }
+                    Firebase.ai.generativeModel(
+                        modelName = "gemini-3.5-flash-lite",
+                        generationConfig = fallbackConfig
+                    ).generateContent(prompt).text.orEmpty().trim()
+                }
+            }
+
+            val parsed = jsonParser.decodeFromString<SynthesizedFunctionSpec>(extractJsonObject(respText))
+            Result.success(
+                CustomDeviceFunction(
+                    id = "fn_${UUID.randomUUID().toString().take(8)}",
+                    name = parsed.name.trim().ifBlank { goalPrompt.take(28) }.take(36),
+                    description = parsed.description.trim().ifBlank { goalPrompt.take(100) }.take(120),
+                    targetPowerOn = parsed.targetPowerOn,
+                    targetNumericValue = parsed.targetNumericValue,
+                    modeOrInput = parsed.modeOrInput.trim().take(32),
+                    createdWithUranium = true
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to synthesize custom function", e)
+            Result.failure(e)
+        }
     }
 
     suspend fun sendUserMessage(
         aiModel: EclipseAiModel,
         userMessage: String,
-        creationMode: UraniumCreationMode = UraniumCreationMode.AUTO_CHAT,
+        creationMode: UraniumCreationMode? = null,
+        disabledSkills: Set<String> = emptySet(),
         attachments: List<AttachedAiFile> = emptyList(),
         liveCameraBitmap: Bitmap? = null,
         liveScreenBitmap: Bitmap? = null,
@@ -310,73 +524,145 @@ class SmartHomeAiAssistant(
                 (if (liveScreenBitmap != null) 1 else 0)
         )
 
-        // Specialized Uranium Generative Workflows
-        if (aiModel == EclipseAiModel.URANIUM) {
-            when (creationMode) {
-                UraniumCreationMode.IMAGE_OR_LOGO -> {
-                    val refBmp = attachments.firstNotNullOfOrNull { file ->
-                        file.imageBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                    } ?: liveCameraBitmap ?: liveScreenBitmap
-                    val isLogoPrompt = userMessage.contains("logo", ignoreCase = true) ||
-                        userMessage.contains("icon", ignoreCase = true) ||
-                        userMessage.contains("badge", ignoreCase = true)
-                    val bundle = mediaEngine.generateImageOrLogo(
-                        prompt = userMessage,
-                        referenceBitmap = refBmp,
-                        asAppLogo = isLogoPrompt
-                    )
-                    return@withContext AiReplyResult(
-                        replyText = bundle.replyText,
-                        executedActions = listOf("Generated AI Image (Uranium)"),
-                        tokensUsed = letterTokens,
-                        generatedImage = bundle.generatedImage
-                    )
-                }
+        val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM) disabledSkills else emptySet()
 
-                UraniumCreationMode.MUSIC -> {
-                    val bundle = mediaEngine.generateMusicComposition(userMessage)
-                    return@withContext AiReplyResult(
-                        replyText = bundle.replyText,
-                        executedActions = listOf("Synthesized WAV Music Track (Uranium)"),
-                        tokensUsed = letterTokens,
-                        audioFilePath = bundle.audioFilePath,
-                        audioTitle = bundle.audioTitle,
-                        audioMetadata = bundle.audioMetadata,
-                        audioLyricsOrScore = bundle.audioLyricsOrScore
-                    )
-                }
+        // Specialized Uranium Generative Workflows (available ONLY in Eclipse AI 5 Uranium)
+        if (aiModel == EclipseAiModel.URANIUM && creationMode != null) {
+            val requiredSkill = when (creationMode) {
+                UraniumCreationMode.IMAGE_OR_LOGO -> AiSkill.IMAGE_LOGO_GEN
+                UraniumCreationMode.MUSIC -> AiSkill.MUSIC_GEN
+                UraniumCreationMode.DEEP_RESEARCH -> AiSkill.DEEP_RESEARCH
+                UraniumCreationMode.AUTO_CHAT, UraniumCreationMode.GUIDED_LEARNING -> null
+            }
+            if (requiredSkill != null && requiredSkill.id in effectiveDisabled) {
+                return@withContext AiReplyResult(
+                    replyText = "${requiredSkill.label} is currently disabled in Uranium Skills. Re-enable it anytime to use this Uranium mode.",
+                    executedActions = emptyList(),
+                    tokensUsed = 0
+                )
+            }
 
-                UraniumCreationMode.VIDEO -> {
-                    val bundle = mediaEngine.generateVideoStoryboard(userMessage)
-                    return@withContext AiReplyResult(
-                        replyText = bundle.replyText,
-                        executedActions = listOf("Directed ${bundle.videoFrames.size}-Scene AI Video (Uranium)"),
-                        tokensUsed = letterTokens,
-                        videoTitle = bundle.videoTitle,
-                        videoFrames = bundle.videoFrames
-                    )
-                }
+            try {
+                when (creationMode) {
+                    UraniumCreationMode.IMAGE_OR_LOGO -> {
+                        onStreamingText("Generating image with Nano Banana 2.1…")
+                        val refBmp = attachments.firstNotNullOfOrNull { file ->
+                            file.imageBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        } ?: liveCameraBitmap ?: liveScreenBitmap
+                        val isLogoPrompt = userMessage.contains("logo", ignoreCase = true) ||
+                            userMessage.contains("icon", ignoreCase = true) ||
+                            userMessage.contains("badge", ignoreCase = true)
+                        val bundle = mediaEngine.generateImageOrLogo(
+                            prompt = userMessage,
+                            referenceBitmap = refBmp,
+                            asAppLogo = isLogoPrompt,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Generated Nano Banana Image (Uranium)"),
+                            tokensUsed = letterTokens,
+                            generatedImage = bundle.generatedImage,
+                            generatedImageFilePath = bundle.generatedImageFilePath
+                        )
+                    }
 
-                UraniumCreationMode.DEEP_RESEARCH -> {
-                    val text = mediaEngine.runDeepResearch(userMessage, stateSummary)
-                    return@withContext AiReplyResult(
-                        replyText = text,
-                        executedActions = listOf("Completed Deep Research Brief (Uranium)"),
-                        tokensUsed = letterTokens
-                    )
-                }
+                    UraniumCreationMode.MUSIC -> {
+                        onStreamingText("Composing & synthesizing polyphonic WAV track…")
+                        val bundle = mediaEngine.generateMusicComposition(userMessage)
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Synthesized WAV Music Track (Uranium)"),
+                            tokensUsed = letterTokens,
+                            audioFilePath = bundle.audioFilePath,
+                            audioTitle = bundle.audioTitle,
+                            audioMetadata = bundle.audioMetadata,
+                            audioLyricsOrScore = bundle.audioLyricsOrScore
+                        )
+                    }
 
-                UraniumCreationMode.AUTO_CHAT -> Unit
+                    UraniumCreationMode.DEEP_RESEARCH -> {
+                        val searchEngineName = DeviceSearchEngineHelper.resolveDefaultSearchEngineName(context)
+                        onStreamingText("Querying $searchEngineName and fetching top live pages in background…")
+                        val pages = DeviceSearchEngineHelper.searchAndReadPagesInBackground(context, userMessage, maxPages = 4)
+                        onStreamingText("Reading ${pages.size} consulted websites & synthesizing report with Uranium…")
+                        val researchResult = mediaEngine.runDeepResearch(
+                            query = userMessage,
+                            contextSummary = stateSummary,
+                            pages = pages,
+                            searchEngineName = searchEngineName
+                        )
+                        return@withContext AiReplyResult(
+                            replyText = researchResult.reportText,
+                            executedActions = listOf("Deep Research • $searchEngineName (${researchResult.sources.size} sources)"),
+                            tokensUsed = letterTokens,
+                            deepSearchQuery = userMessage,
+                            defaultSearchEngineName = searchEngineName,
+                            researchSources = researchResult.sources
+                        )
+                    }
+
+                    UraniumCreationMode.GUIDED_LEARNING -> {
+                        onStreamingText("Building interactive Guided Learning steps & quiz cards…")
+                        val bundle = mediaEngine.runGuidedLearning(userMessage, stateSummary)
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Interactive Guided Learning Lesson (Uranium)"),
+                            tokensUsed = letterTokens,
+                            guidedLesson = bundle.guidedLesson
+                        )
+                    }
+
+                    UraniumCreationMode.AUTO_CHAT -> {
+                        onStreamingText("Building interactive Canvas preview…")
+                        val bundle = mediaEngine.generateCanvasArtifact(userMessage, stateSummary, attachments)
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Built Uranium Canvas (${bundle.canvasArtifact?.artifactType ?: "CODE"})"),
+                            tokensUsed = letterTokens,
+                            canvasArtifact = bundle.canvasArtifact
+                        )
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Uranium creation mode $creationMode timed out", e)
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: QuotaExceededException) {
+                val detail = UraniumMediaEngine.collectCauseChainSummary(e)
+                Log.e(TAG, "Uranium creation mode $creationMode hit quota error: $detail", e)
+                throw IllegalStateException(
+                    "Firebase AI cloud quota limit reached for $creationMode ($detail). Your EclipseHome Premium access is active; retry shortly.",
+                    e
+                )
+            } catch (e: Exception) {
+                val detail = UraniumMediaEngine.collectCauseChainSummary(e)
+                Log.e(TAG, "Uranium creation mode $creationMode failed: $detail", e)
+                val existingMsg = e.message.orEmpty()
+                if (existingMsg.contains("Nano Banana", ignoreCase = true) ||
+                    existingMsg.contains("App Check", ignoreCase = true) ||
+                    existingMsg.contains("Blaze", ignoreCase = true)
+                ) {
+                    throw e
+                }
+                throw IllegalStateException(
+                    "${creationMode.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }} mode failed ($detail).",
+                    e
+                )
             }
         }
 
         val executedActions = mutableListOf<String>()
-        val historyList = chatHistoryByModel.getOrPut(aiModel.id) { mutableListOf() }
+        val initialHistorySnapshot = synchronized(historyLock) {
+            chatHistoryByModel.getOrPut(aiModel.id) { mutableListOf() }.toList()
+        }
 
         try {
-            val turnHistory = historyList.toMutableList()
+            val turnHistory = initialHistorySnapshot.toMutableList()
             var nextMessageContent: Content = buildUserTurnContent(
                 aiModel = aiModel,
+                disabledSkills = effectiveDisabled,
                 stateSummary = stateSummary,
                 userMessage = userMessage,
                 attachments = attachments,
@@ -392,7 +678,8 @@ class SmartHomeAiAssistant(
                 val (roundResult, usedLite) = runWithFailover(
                     aiModel = aiModel,
                     preferLiteOnly = useLiteForRemaining,
-                    attachTools = true
+                    attachTools = true,
+                    disabledSkills = effectiveDisabled
                 ) { model, isFallback ->
                     if (isFallback) onStreamingText("")
                     val roundText = StringBuilder()
@@ -424,6 +711,7 @@ class SmartHomeAiAssistant(
                     val resultJson = withTimeout(15_000L) {
                         executeToolCall(
                             aiModel = aiModel,
+                            disabledSkills = effectiveDisabled,
                             name = call.name,
                             args = call.args,
                             household = household,
@@ -454,24 +742,46 @@ class SmartHomeAiAssistant(
                 }
             }
 
-            historyList += content("user") { text(userMessage) }
-            historyList += content("model") { text(text) }
-            while (historyList.size > 16) {
-                historyList.removeAt(0)
+            synchronized(historyLock) {
+                val historyList = chatHistoryByModel.getOrPut(aiModel.id) { mutableListOf() }
+                historyList += content("user") { text(userMessage) }
+                historyList += content("model") { text(text) }
+                while (historyList.size > 16) {
+                    historyList.removeAt(0)
+                }
             }
+
+            val videoBlueprint = if (aiModel == EclipseAiModel.LIGHT_3_5) {
+                onStreamingText("Planning CapCut / InShot video blueprint with Gemini 4 Argon…")
+                synthesizeVideoBlueprint(userMessage).getOrNull()
+            } else null
 
             AiReplyResult(
                 replyText = text,
                 executedActions = executedActions,
-                tokensUsed = letterTokens
+                tokensUsed = letterTokens,
+                videoBlueprint = videoBlueprint
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "${aiModel.displayName} timed out", e)
             throw e
         } catch (e: CancellationException) {
             throw e
+        } catch (e: QuotaExceededException) {
+            Log.e(TAG, "${aiModel.displayName} Firebase quota exceeded", e)
+            throw IllegalStateException(
+                "Firebase AI backend quota exceeded (HTTP 429) for ${aiModel.displayName}. Your EclipseHome Premium access is active—wait a few seconds or switch to Carbon/Helium.",
+                e
+            )
         } catch (e: Exception) {
             Log.e(TAG, "${aiModel.displayName} failed", e)
+            val msg = e.message.orEmpty().lowercase()
+            if ("quota" in msg || "resource_exhausted" in msg || "429" in msg) {
+                throw IllegalStateException(
+                    "Firebase AI cloud project rate limit reached (${e.localizedMessage}). Your EclipseHome Premium token balance is unlimited; please retry shortly.",
+                    e
+                )
+            }
             throw e
         }
     }
@@ -491,20 +801,23 @@ class SmartHomeAiAssistant(
 
     private fun buildUserTurnContent(
         aiModel: EclipseAiModel,
+        disabledSkills: Set<String>,
         stateSummary: String,
         userMessage: String,
         attachments: List<AttachedAiFile>,
         liveCameraBitmap: Bitmap?,
         liveScreenBitmap: Bitmap?
     ): Content = content("user") {
-        val accSummary = if (aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM) {
+        val accSummary = if ((aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM) &&
+            AiSkill.VOICE_ACCESS_PHONE.id !in disabledSkills
+        ) {
             EclipseAccessibilityService.currentInstance()?.inspectVisibleScreenSummary()
         } else null
 
         val promptHeader = buildString {
             appendLine(stateSummary)
             if (!accSummary.isNullOrBlank()) {
-                appendLine("[Android Accessibility Context]")
+                appendLine("[Android Voice Access Context]")
                 appendLine(accSummary)
             }
             attachments.forEach { file ->
@@ -541,6 +854,7 @@ class SmartHomeAiAssistant(
 
     private suspend fun executeToolCall(
         aiModel: EclipseAiModel,
+        disabledSkills: Set<String>,
         name: String,
         args: Map<String, JsonElement>,
         household: Household?,
@@ -552,6 +866,9 @@ class SmartHomeAiAssistant(
     ): JsonObject {
         when (name) {
             "inspect_phone_screen" -> {
+                if (AiSkill.VOICE_ACCESS_PHONE.id in disabledSkills) {
+                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Voice Access skill is disabled in Settings.")))
+                }
                 if (aiModel != EclipseAiModel.RADIUM && aiModel != EclipseAiModel.URANIUM) {
                     return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Accessibility screen inspection requires Radium or Uranium.")))
                 }
@@ -561,6 +878,9 @@ class SmartHomeAiAssistant(
             }
 
             "perform_phone_action" -> {
+                if (AiSkill.VOICE_ACCESS_PHONE.id in disabledSkills) {
+                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Voice Access skill is disabled in Settings.")))
+                }
                 if (aiModel != EclipseAiModel.RADIUM && aiModel != EclipseAiModel.URANIUM) {
                     return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Phone control requires Eclipse AI 4 Radium or 5 Uranium.")))
                 }
@@ -568,10 +888,15 @@ class SmartHomeAiAssistant(
                     ?: return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Accessibility permission is not enabled.")))
                 val action = args["action"]?.jsonPrimitive?.content.orEmpty()
                 val label = args["targetLabel"]?.jsonPrimitive?.content.orEmpty()
-                val (ok, msg) = svc.executeDeviceAction(action, label)
-                if (ok) executedActions += "Phone: $msg"
+                val inputText = args["inputText"]?.jsonPrimitive?.content.orEmpty()
+                val (ok, msg) = svc.executeDeviceAction(action, label, inputText)
+                if (ok) executedActions += "Voice Access: $msg"
                 return JsonObject(mapOf("ok" to JsonPrimitive(ok), "message" to JsonPrimitive(msg)))
             }
+        }
+
+        if (AiSkill.SMART_HOME_CONTROL.id in disabledSkills && name != "add_custom_device_function") {
+            return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Smart Home Control skill is disabled in Settings.")))
         }
 
         if (household == null) {
@@ -629,6 +954,9 @@ class SmartHomeAiAssistant(
             }
 
             "add_custom_device_function" -> {
+                if (AiSkill.CUSTOM_DEVICE_FUNCTIONS.id in disabledSkills) {
+                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Custom Device Functions skill is disabled in Settings.")))
+                }
                 if (aiModel != EclipseAiModel.URANIUM) {
                     return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Custom device functions require Eclipse AI 5 Uranium (Premium).")))
                 }
@@ -717,6 +1045,12 @@ class SmartHomeAiAssistant(
 
             else -> JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Unknown tool '$name'")))
         }
+    }
+
+    private fun extractJsonObject(raw: String): String {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        return if (start >= 0 && end > start) raw.substring(start, end + 1) else raw.trim()
     }
 
     private companion object {

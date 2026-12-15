@@ -133,6 +133,7 @@ data class SmartDevice(
     val parsedType: DeviceType get() = DeviceType.fromRaw(deviceType)
     val parsedTools: Map<String, String> get() = DeviceToolsHelper.parseTools(parsedType, toolsStateJson)
     val parsedCustomFunctions: List<CustomDeviceFunction> get() = DeviceToolsHelper.parseCustomFunctions(customFunctionsJson)
+    val isFavorite: Boolean get() = parsedTools["favorite"] != "false"
     val isBluetoothLinked: Boolean get() = connectionKind == "BLUETOOTH" && bluetoothAddress.isNotBlank()
     val isIpLinked: Boolean get() = ipAddress.isNotBlank()
     val endpointLabel: String get() = if (ipAddress.isNotBlank()) "$ipAddress:$ipPort" else ""
@@ -520,5 +521,48 @@ data class AdminInvitation(
 ) {
     val parsedStatus: InvitationStatus get() = InvitationStatus.fromRaw(status)
     val parsedDeliveryMode: InvitationDeliveryMode get() = InvitationDeliveryMode.fromRaw(deliveryMode)
+}
+
+enum class LostDeviceCommand(val label: String) {
+    NONE("None"),
+    PING("Ping Location"),
+    RING("Ring Alarm"),
+    STOP_RING("Silence Alarm"),
+    LOCK("Lock Screen"),
+    LOST_MODE("Lost Mode Lock");
+
+    companion object {
+        fun fromRaw(raw: String?): LostDeviceCommand =
+            entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LostDeviceRecord(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    val targetUid: String = "",
+    val targetEmail: String = "",
+    val deviceName: String = "",
+    val roleLabel: String = "Host Device",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val accuracyMeters: Double = 0.0,
+    val batteryPercent: Int = 100,
+    val deviceAdminActive: Boolean = false,
+    val lostModeActive: Boolean = false,
+    val lostModeMessage: String = "",
+    val lostModeCallbackPhone: String = "",
+    val ringing: Boolean = false,
+    val pendingCommand: String = LostDeviceCommand.NONE.name,
+    val commandNonce: Long = 0L,
+    val lastCommandIssuedBy: String = "",
+    @ServerTimestamp val lastSeenAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val parsedCommand: LostDeviceCommand get() = LostDeviceCommand.fromRaw(pendingCommand)
 }
 

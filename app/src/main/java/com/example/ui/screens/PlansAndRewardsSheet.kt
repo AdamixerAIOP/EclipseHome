@@ -1,23 +1,31 @@
 package com.example.ui.screens
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
@@ -39,21 +48,22 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +76,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.core.TrustedAppChecker
 import com.example.data.local.CachedActivityLogEntity
 import com.example.data.local.CachedAiThreadEntity
 import com.example.data.model.AnimationStyleSetting
@@ -81,7 +98,10 @@ import com.example.data.model.WalletUiState
 import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.EclipseTheme
+import com.example.ui.theme.EmeraldSafe
+import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.WhitePure
 
 enum class StudioSheetSection(val title: String) {
@@ -89,6 +109,12 @@ enum class StudioSheetSection(val title: String) {
     APPEARANCE("Themes & Logo"),
     ECOSYSTEMS("Trusted Apps"),
     HISTORY("History")
+}
+
+private enum class UpgradeTierTab(val label: String) {
+    FREE("Free"),
+    LITE("Lite"),
+    PRO("Premium")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -102,6 +128,7 @@ fun PlansAndRewardsSheet(
     activityLogs: List<CachedActivityLogEntity>,
     linkedEcosystems: List<LinkedEcosystemDoc>,
     isGeneratingLogo: Boolean,
+    onRedeemPremiumLite: () -> Unit = {},
     onRedeemPremium: () -> Unit,
     onSelectThemeMode: (ThemeModeSetting) -> Unit,
     onSelectCustomPreset: (CustomThemePreset) -> Unit,
@@ -116,9 +143,22 @@ fun PlansAndRewardsSheet(
     isGuestMode: Boolean,
     onDismiss: () -> Unit
 ) {
+    if (initialSection == StudioSheetSection.PLANS_COINS) {
+        MinimalistUpgradePlanDialog(
+            walletState = walletState,
+            preferences = preferences,
+            isGuestMode = isGuestMode,
+            onRedeemPremiumLite = onRedeemPremiumLite,
+            onRedeemPremium = onRedeemPremium,
+            onRequireGoogleSignIn = onRequireGoogleSignIn,
+            onDismiss = onDismiss
+        )
+        return
+    }
+
     val palette = EclipseTheme.palette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var activeTab by remember(initialSection) { mutableIntStateOf(initialSection.ordinal) }
+    var activeSection by remember(initialSection) { mutableStateOf(initialSection) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -139,53 +179,41 @@ fun PlansAndRewardsSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    EclipseBadgeOrb(size = 40.dp, customBadgeBase64 = preferences.customBadgeBase64)
-                    Spacer(modifier = Modifier.width(12.dp))
+                    EclipseBadgeOrb(size = 34.dp, customBadgeBase64 = preferences.customBadgeBase64)
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = if (walletState.isLifetimeOwner) "EclipseHome Owner Lifetime"
-                            else if (walletState.isPremium) "EclipseHome Premium"
-                            else "EclipseHome Free",
+                            text = activeSection.title,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = palette.inkPrimary
                         )
                         Text(
-                            text = "${walletState.coins} Coins • ${walletState.streakDays}d Streak",
+                            text = when {
+                                walletState.isLifetimeOwner -> "Owner Lifetime • $currentUserEmail"
+                                walletState.isFullPremium -> "EclipseHome Premium"
+                                walletState.isPremiumLite -> "EclipseHome Premium-Lite"
+                                else -> "EclipseHome Free"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.glow
+                            color = palette.inkSecondary
                         )
                     }
                 }
-                StatusPill(
-                    text = if (walletState.integrityVerified) "AES-GCM ENCRYPTED" else "RECOVERED",
-                    accentColor = Color(0xFF16A34A)
-                )
-            }
-
-            ScrollableTabRow(
-                selectedTabIndex = activeTab,
-                containerColor = Color.Transparent,
-                contentColor = palette.primary,
-                edgePadding = 0.dp
-            ) {
-                StudioSheetSection.entries.forEachIndexed { idx, sec ->
-                    Tab(
-                        selected = activeTab == idx,
-                        onClick = { activeTab = idx },
-                        text = { Text(sec.title) }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = palette.inkSecondary
                     )
                 }
             }
 
-            when (StudioSheetSection.entries[activeTab]) {
-                StudioSheetSection.PLANS_COINS -> PlansCoinsSection(
-                    currentUserEmail = currentUserEmail,
-                    walletState = walletState,
-                    isGuestMode = isGuestMode,
-                    onRedeemPremium = onRedeemPremium,
-                    onRequireGoogleSignIn = onRequireGoogleSignIn
-                )
+            when (activeSection) {
+                StudioSheetSection.PLANS_COINS -> Unit
 
                 StudioSheetSection.APPEARANCE -> AppearanceLogoSection(
                     walletState = walletState,
@@ -198,25 +226,28 @@ fun PlansAndRewardsSheet(
                     onImportCustomLogoUri = onImportCustomLogoUri,
                     onGenerateCustomLogoPrompt = onGenerateCustomLogoPrompt,
                     onClearCustomLogo = onClearCustomLogo,
-                    onSwitchToPlans = { activeTab = StudioSheetSection.PLANS_COINS.ordinal }
+                    onSwitchToPlans = { activeSection = StudioSheetSection.PLANS_COINS }
                 )
 
                 StudioSheetSection.ECOSYSTEMS -> TrustedEcosystemsSection(
-                    isPremium = walletState.isPremium,
+                    isPremium = walletState.isFullPremium,
                     linkedEcosystems = linkedEcosystems,
                     onToggleEcosystem = onToggleEcosystem,
-                    onSwitchToPlans = { activeTab = StudioSheetSection.PLANS_COINS.ordinal }
+                    onSwitchToPlans = { activeSection = StudioSheetSection.PLANS_COINS }
                 )
 
                 StudioSheetSection.HISTORY -> HistorySection(
-                    isPremium = walletState.isPremium,
+                    hasHistoryAccess = walletState.hasPremiumLiteOrFull,
+                    isGuestMode = isGuestMode,
+                    isFullPremium = walletState.isFullPremium,
+                    maxHistoryLimit = walletState.maxSavedHistory,
                     aiThreads = aiThreads,
                     activityLogs = activityLogs,
                     onLoadAiThread = {
                         onLoadAiThread(it)
                         onDismiss()
                     },
-                    onSwitchToPlans = { activeTab = StudioSheetSection.PLANS_COINS.ordinal }
+                    onSwitchToPlans = { activeSection = StudioSheetSection.PLANS_COINS }
                 )
             }
 
@@ -226,114 +257,444 @@ fun PlansAndRewardsSheet(
 }
 
 @Composable
-private fun PlansCoinsSection(
-    currentUserEmail: String,
+private fun MinimalistUpgradePlanDialog(
     walletState: WalletUiState,
+    preferences: UserPreferencesDoc,
     isGuestMode: Boolean,
+    onRedeemPremiumLite: () -> Unit,
     onRedeemPremium: () -> Unit,
-    onRequireGoogleSignIn: () -> Unit
+    onRequireGoogleSignIn: () -> Unit,
+    onDismiss: () -> Unit
 ) {
     val palette = EclipseTheme.palette
-    val canRedeem = !walletState.isPremium && walletState.coins >= EclipsePlanLimits.PREMIUM_COIN_COST
-    val progress = (walletState.coins.toFloat() / EclipsePlanLimits.PREMIUM_COIN_COST).coerceIn(0f, 1f)
-
-    GlassCard(highlighted = true, accentColor = palette.primary, modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Stars, contentDescription = null, tint = Color(0xFFF59E0B))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("ENCRYPTED COIN WALLET & STREAKS", style = MaterialTheme.typography.labelSmall, color = palette.glow)
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "${walletState.coins} / ${EclipsePlanLimits.PREMIUM_COIN_COST} Coins",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = palette.inkPrimary
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(CircleShape),
-            color = palette.primary,
-            trackColor = palette.hairline
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "• Today: ${walletState.todayActiveSeconds}s / 30s active OR ${walletState.todayOpenCount} / 15 opens\n" +
-                "• Daily streak: +1 coin/day • Every 7-day streak: +7 bonus coins\n" +
-                "• Google Sign-In bonus: +5 coins ${if (walletState.googleSignInBonusClaimed) "(Claimed)" else "(Available)"}",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.inkSecondary
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
+    val initialTier = remember(walletState.isFullPremium, walletState.isPremiumLite) {
         when {
-            walletState.isLifetimeOwner -> {
-                StatusPill(
-                    text = "OWNER LIFETIME PREMIUM ACTIVE ($currentUserEmail)",
-                    accentColor = Color(0xFF16A34A)
-                )
-            }
-            walletState.isPremium -> {
-                StatusPill(text = "ECLIPSEHOME PREMIUM UNLOCKED", accentColor = Color(0xFF16A34A))
-            }
-            else -> {
-                Button(
-                    onClick = onRedeemPremium,
-                    enabled = canRedeem,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.geminiBlueAction,
-                        contentColor = WhitePure
-                    ),
+            walletState.isFullPremium || walletState.isPremiumLite -> UpgradeTierTab.PRO
+            else -> UpgradeTierTab.LITE
+        }
+    }
+    var selectedTier by remember(initialTier) { mutableStateOf(initialTier) }
+
+    val ctaTextColor = if (palette.isDark) ObsidianVoid else WhitePure
+    val activeSegmentTextColor = if (palette.isDark) ObsidianVoid else WhitePure
+
+    val upgradeFullCoinCost = if (walletState.isPremiumLite) {
+        EclipsePlanLimits.PREMIUM_COIN_COST - EclipsePlanLimits.PREMIUM_LITE_COIN_COST
+    } else {
+        EclipsePlanLimits.PREMIUM_COIN_COST
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianVoid.copy(alpha = 0.68f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .widthIn(max = 408.dp)
+                    .fillMaxWidth()
+                    .testTag("upgrade_plan_dialog"),
+                shape = RoundedCornerShape(28.dp),
+                color = palette.sheetSurface,
+                shadowElevation = 24.dp,
+                border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.30f))
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("redeem_premium_button")
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.WorkspacePremium, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        if (canRedeem) "Unlock EclipseHome Premium (500 Coins)"
-                        else "Need ${EclipsePlanLimits.PREMIUM_COIN_COST - walletState.coins} more coins"
-                    )
-                }
-                if (isGuestMode) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(onClick = onRequireGoogleSignIn, modifier = Modifier.fillMaxWidth()) {
-                        Text("Sign in with Google (+5 Coins & Cloud Sync)", color = palette.glow)
+                    // Compact Gemini-style header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            EclipseBadgeOrb(
+                                size = 34.dp,
+                                customBadgeBase64 = preferences.customBadgeBase64
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "EclipseHome Plans",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.inkPrimary
+                                )
+                                Text(
+                                    text = if (walletState.isLifetimeOwner) {
+                                        "Owner Lifetime · ${walletState.coins} Coins"
+                                    } else {
+                                        "${walletState.coins} Coins · ${walletState.streakDays}d Streak"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.glow
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("upgrade_dialog_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close Upgrade Plans",
+                                tint = palette.inkSecondary
+                            )
+                        }
+                    }
+
+                    // 3-Tier Segmented Pill Switcher
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.cardColor,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            UpgradeTierTab.entries.forEach { tier ->
+                                val selected = selectedTier == tier
+                                Surface(
+                                    onClick = { selectedTier = tier },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) palette.primary else Color.Transparent,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 40.dp)
+                                        .testTag("upgrade_tier_tab_${tier.name.lowercase()}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = tier.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) activeSegmentTextColor else palette.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Single selected tier body
+                    AnimatedContent(
+                        targetState = selectedTier,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                        },
+                        label = "upgrade_tier_content"
+                    ) { tier ->
+                        val perks = remember(tier) {
+                            when (tier) {
+                                UpgradeTierTab.FREE -> listOf(
+                                    "AI 1 Carbon unlimited · AI 2–4 (1k tokens/hr)",
+                                    "Up to 15 Devices, Sensors, Routines & Rules",
+                                    "Up to 5 Household Admins & Emergency SOS",
+                                    "Obsidian & Gold Dark or Light Mode"
+                                )
+                                UpgradeTierTab.LITE -> listOf(
+                                    "AI 3.5 Light (1M) · AI 5 (100k) · AI 1–4 (25k/hr)",
+                                    "Up to 25 Devices, Sensors, Admins & Rules",
+                                    "3D Virtual House Map & Locate Lost Device",
+                                    "25 Saved AI Threads, Logs & Starter Themes"
+                                )
+                                UpgradeTierTab.PRO -> listOf(
+                                    "Unlimited tokens across ALL Eclipse AI models",
+                                    "Uranium Studio: Images, Music, Research & AI Live",
+                                    "Unlimited Devices, Admins, Rules & Cloud History",
+                                    "Custom Theme Builder, App Icons & Smart App Links"
+                                )
+                            }
+                        }
+
+                        val tierTitle = when (tier) {
+                            UpgradeTierTab.FREE -> "EclipseHome Free"
+                            UpgradeTierTab.LITE -> "EclipseHome Premium-Lite"
+                            UpgradeTierTab.PRO -> "EclipseHome Premium"
+                        }
+
+                        val statusBadgeText = when (tier) {
+                            UpgradeTierTab.FREE -> if (!walletState.hasPremiumLiteOrFull) "Current" else "Included"
+                            UpgradeTierTab.LITE -> if (walletState.hasPremiumLiteOrFull) "Active" else "250c · 183d"
+                            UpgradeTierTab.PRO -> if (walletState.isFullPremium) "Active" else "${upgradeFullCoinCost}c"
+                        }
+                        val statusBadgeColor = when (tier) {
+                            UpgradeTierTab.FREE -> if (!walletState.hasPremiumLiteOrFull) EmeraldSafe else palette.inkSecondary
+                            UpgradeTierTab.LITE -> if (walletState.hasPremiumLiteOrFull) EmeraldSafe else palette.primary
+                            UpgradeTierTab.PRO -> if (walletState.isFullPremium) EmeraldSafe else palette.glow
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = tierTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.inkPrimary
+                                )
+                                StatusPill(
+                                    text = statusBadgeText,
+                                    accentColor = statusBadgeColor
+                                )
+                            }
+
+                            HorizontalDivider(color = palette.hairline)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                perks.forEach { line ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (tier == UpgradeTierTab.FREE) palette.inkSecondary else palette.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = line,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.inkPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(2.dp))
+
+                            when (tier) {
+                                UpgradeTierTab.FREE -> {
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = if (!walletState.hasPremiumLiteOrFull) "Continue with Free" else "Close",
+                                            color = palette.inkPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                UpgradeTierTab.LITE -> {
+                                    if (walletState.hasPremiumLiteOrFull) {
+                                        if (!walletState.isFullPremium) {
+                                            OutlinedButton(
+                                                onClick = { selectedTier = UpgradeTierTab.PRO },
+                                                shape = RoundedCornerShape(999.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Compare Full Premium (${upgradeFullCoinCost}c)",
+                                                    color = palette.primary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        } else {
+                                            StatusPill(
+                                                text = "INCLUDED IN FULL PREMIUM",
+                                                accentColor = EmeraldSafe
+                                            )
+                                        }
+                                    } else {
+                                        val canRedeemLite = walletState.coins >= EclipsePlanLimits.PREMIUM_LITE_COIN_COST
+                                        val liteProgress = (walletState.coins.toFloat() / EclipsePlanLimits.PREMIUM_LITE_COIN_COST).coerceIn(0f, 1f)
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "${walletState.coins} / ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST} Coins",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.inkSecondary
+                                                )
+                                                Text(
+                                                    text = "Streak ${walletState.streakDays}/${EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS}d",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.accent
+                                                )
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { liteProgress },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(5.dp)
+                                                    .clip(CircleShape),
+                                                color = palette.primary,
+                                                trackColor = palette.hairline
+                                            )
+                                        }
+                                        Button(
+                                            onClick = onRedeemPremiumLite,
+                                            enabled = canRedeemLite,
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = palette.primary,
+                                                contentColor = ctaTextColor
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("redeem_premium_lite_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Stars, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = if (canRedeemLite) {
+                                                    "Unlock Premium-Lite · 250 Coins"
+                                                } else {
+                                                    "Need ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST - walletState.coins} More Coins"
+                                                },
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                UpgradeTierTab.PRO -> {
+                                    if (walletState.isFullPremium) {
+                                        OutlinedButton(
+                                            onClick = onDismiss,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = if (walletState.isLifetimeOwner) "Owner Lifetime Active" else "Full Premium Active",
+                                                color = EmeraldSafe,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    } else {
+                                        val canRedeemFull = walletState.coins >= upgradeFullCoinCost
+                                        val fullProgress = (walletState.coins.toFloat() / upgradeFullCoinCost).coerceIn(0f, 1f)
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "${walletState.coins} / $upgradeFullCoinCost Coins",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.inkSecondary
+                                                )
+                                                if (walletState.isPremiumLite) {
+                                                    Text(
+                                                        text = "Lite discount applied",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = EmeraldSafe
+                                                    )
+                                                }
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { fullProgress },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(5.dp)
+                                                    .clip(CircleShape),
+                                                color = palette.primary,
+                                                trackColor = palette.hairline
+                                            )
+                                        }
+                                        Button(
+                                            onClick = onRedeemPremium,
+                                            enabled = canRedeemFull,
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = palette.primary,
+                                                contentColor = ctaTextColor
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("redeem_premium_button")
+                                        ) {
+                                            Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = when {
+                                                    canRedeemFull && walletState.isPremiumLite ->
+                                                        "Upgrade to Premium · $upgradeFullCoinCost Coins"
+                                                    canRedeemFull ->
+                                                        "Unlock Premium · ${EclipsePlanLimits.PREMIUM_COIN_COST} Coins"
+                                                    else ->
+                                                        "Need ${upgradeFullCoinCost - walletState.coins} More Coins"
+                                                },
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isGuestMode && !walletState.isFullPremium) {
+                                TextButton(
+                                    onClick = onRequireGoogleSignIn,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                ) {
+                                    Text(
+                                        text = "Sign in with Google (+5 Coins & Cloud Sync)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.glow
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
-        Text("ECLIPSEHOME FREE", style = MaterialTheme.typography.labelSmall, color = palette.inkSecondary)
-        Text(
-            text = "• Eclipse AI 1 Carbon (Unlimited app help) + 2 Helium, 3 Hydrogen & 4 Radium sharing 1,000 tokens/hour pool (1 token = 1 letter)\n" +
-                "• Up to 15 Smart Devices & 15 Sensors\n" +
-                "• Up to 5 Household Admins\n" +
-                "• Light Mode & Dark Mode",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.inkPrimary
-        )
-    }
-
-    GlassCard(highlighted = walletState.isPremium, accentColor = palette.accent, modifier = Modifier.fillMaxWidth()) {
-        Text("ECLIPSEHOME PREMIUM (500 COINS)", style = MaterialTheme.typography.labelSmall, color = palette.glow)
-        Text(
-            text = "• All 5 Models including Eclipse AI 5 Uranium + Unlimited Tokens\n" +
-                "• Code, Image, Playable Music, Storyboard Video, Deep Research & Eclipse AI Live (Camera, Screen Share, Mic)\n" +
-                "• Full Activity & AI History Saving + Google Cloud Sync\n" +
-                "• Unlimited Devices, Sensors & Admins\n" +
-                "• Custom Themes, Custom Animations & Custom App Logo\n" +
-                "• Secure Link with SmartThings, Google Home & SmartLife ONLY\n" +
-                "• Add custom AI device functions with Uranium",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.inkPrimary
-        )
     }
 }
 
@@ -364,12 +725,15 @@ private fun AppearanceLogoSection(
         if (uri != null) onImportCustomLogoUri(uri)
     }
 
+    val hasLiteOrFull = walletState.hasPremiumLiteOrFull
+    val isFull = walletState.isFullPremium
+
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Text("THEME MODE", style = MaterialTheme.typography.labelSmall, color = palette.glow)
         Spacer(modifier = Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ThemeModeSetting.entries.forEach { mode ->
-                val locked = mode == ThemeModeSetting.CUSTOM && !walletState.isPremium
+                val locked = mode == ThemeModeSetting.CUSTOM && !hasLiteOrFull
                 FilterChip(
                     selected = currentTheme == mode,
                     onClick = {
@@ -377,7 +741,7 @@ private fun AppearanceLogoSection(
                     },
                     label = {
                         Text(
-                            if (locked) "Custom (Pro)" else mode.name.lowercase().replaceFirstChar { it.uppercase() }
+                            if (locked) "Custom (Lite+)" else mode.name.lowercase().replaceFirstChar { it.uppercase() }
                         )
                     },
                     leadingIcon = if (locked) {
@@ -388,63 +752,78 @@ private fun AppearanceLogoSection(
             }
         }
 
-        if (walletState.isPremium) {
+        if (hasLiteOrFull) {
             Spacer(modifier = Modifier.height(10.dp))
-            Text("PREMIUM CUSTOM THEMES", style = MaterialTheme.typography.labelSmall, color = palette.glow)
+            Text(
+                text = if (isFull) "PREMIUM CUSTOM THEMES" else "STARTER CUSTOM THEMES (LITE+)",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.glow
+            )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(CustomThemePreset.entries.filter { it != CustomThemePreset.CUSTOM_BUILDER }) { preset ->
+                    val presetLocked = !isFull && !preset.availableInLite
                     FilterChip(
                         selected = currentTheme == ThemeModeSetting.CUSTOM && currentPreset == preset,
-                        onClick = { onSelectCustomPreset(preset) },
-                        label = { Text(preset.label) },
+                        onClick = { if (presetLocked) onSwitchToPlans() else onSelectCustomPreset(preset) },
+                        label = { Text(if (presetLocked) "${preset.label} (Pro)" else preset.label) },
                         leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(preset.primaryHex))
-                            )
+                            if (presetLocked) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(12.dp))
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(preset.primaryHex))
+                                )
+                            }
                         }
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Text("CUSTOM ANIMATIONS", style = MaterialTheme.typography.labelSmall, color = palette.glow)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AnimationStyleSetting.entries.forEach { style ->
-                    FilterChip(
-                        selected = currentAnim == style,
-                        onClick = { onSetAnimationStyle(style, preferences.ambientMotionEnabled) },
-                        label = { Text(style.label) }
+            if (isFull) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("CUSTOM ANIMATIONS", style = MaterialTheme.typography.labelSmall, color = palette.glow)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AnimationStyleSetting.entries.forEach { style ->
+                        FilterChip(
+                            selected = currentAnim == style,
+                            onClick = { onSetAnimationStyle(style, preferences.ambientMotionEnabled) },
+                            label = { Text(style.label) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Ambient Backdrop Motion", color = palette.inkPrimary)
+                    Switch(
+                        checked = preferences.ambientMotionEnabled,
+                        onCheckedChange = { onSetAnimationStyle(currentAnim, it) }
                     )
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Ambient Backdrop Motion", color = palette.inkPrimary)
-                Switch(
-                    checked = preferences.ambientMotionEnabled,
-                    onCheckedChange = { onSetAnimationStyle(currentAnim, it) }
-                )
             }
         }
     }
 
-    GlassCard(highlighted = walletState.isPremium, modifier = Modifier.fillMaxWidth()) {
+    GlassCard(highlighted = hasLiteOrFull, modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Palette, contentDescription = null, tint = palette.glow)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("CUSTOM APP LOGO (PREMIUM)", style = MaterialTheme.typography.labelSmall, color = palette.glow)
+            Text(
+                text = if (isFull) "CUSTOM APP LOGO (FULL PREMIUM)" else "CUSTOM APP BADGE & LOGO",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.glow
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (!walletState.isPremium) {
+        if (!hasLiteOrFull) {
             Text(
-                text = "Unlock EclipseHome Premium to switch launcher icon presets, import a custom logo image, or generate one with Eclipse AI 5 Uranium.",
+                text = "Unlock Premium-Lite (250 coins) for custom badge import, or Full Premium (500 coins) for launcher icon presets & Uranium AI logo generation.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.inkSecondary
             )
@@ -453,18 +832,19 @@ private fun AppearanceLogoSection(
                 Text("View Upgrade Options", color = palette.glow)
             }
         } else {
-            Text("Launcher Icon Presets", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(LauncherLogoPreset.entries) { preset ->
-                    FilterChip(
-                        selected = currentLogoPreset == preset,
-                        onClick = { onSelectLauncherPreset(preset) },
-                        label = { Text(preset.label) }
-                    )
+            if (isFull) {
+                Text("Launcher Icon Presets", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(LauncherLogoPreset.entries) { preset ->
+                        FilterChip(
+                            selected = currentLogoPreset == preset,
+                            onClick = { onSelectLauncherPreset(preset) },
+                            label = { Text(preset.label) }
+                        )
+                    }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
@@ -474,7 +854,7 @@ private fun AppearanceLogoSection(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Import Image", color = palette.glow)
+                    Text("Import Badge Image", color = palette.glow)
                 }
                 if (preferences.customBadgeBase64.isNotBlank()) {
                     TextButton(onClick = onClearCustomLogo) {
@@ -483,32 +863,34 @@ private fun AppearanceLogoSection(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = logoPrompt,
-                onValueChange = { logoPrompt = it },
-                label = { Text("Create logo with Uranium AI…") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Button(
-                onClick = { onGenerateCustomLogoPrompt(logoPrompt) },
-                enabled = !isGeneratingLogo,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.geminiBlueAction,
-                    contentColor = WhitePure
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (isGeneratingLogo) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = WhitePure, strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Generating with Uranium…")
-                } else {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Generate Logo with Eclipse AI 5 Uranium")
+            if (isFull) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = logoPrompt,
+                    onValueChange = { logoPrompt = it },
+                    label = { Text("Create logo with Uranium AI…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Button(
+                    onClick = { onGenerateCustomLogoPrompt(logoPrompt) },
+                    enabled = !isGeneratingLogo,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.geminiBlueAction,
+                        contentColor = WhitePure
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isGeneratingLogo) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = WhitePure, strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Generating with Uranium…")
+                    } else {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Generate Logo with Eclipse AI 5 Uranium")
+                    }
                 }
             }
         }
@@ -524,6 +906,17 @@ private fun TrustedEcosystemsSection(
 ) {
     val context = LocalContext.current
     val palette = EclipseTheme.palette
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var installCheckTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                installCheckTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     GlassCard(highlighted = true, accentColor = Color(0xFF16A34A), modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -533,7 +926,7 @@ private fun TrustedEcosystemsSection(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "For maximum home security, EclipseHome permits linking ONLY SmartThings, Google Home, and SmartLife. Unverified third-party bridges are blocked by app & cloud rules.",
+            text = "For maximum home security, EclipseHome permits linking ONLY SmartThings, Google Home, and SmartLife when installed on your phone.",
             style = MaterialTheme.typography.bodySmall,
             color = palette.inkSecondary
         )
@@ -541,13 +934,10 @@ private fun TrustedEcosystemsSection(
 
     TrustedEcosystem.entries.forEach { eco ->
         val doc = linkedEcosystems.firstOrNull { it.provider == eco.providerId }
-        val isLinked = doc?.linked == true
-        val installed = remember(eco.packageName) {
-            runCatching {
-                context.packageManager.getPackageInfo(eco.packageName, 0)
-                true
-            }.getOrDefault(false)
+        val installed = remember(eco.packageName, installCheckTick) {
+            TrustedAppChecker.isInstalled(context, eco)
         }
+        val isLinked = installed && (doc?.linked == true)
 
         GlassCard(
             highlighted = isLinked,
@@ -566,7 +956,7 @@ private fun TrustedEcosystemsSection(
                         Icon(
                             imageVector = if (isLinked) Icons.Rounded.CheckCircle else Icons.Rounded.Link,
                             contentDescription = null,
-                            tint = if (isLinked) Color(0xFF16A34A) else palette.glow,
+                            tint = if (isLinked) Color(0xFF16A34A) else if (installed) palette.glow else CrimsonSos,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -574,9 +964,9 @@ private fun TrustedEcosystemsSection(
                     }
                     Text(eco.capabilitiesSummary, style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
                     Text(
-                        text = if (installed) "Installed on this device" else "Cloud bridge ready (companion app optional)",
+                        text = if (installed) "Installed on this device" else "Not installed on this device • Linking blocked",
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.accent
+                        color = if (installed) Color(0xFF16A34A) else CrimsonSos
                     )
                 }
                 if (!isPremium) {
@@ -584,6 +974,10 @@ private fun TrustedEcosystemsSection(
                         Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Pro")
+                    }
+                } else if (!installed) {
+                    OutlinedButton(onClick = { TrustedAppChecker.openPlayStoreInstall(context, eco) }) {
+                        Text("Install")
                     }
                 } else {
                     Button(
@@ -597,15 +991,9 @@ private fun TrustedEcosystemsSection(
                     }
                 }
             }
-            if (isLinked) {
+            if (isLinked && installed) {
                 Spacer(modifier = Modifier.height(6.dp))
-                TextButton(
-                    onClick = {
-                        val launch = context.packageManager.getLaunchIntentForPackage(eco.packageName)
-                            ?: Intent(Intent.ACTION_VIEW, Uri.parse(eco.webFallbackUrl))
-                        runCatching { context.startActivity(launch) }
-                    }
-                ) {
+                TextButton(onClick = { TrustedAppChecker.openInstalledApp(context, eco) }) {
                     Text("Open ${eco.displayName}", color = palette.glow)
                 }
             }
@@ -615,20 +1003,24 @@ private fun TrustedEcosystemsSection(
 
 @Composable
 private fun HistorySection(
-    isPremium: Boolean,
+    hasHistoryAccess: Boolean,
+    isGuestMode: Boolean,
+    isFullPremium: Boolean,
+    maxHistoryLimit: Int,
     aiThreads: List<CachedAiThreadEntity>,
     activityLogs: List<CachedActivityLogEntity>,
     onLoadAiThread: (CachedAiThreadEntity) -> Unit,
     onSwitchToPlans: () -> Unit
 ) {
     val palette = EclipseTheme.palette
-    if (!isPremium) {
+    val canShowThreads = hasHistoryAccess || isGuestMode
+    if (!canShowThreads) {
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Rounded.History, contentDescription = null, tint = palette.glow)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("History Saving is an EclipseHome Premium Feature", style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
+            Text("History Saving is a Premium-Lite & Pro Feature", style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
             Text(
-                text = "Upgrade with 500 earned coins to save all AI conversations and home activity timelines across Google Cloud.",
+                text = "Unlock Premium-Lite (250 coins / 183d streak) for up to 25 saved AI threads & logs, or Full Premium (500 coins) for unlimited history.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.inkSecondary
             )
@@ -643,11 +1035,16 @@ private fun HistorySection(
         return
     }
 
-    Text("SAVED AI THREADS (${aiThreads.size})", style = MaterialTheme.typography.labelSmall, color = palette.glow)
+    val capLabel = when {
+        isFullPremium -> "Unlimited"
+        hasHistoryAccess -> "Max $maxHistoryLimit"
+        else -> "Local Guest • Max ${EclipsePlanLimits.LITE_MAX_SAVED_HISTORY}"
+    }
+    Text("SAVED AI THREADS (${aiThreads.size} • $capLabel)", style = MaterialTheme.typography.labelSmall, color = palette.glow)
     if (aiThreads.isEmpty()) {
         Text("No saved AI threads yet.", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
     } else {
-        aiThreads.take(12).forEach { thread ->
+        aiThreads.take(25).forEach { thread ->
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -670,15 +1067,35 @@ private fun HistorySection(
     }
 
     Spacer(modifier = Modifier.height(8.dp))
-    Text("ACTIVITY LOGS (${activityLogs.size})", style = MaterialTheme.typography.labelSmall, color = palette.accent)
-    if (activityLogs.isEmpty()) {
-        Text("No activity logs recorded yet.", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+    if (!hasHistoryAccess && isGuestMode) {
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.History, contentDescription = null, tint = palette.glow)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text("Activity Logs & Cloud History Sync", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+            Text(
+                text = "Your Guest AI chats are saved locally on this device. Sign in and unlock Premium-Lite or Full Premium for Activity Logs & Google Cloud history sync.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.inkSecondary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = onSwitchToPlans,
+                colors = ButtonDefaults.buttonColors(containerColor = palette.geminiBlueAction, contentColor = WhitePure)
+            ) {
+                Text("View Plans")
+            }
+        }
     } else {
-        activityLogs.take(20).forEach { log ->
-            GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
-                Text("${log.category} • ${log.title}", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
-                if (log.details.isNotBlank()) {
-                    Text(log.details, style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+        Text("ACTIVITY LOGS (${activityLogs.size} • $capLabel)", style = MaterialTheme.typography.labelSmall, color = palette.accent)
+        if (activityLogs.isEmpty()) {
+            Text("No activity logs recorded yet.", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+        } else {
+            activityLogs.take(25).forEach { log ->
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
+                    Text("${log.category} • ${log.title}", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
+                    if (log.details.isNotBlank()) {
+                        Text(log.details, style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                    }
                 }
             }
         }

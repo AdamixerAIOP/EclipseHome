@@ -7,8 +7,8 @@
       "properties": {
         "ownerUid": { "type": "string", "description": "Firebase Auth UID of the household owner." },
         "name": { "type": "string", "description": "Display name of the smart home." },
-        "memberUids": { "type": "array", "description": "Authorized member UIDs (max 10)." },
-        "adminEmails": { "type": "array", "description": "Authorized admin email addresses (max 10)." },
+        "memberUids": { "type": "array", "description": "Authorized member UIDs (max 50)." },
+        "adminEmails": { "type": "array", "description": "Authorized admin email addresses (max 50)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
@@ -186,6 +186,7 @@
         "streakDays": { "type": "integer" },
         "lastStreakEpochDay": { "type": "integer" },
         "googleSignInBonusClaimed": { "type": "boolean" },
+        "premiumLiteUnlocked": { "type": "boolean" },
         "premiumUnlocked": { "type": "boolean" },
         "lifetimeOwner": { "type": "boolean" },
         "freeTokensRemaining": { "type": "integer" },
@@ -211,7 +212,7 @@
         "ambientMotionEnabled": { "type": "boolean" },
         "launcherLogoPreset": { "type": "string" },
         "customBadgeBase64": { "type": "string" },
-        "selectedAiModel": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "radium", "uranium"] },
+        "selectedAiModel": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "light_3_5", "radium", "uranium", "light_5_5"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -224,7 +225,7 @@
       "properties": {
         "userId": { "type": "string" },
         "title": { "type": "string" },
-        "modelId": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "radium", "uranium"] },
+        "modelId": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "light_3_5", "radium", "uranium", "light_5_5"] },
         "previewText": { "type": "string" },
         "messagesJson": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -259,6 +260,33 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "provider", "linked", "accountLabel", "syncedDeviceCount", "createdAt", "updatedAt"]
+    },
+    "LostDeviceRecord": {
+      "title": "LostDeviceRecord",
+      "description": "Host or household admin Android device registered for remote GPS locate, alarm ring, Device Admin lock, and Lost Mode.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetEmail": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "deviceName": { "type": "string" },
+        "roleLabel": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "batteryPercent": { "type": "integer" },
+        "deviceAdminActive": { "type": "boolean" },
+        "lostModeActive": { "type": "boolean" },
+        "lostModeMessage": { "type": "string" },
+        "ringing": { "type": "boolean" },
+        "pendingCommand": { "type": "string", "enum": ["NONE", "PING", "RING", "STOP_RING", "LOCK", "LOST_MODE"] },
+        "commandNonce": { "type": "integer" },
+        "lastCommandIssuedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "targetUid", "targetEmail", "memberUids", "deviceName", "roleLabel", "latitude", "longitude", "accuracyMeters", "batteryPercent", "deviceAdminActive", "lostModeActive", "lostModeMessage", "ringing", "pendingCommand", "commandNonce", "lastCommandIssuedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -297,6 +325,10 @@
     "/households/{householdId}/alerts/{alertId}": {
       "schema": { "$ref": "#/entities/EmergencyAlert" },
       "description": "Emergency SOS location alerts for household admins."
+    },
+    "/households/{householdId}/lostDevices/{deviceId}": {
+      "schema": { "$ref": "#/entities/LostDeviceRecord" },
+      "description": "Host and household admin phones tracked for GPS Locate, Ring, Device Admin Lock, and Lost Mode."
     },
     "/users/{userId}/private/{walletDocId}": {
       "schema": { "$ref": "#/entities/WalletRecord" },

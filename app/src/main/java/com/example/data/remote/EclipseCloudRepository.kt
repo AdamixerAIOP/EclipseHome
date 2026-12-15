@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.example.R
 import com.example.core.EncryptedWalletStore
 import com.example.core.OperationType
@@ -11,8 +12,10 @@ import com.example.data.local.EclipseCacheDatabase
 import com.example.data.local.OfflineCacheDao
 import com.example.data.model.ActivityLogDoc
 import com.example.data.model.AiThreadDoc
+import com.example.data.model.CustomThemePreset
 import com.example.data.model.EclipsePlanLimits
 import com.example.data.model.LinkedEcosystemDoc
+import com.example.data.model.ThemeModeSetting
 import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UserPreferencesDoc
 import com.example.data.model.WalletUiState
@@ -26,26 +29,113 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.tasks.await
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+@Serializable
+private data class LocalPreferencesPayload(
+    val themeMode: String = ThemeModeSetting.DARK.name,
+    val customThemePreset: String = CustomThemePreset.OBSIDIAN_SOLAR.name,
+    val customPrimaryHex: Long = 0xFFF7C670,
+    val customAccentHex: Long = 0xFFC27918,
+    val customSurfaceHex: Long = 0xFF0D131F,
+    val customDarkSurface: Boolean = true,
+    val animationStyle: String = "LIQUID_SMOOTH",
+    val ambientMotionEnabled: Boolean = true,
+    val launcherLogoPreset: String = "default",
+    val customBadgeBase64: String = "",
+    val selectedAiModel: String = "carbon",
+    val disabledSkills: List<String> = emptyList()
+) {
+    fun toDoc(userId: String): UserPreferencesDoc = UserPreferencesDoc(
+        userId = userId,
+        themeMode = themeMode,
+        customThemePreset = customThemePreset,
+        customPrimaryHex = customPrimaryHex,
+        customAccentHex = customAccentHex,
+        customSurfaceHex = customSurfaceHex,
+        customDarkSurface = customDarkSurface,
+        animationStyle = animationStyle,
+        ambientMotionEnabled = ambientMotionEnabled,
+        launcherLogoPreset = launcherLogoPreset,
+        customBadgeBase64 = customBadgeBase64,
+        selectedAiModel = selectedAiModel,
+        disabledSkills = disabledSkills
+    )
+
+    companion object {
+        fun fromDoc(doc: UserPreferencesDoc): LocalPreferencesPayload = LocalPreferencesPayload(
+            themeMode = doc.themeMode,
+            customThemePreset = doc.customThemePreset,
+            customPrimaryHex = doc.customPrimaryHex,
+            customAccentHex = doc.customAccentHex,
+            customSurfaceHex = doc.customSurfaceHex,
+            customDarkSurface = doc.customDarkSurface,
+            animationStyle = doc.animationStyle,
+            ambientMotionEnabled = doc.ambientMotionEnabled,
+            launcherLogoPreset = doc.launcherLogoPreset,
+            customBadgeBase64 = doc.customBadgeBase64,
+            selectedAiModel = doc.selectedAiModel,
+            disabledSkills = doc.disabledSkills
+        )
+    }
+}
 
 class EclipseCloudRepository(
     private val db: FirebaseFirestore,
     private val cacheDao: OfflineCacheDao,
     val walletStore: EncryptedWalletStore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val localPrefs: SharedPreferences? = null
 ) {
     constructor(context: Context, walletStore: EncryptedWalletStore) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
         ),
         EclipseCacheDatabase.getInstance(context.applicationContext).cacheDao(),
-        walletStore
+        walletStore,
+        Firebase.auth,
+        context.applicationContext.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
     )
 
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val localPrefFlows = ConcurrentHashMap<String, MutableStateFlow<UserPreferencesDoc>>()
+
     private fun isGuest(userId: String): Boolean = userId == SmartHomeRepository.GUEST_USER_ID
+
+    fun loadLocalPreferences(userId: String): UserPreferencesDoc {
+        val raw = localPrefs?.getString(localPrefKey(userId), null)
+        if (!raw.isNullOrBlank()) {
+            val parsed = runCatching {
+                json.decodeFromString<LocalPreferencesPayload>(raw).toDoc(userId)
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return UserPreferencesDoc(userId = userId)
+    }
+
+    private fun persistLocalPreferences(userId: String, doc: UserPreferencesDoc) {
+        val normalized = doc.copy(userId = userId)
+        localPrefFlows.getOrPut(userId) { MutableStateFlow(normalized) }.value = normalized
+        localPrefs?.edit()?.putString(
+            localPrefKey(userId),
+            json.encodeToString(LocalPreferencesPayload.fromDoc(normalized))
+        )?.apply()
+    }
+
+    private fun localPrefKey(userId: String): String = "prefs_${userId.ifBlank { SmartHomeRepository.GUEST_USER_ID }}"
+
+    private companion object {
+        const val LOCAL_PREFS_NAME = "eclipse_local_prefs_v1"
+    }
 
     private fun requireSignedInUid(expectedUid: String): String {
         val current = auth.currentUser?.uid
@@ -74,6 +164,7 @@ class EclipseCloudRepository(
                 val streak = (snap.get("streakDays") as? Number)?.toInt() ?: 0
                 val lastDay = (snap.get("lastStreakEpochDay") as? Number)?.toLong() ?: -1L
                 val bonusClaimed = snap.getBoolean("googleSignInBonusClaimed") ?: false
+                val premLiteUnlocked = snap.getBoolean("premiumLiteUnlocked") ?: false
                 val premUnlocked = snap.getBoolean("premiumUnlocked") ?: false
                 val ownerLife = snap.getBoolean("lifetimeOwner") ?: false
                 val freeTokens = (snap.get("freeTokensRemaining") as? Number)?.toInt()
@@ -86,6 +177,7 @@ class EclipseCloudRepository(
                     cloudStreakDays = streak,
                     cloudLastStreakEpochDay = lastDay,
                     cloudGoogleBonusClaimed = bonusClaimed,
+                    cloudPremiumLiteUnlocked = premLiteUnlocked,
                     cloudPremiumUnlocked = premUnlocked,
                     cloudLifetimeOwner = ownerLife,
                     cloudFreeTokensRemaining = freeTokens,
@@ -98,7 +190,7 @@ class EclipseCloudRepository(
             if (claimedNow) {
                 recordActivity(
                     userId = userId,
-                    isPremium = walletStore.walletState.value.isPremium,
+                    isPremium = walletStore.walletState.value.hasPremiumLiteOrFull,
                     category = "REWARDS",
                     title = "Google Sign-In Bonus",
                     details = "Earned +${EclipsePlanLimits.GOOGLE_SIGNIN_BONUS_COINS} encrypted coins"
@@ -123,6 +215,11 @@ class EclipseCloudRepository(
         return try {
             requireSignedInUid(userId)
             val payload = walletStore.currentPayload()
+            val poolCap = if (payload.hasPremiumLiteAccess) {
+                EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+            } else {
+                EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
+            }
             val docRef = db.collection("users").document(userId)
                 .collection("private").document("wallet")
             val exists = if (createIfMissing) docRef.get().await().exists() else true
@@ -132,9 +229,10 @@ class EclipseCloudRepository(
                 "streakDays" to payload.streakDays.coerceIn(0, 36_500),
                 "lastStreakEpochDay" to payload.lastStreakEpochDay,
                 "googleSignInBonusClaimed" to payload.googleSignInBonusClaimed,
+                "premiumLiteUnlocked" to payload.premiumLiteUnlocked,
                 "premiumUnlocked" to payload.premiumUnlocked,
                 "lifetimeOwner" to payload.lifetimeOwner,
-                "freeTokensRemaining" to payload.freeTokensRemaining.coerceIn(0, EclipsePlanLimits.FREE_SHARED_TOKEN_CAP),
+                "freeTokensRemaining" to payload.freeTokensRemaining.coerceIn(0, poolCap),
                 "lastTokenRefillEpochMs" to payload.lastTokenRefillEpochMs,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -146,21 +244,28 @@ class EclipseCloudRepository(
                     "streakDays" to payload.streakDays.coerceIn(0, 36_500),
                     "lastStreakEpochDay" to payload.lastStreakEpochDay,
                     "googleSignInBonusClaimed" to payload.googleSignInBonusClaimed,
+                    "premiumLiteUnlocked" to payload.premiumLiteUnlocked,
                     "premiumUnlocked" to payload.premiumUnlocked,
                     "lifetimeOwner" to payload.lifetimeOwner,
-                    "freeTokensRemaining" to payload.freeTokensRemaining.coerceIn(0, EclipsePlanLimits.FREE_SHARED_TOKEN_CAP),
+                    "freeTokensRemaining" to payload.freeTokensRemaining.coerceIn(0, poolCap),
                     "lastTokenRefillEpochMs" to payload.lastTokenRefillEpochMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 docRef.update(updateFields).await()
             }
             if (isPurchase) {
+                val tierTitle = if (payload.isFullPremium) "Unlocked EclipseHome Premium" else "Unlocked EclipseHome Premium-Lite"
+                val costText = if (payload.isFullPremium) {
+                    "Upgraded to Full Premium"
+                } else {
+                    "Redeemed ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST} encrypted coins"
+                }
                 recordActivity(
                     userId = userId,
                     isPremium = true,
                     category = "PLAN",
-                    title = "Unlocked EclipseHome Premium",
-                    details = "Redeemed ${EclipsePlanLimits.PREMIUM_COIN_COST} encrypted coins"
+                    title = tierTitle,
+                    details = costText
                 )
             }
             Result.success(Unit)
@@ -173,8 +278,11 @@ class EclipseCloudRepository(
     }
 
     fun observePreferences(userId: String): Flow<UserPreferencesDoc> {
+        val localFlow = localPrefFlows.getOrPut(userId) {
+            MutableStateFlow(loadLocalPreferences(userId))
+        }
         if (isGuest(userId) || auth.currentUser?.uid != userId) {
-            return flowOf(UserPreferencesDoc(userId = userId))
+            return localFlow
         }
         return db.collection("users").document(userId)
             .collection("preferences").document("settings")
@@ -183,11 +291,15 @@ class EclipseCloudRepository(
                 snap.toObject(
                     UserPreferencesDoc::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: UserPreferencesDoc(userId = userId)
+                ) ?: loadLocalPreferences(userId)
+            }
+            .onEach { doc ->
+                persistLocalPreferences(userId, doc)
             }
     }
 
     suspend fun savePreferences(userId: String, prefs: UserPreferencesDoc): Result<Unit> {
+        persistLocalPreferences(userId, prefs)
         if (isGuest(userId)) return Result.success(Unit)
         val path = "users/$userId/preferences/settings"
         return try {
@@ -209,6 +321,7 @@ class EclipseCloudRepository(
                 "launcherLogoPreset" to prefs.launcherLogoPreset.take(32),
                 "customBadgeBase64" to cleanBadge,
                 "selectedAiModel" to prefs.selectedAiModel.take(24),
+                "disabledSkills" to prefs.disabledSkills.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(20),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!exists) {
@@ -272,9 +385,11 @@ class EclipseCloudRepository(
         title: String,
         modelId: String,
         previewText: String,
-        messagesJson: String
+        messagesJson: String,
+        maxSavedHistory: Int = Int.MAX_VALUE
     ): Result<Unit> {
-        if (!isPremium) return Result.success(Unit)
+        val guestMode = isGuest(userId)
+        if (!isPremium && !guestMode) return Result.success(Unit)
         val cleanTitle = title.trim().ifBlank { "Eclipse AI Chat" }.take(80)
         val cleanPreview = previewText.trim().take(180)
         val cleanJson = messagesJson.take(45_000)
@@ -290,7 +405,15 @@ class EclipseCloudRepository(
                 updatedAtMillis = now
             )
         )
-        if (isGuest(userId)) return Result.success(Unit)
+        val effectiveCap = when {
+            maxSavedHistory in 1 until Int.MAX_VALUE -> maxSavedHistory
+            guestMode -> EclipsePlanLimits.LITE_MAX_SAVED_HISTORY
+            else -> Int.MAX_VALUE
+        }
+        if (effectiveCap in 1 until Int.MAX_VALUE) {
+            cacheDao.trimAiThreads(userId, effectiveCap)
+        }
+        if (guestMode) return Result.success(Unit)
         val path = "users/$userId/aiThreads/$threadId"
         return try {
             requireSignedInUid(userId)
@@ -364,7 +487,8 @@ class EclipseCloudRepository(
         isPremium: Boolean,
         category: String,
         title: String,
-        details: String
+        details: String,
+        maxSavedHistory: Int = Int.MAX_VALUE
     ): Result<Unit> {
         if (!isPremium) return Result.success(Unit)
         val cleanCat = category.trim().ifBlank { "SYSTEM" }.take(24)
@@ -382,6 +506,9 @@ class EclipseCloudRepository(
                 createdAtMillis = now
             )
         )
+        if (maxSavedHistory in 1 until Int.MAX_VALUE) {
+            cacheDao.trimActivityLogs(userId, maxSavedHistory)
+        }
         if (isGuest(userId)) return Result.success(Unit)
         val path = "users/$userId/activityLogs/$id"
         return try {

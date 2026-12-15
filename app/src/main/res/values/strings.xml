@@ -25,6 +25,7 @@
     <string name="nav_automations">Routines</string>
     <string name="nav_assistant">AI</string>
     <string name="nav_admins">Admins</string>
+    <string name="nav_settings">Settings</string>
 
     <!-- Connectivity Gate & Offline Cache -->
     <string name="offline_gate_title">No Connection</string>
@@ -72,7 +73,8 @@
     <string name="admin_guest_signin_title">Google Sign-In Required</string>
     <string name="admin_guest_signin_message">Inviting and verifying a household admin sends the invitation from your Google account email. Sign in with Google to continue.</string>
 
-    <!-- Accessibility & AI Live -->
+    <!-- Accessibility, Device Admin & AI Live -->
     <string name="accessibility_service_description">Allows Eclipse AI 4 Radium to assist you with user-requested on-device actions (Back, Home, Quick Settings, Scroll, Tap) alongside your connected smart home devices.</string>
+    <string name="device_admin_description">Allows authorized EclipseHome household admins to remotely lock this device if lost or stolen.</string>
     <string name="upgrade_your_plan">Upgrade your plan</string>
 </resources>

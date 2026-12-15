@@ -7,14 +7,36 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import kotlinx.serialization.Serializable
 
+enum class EclipseTier(val label: String) {
+    FREE("Free"),
+    PREMIUM_LITE("Premium-Lite"),
+    PREMIUM_FULL("Premium")
+}
+
 object EclipsePlanLimits {
     const val OWNER_LIFETIME_EMAIL = "bououkdaadam962@gmail.com"
     const val FREE_MAX_DEVICES = 15
     const val FREE_MAX_SENSORS = 15
     const val FREE_MAX_ADMINS = 5
+    const val FREE_MAX_ROUTINES = 15
+    const val FREE_MAX_RULES = 15
     const val FREE_SHARED_TOKEN_CAP = 1000
+
+    const val LITE_MAX_DEVICES = 25
+    const val LITE_MAX_SENSORS = 25
+    const val LITE_MAX_ADMINS = 25
+    const val LITE_MAX_ROUTINES = 25
+    const val LITE_MAX_RULES = 25
+    const val LITE_MAX_SAVED_HISTORY = 25
+    const val LITE_SHARED_TOKEN_CAP = 25_000
+    const val LITE_URANIUM_TOKEN_CAP = 100_000L
+    const val LITE_LIGHT_3_5_TOKEN_CAP = 1_000_000L
+
     const val TOKEN_REFILL_INTERVAL_MS = 3_600_000L
+    const val PREMIUM_LITE_COIN_COST = 250
+    const val PREMIUM_LITE_STREAK_DAYS = 183
     const val PREMIUM_COIN_COST = 500
+    const val PREMIUM_UPGRADE_FROM_LITE_COST = 250
     const val STREAK_MIN_ACTIVE_SECONDS = 30L
     const val STREAK_MIN_APP_OPENS = 15
     const val GOOGLE_SIGNIN_BONUS_COINS = 5
@@ -47,7 +69,7 @@ enum class EclipseAiModel(
     val backendModelName: String,
     val usesSharedFreePool: Boolean,
     val requiresAccessibility: Boolean,
-    val requiresPremium: Boolean
+    val minimumTier: EclipseTier
 ) {
     CARBON(
         id = "carbon",
@@ -59,60 +81,77 @@ enum class EclipseAiModel(
         backendModelName = "gemini-3.5-flash-lite",
         usesSharedFreePool = false,
         requiresAccessibility = false,
-        requiresPremium = false
+        minimumTier = EclipseTier.FREE
     ),
     HELIUM(
         id = "helium",
         displayName = "Eclipse AI 2 Helium",
         shortTitle = "Helium",
-        subtitle = "Normal use & simple everyday tasks",
+        subtitle = "Everyday tasks & smart device control",
         statedCapacityBadge = "100,000,000,000 tokens",
         maxCurrencyTokens = 100_000_000_000L,
         backendModelName = "gemini-3.5-flash-lite",
         usesSharedFreePool = true,
         requiresAccessibility = false,
-        requiresPremium = false
+        minimumTier = EclipseTier.FREE
     ),
     HYDROGEN(
         id = "hydrogen",
         displayName = "Eclipse AI 3 Hydrogen",
         shortTitle = "Hydrogen",
-        subtitle = "Balanced power for semi-complex tasks",
+        subtitle = "Balanced power for complex tasks",
         statedCapacityBadge = "1,000,000,000 tokens",
         maxCurrencyTokens = 1_000_000_000L,
-        backendModelName = "gemini-4-hydrogen",
+        backendModelName = "gemini-3.8-flash",
         usesSharedFreePool = true,
         requiresAccessibility = false,
-        requiresPremium = false
+        minimumTier = EclipseTier.FREE
+    ),
+    LIGHT_3_5(
+        id = "light_3_5",
+        displayName = "Eclipse AI 3.5 Light",
+        shortTitle = "3.5 Light",
+        subtitle = "Video Maker Assistant for CapCut, InShot & Reels (Gemini 4 Argon)",
+        statedCapacityBadge = "1,000,000 Lite • Unlimited Pro",
+        maxCurrencyTokens = EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP,
+        backendModelName = "gemini-4-argon",
+        usesSharedFreePool = false,
+        requiresAccessibility = false,
+        minimumTier = EclipseTier.PREMIUM_LITE
     ),
     RADIUM(
         id = "radium",
         displayName = "Eclipse AI 4 Radium",
         shortTitle = "Radium",
-        subtitle = "Device & smart home control (Accessibility)",
+        subtitle = "Complex tasks, Voice Access & Free phone assistant",
         statedCapacityBadge = "1,000,000 tokens",
         maxCurrencyTokens = 1_000_000L,
         backendModelName = "gemini-4-hydrogen",
         usesSharedFreePool = true,
         requiresAccessibility = true,
-        requiresPremium = false
+        minimumTier = EclipseTier.FREE
     ),
     URANIUM(
         id = "uranium",
         displayName = "Eclipse AI 5 Uranium",
         shortTitle = "Uranium",
-        subtitle = "Code, Image, Video, Music, Deep Research & Live",
-        statedCapacityBadge = "EclipseHome Premium",
-        maxCurrencyTokens = null,
+        subtitle = "All AI powers + Image/Audio Studio, Custom Device Functions & Pro phone assistant",
+        statedCapacityBadge = "100,000 Lite • Unlimited Pro",
+        maxCurrencyTokens = EclipsePlanLimits.LITE_URANIUM_TOKEN_CAP,
         backendModelName = "gemini-4-hydrogen",
         usesSharedFreePool = false,
         requiresAccessibility = false,
-        requiresPremium = true
+        minimumTier = EclipseTier.PREMIUM_LITE
     );
 
+    val requiresPremium: Boolean
+        get() = minimumTier != EclipseTier.FREE
+
     companion object {
-        fun fromId(raw: String?): EclipseAiModel =
-            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: CARBON
+        fun fromId(raw: String?): EclipseAiModel {
+            if (raw.equals("light_5_5", ignoreCase = true)) return LIGHT_3_5
+            return entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: CARBON
+        }
     }
 }
 
@@ -123,7 +162,7 @@ enum class ThemeModeSetting {
 
     companion object {
         fun fromRaw(raw: String?): ThemeModeSetting =
-            entries.firstOrNull { it.name == raw } ?: LIGHT
+            entries.firstOrNull { it.name == raw } ?: DARK
     }
 }
 
@@ -132,18 +171,20 @@ enum class CustomThemePreset(
     val primaryHex: Long,
     val accentHex: Long,
     val surfaceHex: Long,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val availableInLite: Boolean = false
 ) {
-    MIDNIGHT_GEMINI("Midnight Gemini", 0xFF3B72FF, 0xFF38BDF8, 0xFF0A0F1F, true),
-    AURORA_VIOLET("Aurora Glass", 0xFF7C3AED, 0xFF06B6D4, 0xFF0F1024, true),
-    EMERALD_SANCTUARY("Emerald Sanctuary", 0xFF059669, 0xFF14B8A6, 0xFFF2FBF7, false),
-    SOLAR_AMBER("Solar Sunset", 0xFFD97706, 0xFFEA580C, 0xFFFFF8F1, false),
-    ROSE_OBSIDIAN("Rose Obsidian", 0xFFE11D48, 0xFFA855F7, 0xFF170B16, true),
-    CUSTOM_BUILDER("Custom Palette", 0xFF2962FF, 0xFF7C3AED, 0xFF0B1120, true);
+    OBSIDIAN_SOLAR("Obsidian & Gold", 0xFFF7C670, 0xFFC27918, 0xFF0D131F, true, true),
+    MIDNIGHT_GEMINI("Midnight Gemini", 0xFF3B72FF, 0xFF38BDF8, 0xFF0A0F1F, true, true),
+    AURORA_VIOLET("Aurora Glass", 0xFF7C3AED, 0xFF06B6D4, 0xFF0F1024, true, true),
+    EMERALD_SANCTUARY("Emerald Sanctuary", 0xFF059669, 0xFF14B8A6, 0xFFF2FBF7, false, true),
+    SOLAR_AMBER("Solar Sunset", 0xFFD97706, 0xFFEA580C, 0xFFFFF8F1, false, false),
+    ROSE_OBSIDIAN("Rose Obsidian", 0xFFE11D48, 0xFFA855F7, 0xFF170B16, true, false),
+    CUSTOM_BUILDER("Custom Palette", 0xFFF7C670, 0xFFC27918, 0xFF0D131F, true, false);
 
     companion object {
         fun fromRaw(raw: String?): CustomThemePreset =
-            entries.firstOrNull { it.name == raw } ?: MIDNIGHT_GEMINI
+            entries.firstOrNull { it.name == raw } ?: OBSIDIAN_SOLAR
     }
 }
 
@@ -175,8 +216,101 @@ enum class LauncherLogoPreset(
     }
 }
 
+enum class AiSkill(
+    val id: String,
+    val label: String,
+    val description: String,
+    val requiresPremium: Boolean = false
+) {
+    SMART_HOME_CONTROL(
+        id = "smart_home_control",
+        label = "Smart Home Control",
+        description = "Inspect devices, control appliances, run routines, and create rules"
+    ),
+    CUSTOM_DEVICE_FUNCTIONS(
+        id = "custom_device_functions",
+        label = "Uranium Device Functions",
+        description = "Create reusable custom AI presets on linked smart devices",
+        requiresPremium = true
+    ),
+    VOICE_ACCESS_PHONE(
+        id = "voice_access_phone",
+        label = "Voice Access & Phone Control",
+        description = "Read screen nodes, numbered taps, scrolling, typing & app launch"
+    ),
+    IMAGE_LOGO_GEN(
+        id = "image_logo_gen",
+        label = "Image & Logo Studio",
+        description = "Generate images and custom EclipseHome emblems",
+        requiresPremium = true
+    ),
+    MUSIC_GEN(
+        id = "music_gen",
+        label = "Music WAV Synth",
+        description = "Compose and synthesize playable WAV tracks",
+        requiresPremium = true
+    ),
+    DEEP_RESEARCH(
+        id = "deep_research",
+        label = "Deep Research",
+        description = "Structured multi-section analysis reports",
+        requiresPremium = true
+    );
+
+    companion object {
+        fun fromId(raw: String?): AiSkill? =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) }
+    }
+}
+
+enum class VideoEditorApp(
+    val id: String,
+    val displayName: String,
+    val packageName: String
+) {
+    CAPCUT("capcut", "CapCut", "com.lemon.lvoverseas"),
+    INSHOT("inshot", "InShot", "com.camerasideas.instashot");
+
+    companion object {
+        fun fromName(raw: String?): VideoEditorApp? =
+            entries.firstOrNull {
+                it.displayName.equals(raw?.trim(), ignoreCase = true) ||
+                    it.id.equals(raw?.trim(), ignoreCase = true)
+            }
+    }
+}
+
+@Serializable
+data class VideoTimelineStep(
+    val timestampRange: String = "0:00 - 0:03",
+    val clipAction: String = "",
+    val transition: String = "Cut",
+    val overlayText: String = "",
+    val audioCue: String = ""
+)
+
+@Serializable
+data class VideoEditorBlueprint(
+    val title: String = "Video Edit Plan",
+    val targetEditor: String = "CapCut / InShot",
+    val aspectRatio: String = "9:16",
+    val targetFps: Int = 60,
+    val resolution: String = "1080p",
+    val hookScript: String = "",
+    val musicMood: String = "",
+    val timelineSteps: List<VideoTimelineStep> = emptyList(),
+    val exportTips: List<String> = emptyList()
+)
+
+data class EcosystemDeviceTemplate(
+    val id: String,
+    val name: String,
+    val room: String,
+    val deviceType: DeviceType
+)
+
 /**
- * Strictly allowlisted smart-home ecosystems trusted by EclipseHome Premium.
+ * Strictly allowlisted smart-home ecosystems trusted by EclipseHome.
  * No other external smart-home integrations may be linked.
  */
 enum class TrustedEcosystem(
@@ -207,6 +341,27 @@ enum class TrustedEcosystem(
         webFallbackUrl = "https://iot.tuya.com",
         capabilitiesSummary = "Tuya/SmartLife Wi-Fi plugs, bulbs & climate"
     );
+
+    fun importableTemplates(): List<EcosystemDeviceTemplate> = when (this) {
+        SMARTTHINGS -> listOf(
+            EcosystemDeviceTemplate("st_tv", "SmartThings Frame TV", "Living Room", DeviceType.TV),
+            EcosystemDeviceTemplate("st_ac", "Samsung WindFree AC", "Bedroom", DeviceType.AIR_CONDITIONER),
+            EcosystemDeviceTemplate("st_hub", "SmartThings Station Hub", "Hallway", DeviceType.SENSOR_HUB),
+            EcosystemDeviceTemplate("st_lock", "SmartThings Front Lock", "Entrance", DeviceType.LOCK)
+        )
+        GOOGLE_HOME -> listOf(
+            EcosystemDeviceTemplate("gh_nest_therm", "Nest Learning Thermostat", "Living Room", DeviceType.THERMOSTAT),
+            EcosystemDeviceTemplate("gh_speaker", "Nest Audio Speaker", "Kitchen", DeviceType.SPEAKER),
+            EcosystemDeviceTemplate("gh_cam", "Nest Cam Floodlight", "Garden", DeviceType.CAMERA),
+            EcosystemDeviceTemplate("gh_light", "Matter Ceiling Light", "Bedroom", DeviceType.LIGHT)
+        )
+        SMARTLIFE -> listOf(
+            EcosystemDeviceTemplate("sl_bulb", "SmartLife RGB Bulb", "Living Room", DeviceType.LIGHT),
+            EcosystemDeviceTemplate("sl_plug", "SmartLife Energy Plug", "Office", DeviceType.PLUG),
+            EcosystemDeviceTemplate("sl_purifier", "SmartLife Air Purifier", "Bedroom", DeviceType.FAN_PURIFIER),
+            EcosystemDeviceTemplate("sl_sensor", "SmartLife Multi-Sensor", "Hallway", DeviceType.SENSOR_HUB)
+        )
+    }
 
     companion object {
         fun fromRaw(raw: String?): TrustedEcosystem? =
@@ -241,17 +396,34 @@ data class EncryptedWalletPayload(
     val todayOpenCount: Int = 0,
     val todayStreakRewarded: Boolean = false,
     val googleSignInBonusClaimed: Boolean = false,
+    val premiumLiteUnlocked: Boolean = false,
     val premiumUnlocked: Boolean = false,
     val lifetimeOwner: Boolean = false,
     val freeTokensRemaining: Int = EclipsePlanLimits.FREE_SHARED_TOKEN_CAP,
     val heliumTokensUsed: Long = 0L,
     val hydrogenTokensUsed: Long = 0L,
     val radiumTokensUsed: Long = 0L,
+    val uraniumTokensUsed: Long = 0L,
+    val light35TokensUsed: Long = 0L,
     val lastTokenRefillEpochMs: Long = 0L,
     val lastKnownServerEpochMs: Long = 0L
 ) {
+    val isFullPremium: Boolean
+        get() = premiumUnlocked || lifetimeOwner ||
+            normalizedEmail.trim().equals(EclipsePlanLimits.OWNER_LIFETIME_EMAIL, ignoreCase = true)
+
+    val hasPremiumLiteAccess: Boolean
+        get() = isFullPremium || premiumLiteUnlocked || streakDays >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
+
     val hasPremiumAccess: Boolean
-        get() = premiumUnlocked || lifetimeOwner || normalizedEmail.trim().equals(EclipsePlanLimits.OWNER_LIFETIME_EMAIL, ignoreCase = true)
+        get() = isFullPremium
+
+    val tier: EclipseTier
+        get() = when {
+            isFullPremium -> EclipseTier.PREMIUM_FULL
+            hasPremiumLiteAccess -> EclipseTier.PREMIUM_LITE
+            else -> EclipseTier.FREE
+        }
 }
 
 data class WalletUiState(
@@ -261,30 +433,119 @@ data class WalletUiState(
     val todayOpenCount: Int = 0,
     val todayStreakCompleted: Boolean = false,
     val googleSignInBonusClaimed: Boolean = false,
+    val isPremiumLite: Boolean = false,
     val isPremium: Boolean = false,
     val isLifetimeOwner: Boolean = false,
     val freeTokensRemaining: Int = EclipsePlanLimits.FREE_SHARED_TOKEN_CAP,
     val heliumTokensUsed: Long = 0L,
     val hydrogenTokensUsed: Long = 0L,
     val radiumTokensUsed: Long = 0L,
+    val uraniumTokensUsed: Long = 0L,
+    val light35TokensUsed: Long = 0L,
     val nextTokenRefillEpochMs: Long = 0L,
     val integrityVerified: Boolean = true
 ) {
+    val isFullPremium: Boolean
+        get() = isPremium || isLifetimeOwner
+
+    val hasPremiumLiteOrFull: Boolean
+        get() = isFullPremium || isPremiumLite || streakDays >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
+
+    val tier: EclipseTier
+        get() = when {
+            isFullPremium -> EclipseTier.PREMIUM_FULL
+            hasPremiumLiteOrFull -> EclipseTier.PREMIUM_LITE
+            else -> EclipseTier.FREE
+        }
+
+    val sharedPoolCap: Int
+        get() = when (tier) {
+            EclipseTier.FREE -> EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
+            EclipseTier.PREMIUM_LITE -> EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+
+    val maxDevices: Int
+        get() = when (tier) {
+            EclipseTier.FREE -> EclipsePlanLimits.FREE_MAX_DEVICES
+            EclipseTier.PREMIUM_LITE -> EclipsePlanLimits.LITE_MAX_DEVICES
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+
+    val maxSensors: Int
+        get() = when (tier) {
+            EclipseTier.FREE -> EclipsePlanLimits.FREE_MAX_SENSORS
+            EclipseTier.PREMIUM_LITE -> EclipsePlanLimits.LITE_MAX_SENSORS
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+
+    val maxAdmins: Int
+        get() = when (tier) {
+            EclipseTier.FREE -> EclipsePlanLimits.FREE_MAX_ADMINS
+            EclipseTier.PREMIUM_LITE -> EclipsePlanLimits.LITE_MAX_ADMINS
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+
+    val maxRoutines: Int
+        get() = when (tier) {
+            EclipseTier.FREE -> EclipsePlanLimits.FREE_MAX_ROUTINES
+            EclipseTier.PREMIUM_LITE -> EclipsePlanLimits.LITE_MAX_ROUTINES
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+
+    val maxRules: Int
+        get() = when (tier) {
+            EclipseTier.FREE -> EclipsePlanLimits.FREE_MAX_RULES
+            EclipseTier.PREMIUM_LITE -> EclipsePlanLimits.LITE_MAX_RULES
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+
+    val maxSavedHistory: Int
+        get() = when (tier) {
+            EclipseTier.FREE -> 0
+            EclipseTier.PREMIUM_LITE -> EclipsePlanLimits.LITE_MAX_SAVED_HISTORY
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+
     fun usedForModel(model: EclipseAiModel): Long = when (model) {
         EclipseAiModel.HELIUM -> heliumTokensUsed
         EclipseAiModel.HYDROGEN -> hydrogenTokensUsed
         EclipseAiModel.RADIUM -> radiumTokensUsed
+        EclipseAiModel.URANIUM -> uraniumTokensUsed
+        EclipseAiModel.LIGHT_3_5 -> light35TokensUsed
         else -> 0L
     }
 
+    fun capForModel(model: EclipseAiModel): Long? = when (tier) {
+        EclipseTier.PREMIUM_FULL -> null
+        EclipseTier.PREMIUM_LITE -> when (model) {
+            EclipseAiModel.CARBON -> null
+            EclipseAiModel.URANIUM -> EclipsePlanLimits.LITE_URANIUM_TOKEN_CAP
+            EclipseAiModel.LIGHT_3_5 -> EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP
+            EclipseAiModel.HELIUM, EclipseAiModel.HYDROGEN, EclipseAiModel.RADIUM -> model.maxCurrencyTokens
+        }
+        EclipseTier.FREE -> model.maxCurrencyTokens
+    }
+
+    fun canAccessModel(model: EclipseAiModel): Boolean = when (model.minimumTier) {
+        EclipseTier.FREE -> true
+        EclipseTier.PREMIUM_LITE -> hasPremiumLiteOrFull
+        EclipseTier.PREMIUM_FULL -> isFullPremium
+    }
+
     fun remainingModelCurrency(model: EclipseAiModel): Long? {
-        if (isPremium) return null
-        val cap = model.maxCurrencyTokens ?: return null
+        if (isFullPremium) return null
+        val cap = capForModel(model) ?: return null
         return (cap - usedForModel(model)).coerceAtLeast(0L)
     }
 
     fun effectiveRemainingFor(model: EclipseAiModel): Long? {
-        if (isPremium || !model.usesSharedFreePool) return null
+        if (isFullPremium) return null
+        if (model == EclipseAiModel.CARBON) return null
+        if (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) {
+            return if (hasPremiumLiteOrFull) remainingModelCurrency(model) else 0L
+        }
+        if (!model.usesSharedFreePool) return null
         val modelRem = remainingModelCurrency(model) ?: freeTokensRemaining.toLong()
         return minOf(freeTokensRemaining.toLong(), modelRem).coerceAtLeast(0L)
     }
@@ -295,19 +556,27 @@ data class WalletUiState(
 data class UserPreferencesDoc(
     @DocumentId val id: String = "settings",
     val userId: String = "",
-    val themeMode: String = ThemeModeSetting.LIGHT.name,
-    val customThemePreset: String = CustomThemePreset.MIDNIGHT_GEMINI.name,
-    val customPrimaryHex: Long = 0xFF3B72FF,
-    val customAccentHex: Long = 0xFF38BDF8,
-    val customSurfaceHex: Long = 0xFF0A0F1F,
+    val themeMode: String = ThemeModeSetting.DARK.name,
+    val customThemePreset: String = CustomThemePreset.OBSIDIAN_SOLAR.name,
+    val customPrimaryHex: Long = 0xFFF7C670,
+    val customAccentHex: Long = 0xFFC27918,
+    val customSurfaceHex: Long = 0xFF0D131F,
     val customDarkSurface: Boolean = true,
     val animationStyle: String = AnimationStyleSetting.LIQUID_SMOOTH.name,
     val ambientMotionEnabled: Boolean = true,
     val launcherLogoPreset: String = LauncherLogoPreset.DEFAULT_ECLIPSE.id,
     val customBadgeBase64: String = "",
     val selectedAiModel: String = EclipseAiModel.CARBON.id,
+    val disabledSkills: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class CloudSyncUiState(
+    val isSyncing: Boolean = false,
+    val lastSyncedAtMillis: Long = 0L,
+    val statusLabel: String = "Ready to sync with Google Cloud",
+    val lastError: String? = null
 )
 
 @Keep

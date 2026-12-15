@@ -9,18 +9,25 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.EclipseAccessibilityService
 import com.example.core.EncryptedWalletStore
 import com.example.core.FileAttachmentHelper
-import com.example.data.ai.GeneratedVideoFrame
+import com.example.core.TrustedAppChecker
+import com.example.data.ai.CanvasArtifact
+import com.example.data.ai.GuidedLearningLesson
 import com.example.data.ai.SmartHomeAiAssistant
 import com.example.data.ai.UraniumCreationMode
 import com.example.data.local.CachedAiThreadEntity
+import com.example.data.local.OfflineCacheDao
 import com.example.data.model.AttachedAiFile
 import com.example.data.model.AutomationRule
+import com.example.data.model.DeepResearchSource
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
 import com.example.data.model.Household
 import com.example.data.model.SmartDevice
+import com.example.data.model.VideoEditorApp
+import com.example.data.model.VideoEditorBlueprint
+import com.example.data.remote.SmartHomeRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,12 +47,17 @@ data class AiChatMessage(
     val executedActions: List<String> = emptyList(),
     val attachmentLabels: List<String> = emptyList(),
     val generatedImage: Bitmap? = null,
+    val generatedImageFilePath: String? = null,
     val audioFilePath: String? = null,
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
-    val videoTitle: String? = null,
-    val videoFrames: List<GeneratedVideoFrame> = emptyList(),
+    val videoBlueprint: VideoEditorBlueprint? = null,
+    val canvasArtifact: CanvasArtifact? = null,
+    val guidedLesson: GuidedLearningLesson? = null,
+    val deepSearchQuery: String? = null,
+    val defaultSearchEngineName: String? = null,
+    val researchSources: List<DeepResearchSource> = emptyList(),
     val failed: Boolean = false
 )
 
@@ -57,6 +69,16 @@ private data class SerializedAiMessage(
     val modelId: String = "carbon",
     val executedActions: List<String> = emptyList(),
     val attachmentLabels: List<String> = emptyList(),
+    val generatedImageFilePath: String? = null,
+    val audioFilePath: String? = null,
+    val audioTitle: String? = null,
+    val audioMetadata: String? = null,
+    val audioLyricsOrScore: String? = null,
+    val videoBlueprint: VideoEditorBlueprint? = null,
+    val canvasArtifact: CanvasArtifact? = null,
+    val guidedLesson: GuidedLearningLesson? = null,
+    val defaultSearchEngineName: String? = null,
+    val researchSources: List<DeepResearchSource> = emptyList(),
     val failed: Boolean = false
 )
 
@@ -70,16 +92,20 @@ sealed interface AiInputState {
 class AiAssistantViewModel(
     private val appContext: Context,
     private val assistant: SmartHomeAiAssistant,
-    private val walletStore: EncryptedWalletStore
+    private val walletStore: EncryptedWalletStore,
+    private val currentUserId: String = "",
+    private val cacheDao: OfflineCacheDao? = null
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val guestStatePrefs = appContext.getSharedPreferences(GUEST_STATE_PREFS, Context.MODE_PRIVATE)
+    private val isGuestSession: Boolean = currentUserId == SmartHomeRepository.GUEST_USER_ID
 
     private val _selectedModel = MutableStateFlow(EclipseAiModel.CARBON)
     val selectedModel: StateFlow<EclipseAiModel> = _selectedModel.asStateFlow()
 
-    private val _creationMode = MutableStateFlow(UraniumCreationMode.AUTO_CHAT)
-    val creationMode: StateFlow<UraniumCreationMode> = _creationMode.asStateFlow()
+    private val _creationMode = MutableStateFlow<UraniumCreationMode?>(null)
+    val creationMode: StateFlow<UraniumCreationMode?> = _creationMode.asStateFlow()
 
     private val _attachments = MutableStateFlow<List<AttachedAiFile>>(emptyList())
     val attachments: StateFlow<List<AttachedAiFile>> = _attachments.asStateFlow()
@@ -93,17 +119,43 @@ class AiAssistantViewModel(
     private val _liveReplies = MutableStateFlow<List<AiChatMessage>>(emptyList())
     val liveReplies: StateFlow<List<AiChatMessage>> = _liveReplies.asStateFlow()
 
-    private var activeThreadId: String = newThreadId()
+    private var activeThreadId: String = loadInitialThreadId()
+
+    init {
+        if (isGuestSession && cacheDao != null) {
+            viewModelScope.launch {
+                val restored = cacheDao.getAiThreadById(activeThreadId, currentUserId)
+                    ?: cacheDao.getLatestAiThread(currentUserId)
+                if (restored != null && _messages.value.isEmpty()) {
+                    loadSavedThread(restored)
+                }
+            }
+        }
+    }
+
+    private fun loadInitialThreadId(): String {
+        if (isGuestSession) {
+            val saved = guestStatePrefs.getString(KEY_GUEST_ACTIVE_THREAD, null)
+            if (!saved.isNullOrBlank()) return saved
+        }
+        return newThreadId()
+    }
+
+    private fun saveActiveThreadIdIfGuest(threadId: String) {
+        if (isGuestSession) {
+            guestStatePrefs.edit().putString(KEY_GUEST_ACTIVE_THREAD, threadId).apply()
+        }
+    }
 
     fun selectModel(model: EclipseAiModel) {
         _selectedModel.value = model
         if (model != EclipseAiModel.URANIUM) {
-            _creationMode.value = UraniumCreationMode.AUTO_CHAT
+            _creationMode.value = null
         }
         clearError()
     }
 
-    fun selectCreationMode(mode: UraniumCreationMode) {
+    fun selectCreationMode(mode: UraniumCreationMode?) {
         _creationMode.value = mode
     }
 
@@ -113,11 +165,13 @@ class AiAssistantViewModel(
         _attachments.value = emptyList()
         _inputState.value = AiInputState.Idle
         activeThreadId = newThreadId()
+        saveActiveThreadIdIfGuest(activeThreadId)
     }
 
     fun loadSavedThread(entity: CachedAiThreadEntity) {
         assistant.resetSession()
         activeThreadId = entity.id
+        saveActiveThreadIdIfGuest(activeThreadId)
         _selectedModel.value = EclipseAiModel.fromId(entity.modelId)
         val parsed = runCatching {
             json.decodeFromString(
@@ -126,6 +180,11 @@ class AiAssistantViewModel(
             )
         }.getOrDefault(emptyList())
         _messages.value = parsed.map {
+            val loadedBitmap = it.generatedImageFilePath?.let { path ->
+                runCatching {
+                    if (java.io.File(path).exists()) android.graphics.BitmapFactory.decodeFile(path) else null
+                }.getOrNull()
+            }
             AiChatMessage(
                 id = it.id,
                 fromUser = it.fromUser,
@@ -133,6 +192,17 @@ class AiAssistantViewModel(
                 modelId = it.modelId,
                 executedActions = it.executedActions,
                 attachmentLabels = it.attachmentLabels,
+                generatedImage = loadedBitmap,
+                generatedImageFilePath = it.generatedImageFilePath,
+                audioFilePath = it.audioFilePath,
+                audioTitle = it.audioTitle,
+                audioMetadata = it.audioMetadata,
+                audioLyricsOrScore = it.audioLyricsOrScore,
+                videoBlueprint = it.videoBlueprint,
+                canvasArtifact = it.canvasArtifact,
+                guidedLesson = it.guidedLesson,
+                defaultSearchEngineName = it.defaultSearchEngineName,
+                researchSources = it.researchSources,
                 failed = it.failed
             )
         }
@@ -153,29 +223,51 @@ class AiAssistantViewModel(
         }
     }
 
+    fun attachCameraBitmap(bitmap: Bitmap) {
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        val bytes = out.toByteArray()
+        val file = AttachedAiFile(
+            id = UUID.randomUUID().toString(),
+            displayName = "Camera Capture.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = bytes.size.toLong(),
+            previewLabel = "Camera Photo • ${bytes.size / 1024}KB",
+            imageBytes = bytes
+        )
+        _attachments.value = (_attachments.value + file).take(5)
+    }
+
     fun removeAttachment(id: String) {
         _attachments.value = _attachments.value.filterNot { it.id == id }
     }
 
     fun isModelLocked(model: EclipseAiModel, isPremium: Boolean, freeTokensRemaining: Int): Boolean {
-        if (model.requiresPremium && !isPremium) return true
-        val modelRem = walletStore.walletState.value.remainingModelCurrency(model)
-        if (model.usesSharedFreePool && !isPremium && (freeTokensRemaining <= 0 || (modelRem != null && modelRem <= 0L))) {
-            return true
-        }
-        if (model.requiresAccessibility && !EclipseAccessibilityService.isAccessibilityServiceEnabled(appContext)) return true
+        val wallet = walletStore.walletState.value
+        val effectiveFull = isPremium || wallet.isFullPremium
+        if (effectiveFull) return false
+        if (!wallet.canAccessModel(model)) return true
+        val effRem = wallet.effectiveRemainingFor(model)
+        if (effRem != null && effRem <= 0L) return true
+        if (model.usesSharedFreePool && freeTokensRemaining <= 0) return true
         return false
     }
 
     fun lockReason(model: EclipseAiModel, isPremium: Boolean, freeTokensRemaining: Int): String? {
-        val modelRem = walletStore.walletState.value.remainingModelCurrency(model)
+        val wallet = walletStore.walletState.value
+        val effectiveFull = isPremium || wallet.isFullPremium
+        if (effectiveFull) return null
+        val effRem = wallet.effectiveRemainingFor(model)
+        val poolCap = wallet.sharedPoolCap
         return when {
-            model.requiresPremium && !isPremium ->
-                "EclipseHome Premium needed to unlock ${model.displayName}."
-            model.usesSharedFreePool && !isPremium && (freeTokensRemaining <= 0 || (modelRem != null && modelRem <= 0L)) ->
-                "${model.displayName} stopped: token limit reached (1 token = 1 letter). Unlocks automatically at hourly reset to 1,000 tokens, or upgrade to Premium."
-            model.requiresAccessibility && !EclipseAccessibilityService.isAccessibilityServiceEnabled(appContext) ->
-                "Accessibility permission required so ${model.displayName} can help control your device."
+            !wallet.canAccessModel(model) ->
+                "EclipseHome Premium-Lite (250 coins or 183-day streak) or Full Premium is needed to unlock ${model.displayName}."
+            (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) && effRem != null && effRem <= 0L -> {
+                val cap = if (model == EclipseAiModel.URANIUM) "100,000" else "1,000,000"
+                "${model.displayName} stopped: Premium-Lite cap of $cap tokens reached. Upgrade to Full Premium for unlimited access."
+            }
+            model.usesSharedFreePool && (freeTokensRemaining <= 0 || (effRem != null && effRem <= 0L)) ->
+                "${model.displayName} stopped: token limit reached (1 token = 1 letter). Resets hourly to $poolCap tokens, or upgrade to Premium."
             else -> null
         }
     }
@@ -187,6 +279,7 @@ class AiAssistantViewModel(
         sensors: List<HomeSensor>,
         routines: List<HomeRoutine>,
         rules: List<AutomationRule>,
+        disabledSkills: Set<String> = emptySet(),
         isPremium: Boolean,
         onNeedUpgrade: () -> Unit,
         onNeedAccessibility: () -> Unit,
@@ -205,12 +298,9 @@ class AiAssistantViewModel(
 
         val model = _selectedModel.value
         val wallet = walletStore.walletState.value
-        if (model.requiresPremium && !isPremium) {
+        val effectivePremium = isPremium || wallet.isFullPremium
+        if (!wallet.canAccessModel(model) && !effectivePremium) {
             onNeedUpgrade()
-            return
-        }
-        if (model.requiresAccessibility && !EclipseAccessibilityService.isAccessibilityServiceEnabled(appContext)) {
-            onNeedAccessibility()
             return
         }
 
@@ -219,7 +309,7 @@ class AiAssistantViewModel(
             attachmentCount = currentAttachments.size
         )
         var reservedTokens = 0
-        if (model.usesSharedFreePool && !isPremium) {
+        if (!effectivePremium && model != EclipseAiModel.CARBON) {
             val reservation = walletStore.tryReserveTokensForModel(model, typedTokens)
             if (reservation.isFailure) {
                 val reason = reservation.exceptionOrNull()?.localizedMessage
@@ -243,7 +333,7 @@ class AiAssistantViewModel(
         _attachments.value = emptyList()
         _inputState.value = AiInputState.Thinking
 
-        val activeCreationMode = if (model == EclipseAiModel.URANIUM) _creationMode.value else UraniumCreationMode.AUTO_CHAT
+        val activeCreationMode = if (model == EclipseAiModel.URANIUM && (wallet.isFullPremium || isPremium)) _creationMode.value else null
 
         viewModelScope.launch {
             try {
@@ -251,6 +341,7 @@ class AiAssistantViewModel(
                     aiModel = model,
                     userMessage = clean,
                     creationMode = activeCreationMode,
+                    disabledSkills = disabledSkills,
                     attachments = currentAttachments,
                     household = household,
                     devices = devices,
@@ -273,31 +364,47 @@ class AiAssistantViewModel(
                     modelId = model.id,
                     executedActions = result.executedActions,
                     generatedImage = result.generatedImage,
+                    generatedImageFilePath = result.generatedImageFilePath,
                     audioFilePath = result.audioFilePath,
                     audioTitle = result.audioTitle,
                     audioMetadata = result.audioMetadata,
                     audioLyricsOrScore = result.audioLyricsOrScore,
-                    videoTitle = result.videoTitle,
-                    videoFrames = result.videoFrames
+                    videoBlueprint = result.videoBlueprint,
+                    canvasArtifact = result.canvasArtifact,
+                    guidedLesson = result.guidedLesson,
+                    deepSearchQuery = result.deepSearchQuery,
+                    defaultSearchEngineName = result.defaultSearchEngineName,
+                    researchSources = result.researchSources
                 )
                 val updatedMessages = _messages.value + botMsg
                 _messages.value = updatedMessages
                 _inputState.value = AiInputState.Idle
 
-                if (wallet.isPremium || isPremium) {
+                val canSaveHistory = isGuestSession || wallet.hasPremiumLiteOrFull || effectivePremium
+                if (canSaveHistory) {
                     val threadTitle = updatedMessages.firstOrNull { it.fromUser }?.text?.take(48) ?: model.displayName
+                    val encoded = encodeMessages(updatedMessages)
+                    saveActiveThreadIdIfGuest(activeThreadId)
+                    persistGuestThreadDirectlyIfNeeded(
+                        title = threadTitle,
+                        modelId = model.id,
+                        preview = result.replyText.take(140),
+                        messagesJson = encoded
+                    )
                     onPersistThreadIfPremium(
                         activeThreadId,
                         threadTitle,
                         model.id,
                         result.replyText.take(140),
-                        encodeMessages(updatedMessages)
+                        encoded
                     )
-                    onRecordActivityIfPremium(
-                        "AI_${model.shortTitle.uppercase()}",
-                        "${model.displayName}: ${threadTitle.take(40)}",
-                        result.executedActions.joinToString("; ").ifBlank { result.replyText.take(140) }
-                    )
+                    if (wallet.hasPremiumLiteOrFull || effectivePremium) {
+                        onRecordActivityIfPremium(
+                            "AI_${model.shortTitle.uppercase()}",
+                            "${model.displayName}: ${threadTitle.take(40)}",
+                            result.executedActions.joinToString("; ").ifBlank { result.replyText.take(140) }
+                        )
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
                 if (reservedTokens > 0) {
@@ -348,6 +455,7 @@ class AiAssistantViewModel(
         sensors: List<HomeSensor>,
         routines: List<HomeRoutine>,
         rules: List<AutomationRule>,
+        disabledSkills: Set<String> = emptySet(),
         onReplyReady: (String) -> Unit
     ) {
         val clean = prompt.trim().ifBlank {
@@ -376,7 +484,8 @@ class AiAssistantViewModel(
                 val res = assistant.sendUserMessage(
                     aiModel = EclipseAiModel.URANIUM,
                     userMessage = clean,
-                    creationMode = UraniumCreationMode.AUTO_CHAT,
+                    creationMode = null,
+                    disabledSkills = disabledSkills,
                     liveCameraBitmap = cameraBitmap,
                     liveScreenBitmap = screenBitmap,
                     household = household,
@@ -431,15 +540,52 @@ class AiAssistantViewModel(
                 modelId = it.modelId,
                 executedActions = it.executedActions,
                 attachmentLabels = it.attachmentLabels,
+                generatedImageFilePath = it.generatedImageFilePath,
+                audioFilePath = it.audioFilePath,
+                audioTitle = it.audioTitle,
+                audioMetadata = it.audioMetadata,
+                audioLyricsOrScore = it.audioLyricsOrScore?.take(1000),
+                videoBlueprint = it.videoBlueprint,
+                canvasArtifact = it.canvasArtifact,
+                guidedLesson = it.guidedLesson,
+                defaultSearchEngineName = it.defaultSearchEngineName,
+                researchSources = it.researchSources.take(6),
                 failed = it.failed
             )
         }
         return json.encodeToString(ListSerializer(SerializedAiMessage.serializer()), compact)
     }
 
+    private suspend fun persistGuestThreadDirectlyIfNeeded(
+        title: String,
+        modelId: String,
+        preview: String,
+        messagesJson: String
+    ) {
+        if (!isGuestSession || cacheDao == null) return
+        cacheDao.upsertAiThread(
+            CachedAiThreadEntity(
+                id = activeThreadId,
+                userId = currentUserId,
+                title = title.trim().ifBlank { "Eclipse AI Chat" }.take(80),
+                modelId = modelId.take(24),
+                previewText = preview.trim().take(180),
+                messagesJson = messagesJson.take(45_000),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+        cacheDao.trimAiThreads(currentUserId, EclipsePlanLimits.LITE_MAX_SAVED_HISTORY)
+    }
+
+    fun openVideoEditor(app: VideoEditorApp) {
+        TrustedAppChecker.openVideoEditor(appContext, app)
+    }
+
     private fun newThreadId(): String = "th_${UUID.randomUUID().toString().replace("-", "").take(14)}"
 
     private companion object {
         const val TAG = "AiAssistantVM"
+        const val GUEST_STATE_PREFS = "eclipse_ai_guest_state_v1"
+        const val KEY_GUEST_ACTIVE_THREAD = "guest_active_thread_id"
     }
 }

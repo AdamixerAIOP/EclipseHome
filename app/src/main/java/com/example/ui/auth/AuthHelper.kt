@@ -58,7 +58,7 @@ fun getGoogleWebClientId(context: Context): String {
         if (!found.isNullOrBlank()) return found
     }
     return runCatching { context.getString(R.string.default_web_client_id) }
-        .getOrDefault("999016075257-t3lm896r776l188pkcdspppm0l17u3eo.apps.googleusercontent.com")
+        .getOrDefault("")
 }
 
 fun attemptAutoSignIn(

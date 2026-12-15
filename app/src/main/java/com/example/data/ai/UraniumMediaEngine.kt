@@ -2,13 +2,23 @@ package com.example.data.ai
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Log
 import com.example.core.UraniumAudioSynth
 import com.example.core.UraniumMusicComposition
+import com.example.core.WebPageExcerpt
+import com.example.data.model.AttachedAiFile
+import com.example.data.model.DeepResearchResult
+import com.example.data.model.DeepResearchSource
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -16,46 +26,67 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
 @Serializable
-data class VideoSceneSpec(
-    val sceneNumber: Int = 1,
-    val title: String = "Scene",
-    val narration: String = "",
-    val visualPrompt: String = "",
-    val durationSec: Int = 4
+private data class DeepResearchJsonPayload(
+    val reportText: String = "",
+    val sources: List<DeepResearchSource> = emptyList()
 )
 
 @Serializable
-private data class VideoPlanPayload(
-    val title: String = "Uranium AI Video",
+data class CanvasArtifact(
+    val title: String = "Uranium Canvas",
+    val artifactType: String = "CODE",
+    val language: String = "html",
     val summary: String = "",
-    val scenes: List<VideoSceneSpec> = emptyList()
+    val content: String = "",
+    val htmlPreview: String = "",
+    val slides: List<String> = emptyList()
 )
 
-data class GeneratedVideoFrame(
-    val sceneNumber: Int,
-    val title: String,
-    val narration: String,
-    val durationSec: Int,
-    val bitmap: Bitmap? = null,
-    val errorNote: String? = null
+@Serializable
+data class LearningStep(
+    val stepNumber: Int = 1,
+    val heading: String = "",
+    val explanation: String = "",
+    val takeaway: String = ""
+)
+
+@Serializable
+data class LearningQuizQuestion(
+    val id: String = "",
+    val question: String = "",
+    val options: List<String> = emptyList(),
+    val correctIndex: Int = 0,
+    val explanation: String = ""
+)
+
+@Serializable
+data class GuidedLearningLesson(
+    val title: String = "Guided Lesson",
+    val summary: String = "",
+    val steps: List<LearningStep> = emptyList(),
+    val quizQuestions: List<LearningQuizQuestion> = emptyList()
 )
 
 data class UraniumMediaBundle(
     val generatedImage: Bitmap? = null,
+    val generatedImageFilePath: String? = null,
     val audioFilePath: String? = null,
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
-    val videoTitle: String? = null,
-    val videoFrames: List<GeneratedVideoFrame> = emptyList(),
+    val canvasArtifact: CanvasArtifact? = null,
+    val guidedLesson: GuidedLearningLesson? = null,
     val replyText: String = ""
 )
 
@@ -63,8 +94,8 @@ enum class UraniumCreationMode {
     AUTO_CHAT,
     IMAGE_OR_LOGO,
     MUSIC,
-    VIDEO,
-    DEEP_RESEARCH
+    DEEP_RESEARCH,
+    GUIDED_LEARNING
 }
 
 class UraniumMediaEngine(
@@ -72,7 +103,10 @@ class UraniumMediaEngine(
 ) {
     private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    private val imageModel by lazy {
+    // Primary: Nano Banana 2.1; 1st Failover: Nano Banana 2 Lite (gemini-3.1-flash-lite-image);
+    // 2nd Failover: Gemini 3 Pro Image (gemini-3-pro-image).
+    // Never set thinkingConfig on image models.
+    private val imagePrimaryModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
             generationConfig = generationConfig {
@@ -81,108 +115,296 @@ class UraniumMediaEngine(
         )
     }
 
-    private val structuredModel by lazy {
+    private val imageFallbackModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
+            modelName = "gemini-3.1-flash-lite-image",
             generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.LOW
-                }
+                responseModalities = listOf(ResponseModality.IMAGE)
             }
         )
     }
 
-    private val fallbackTextModel by lazy {
+    private val imageThirdFallbackModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3-pro-image",
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+            }
+        )
+    }
+
+    private fun structuredTextConfig(
+        level: ThinkingLevel,
+        schema: Schema? = null,
+        maxTokens: Int = 4096
+    ) = generationConfig {
+        if (schema != null) {
+            responseMimeType = "application/json"
+            responseSchema = schema
+        }
+        maxOutputTokens = maxTokens
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val generalPrimaryModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = structuredTextConfig(ThinkingLevel.LOW, maxTokens = 4096)
+        )
+    }
+
+    private val generalFallbackModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-            }
+            generationConfig = structuredTextConfig(ThinkingLevel.MINIMAL, maxTokens = 4096)
         )
     }
 
-    private val researchModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MEDIUM
+    private fun isTransientFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) ||
+                TRANSIENT_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    private suspend fun streamWithFailover(
+        prompt: String,
+        schema: Schema? = null,
+        maxTokens: Int = 4096
+    ): String {
+        val primary = if (schema == null && maxTokens == 4096) {
+            generalPrimaryModel
+        } else {
+            Firebase.ai.generativeModel(
+                modelName = "gemini-4-hydrogen",
+                generationConfig = structuredTextConfig(ThinkingLevel.LOW, schema, maxTokens)
+            )
+        }
+        val fallback = if (schema == null && maxTokens == 4096) {
+            generalFallbackModel
+        } else {
+            Firebase.ai.generativeModel(
+                modelName = "gemini-3.5-flash-lite",
+                generationConfig = structuredTextConfig(ThinkingLevel.MINIMAL, schema, maxTokens)
+            )
+        }
+
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) {
+                val sb = StringBuilder()
+                primary.generateContentStream(prompt).collect { chunk ->
+                    chunk.text?.let { sb.append(it) }
                 }
+                sb.toString().trim()
             }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary structured call timed out; falling back to gemini-3.5-flash-lite", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientFailure(e)) throw e
+            Log.w(TAG, "Primary structured call hit transient error; falling back", e)
+        }
+
+        return withTimeout(FALLBACK_TIMEOUT_MS) {
+            val sb = StringBuilder()
+            fallback.generateContentStream(prompt).collect { chunk ->
+                chunk.text?.let { sb.append(it) }
+            }
+            sb.toString().trim()
+        }
+    }
+
+    private suspend fun invokeImageModel(
+        model: GenerativeModel,
+        promptText: String,
+        referenceBitmap: Bitmap?,
+        timeoutMs: Long
+    ): Bitmap {
+        val response = withTimeout(timeoutMs) {
+            if (referenceBitmap != null) {
+                model.generateContent(
+                    content {
+                        image(referenceBitmap)
+                        text(promptText)
+                    }
+                )
+            } else {
+                model.generateContent(promptText)
+            }
+        }
+        val candidate = response.candidates.firstOrNull()
+        val parts = candidate?.content?.parts.orEmpty()
+        val bitmap = parts.filterIsInstance<ImagePart>().firstOrNull()?.image
+        if (bitmap != null) return bitmap
+        val finishReason = candidate?.finishReason
+        val blockReason = response.promptFeedback?.blockReason
+        val refusalText = runCatching { response.text.orEmpty().trim() }.getOrDefault("")
+        throw IllegalStateException(
+            if (refusalText.isNotBlank()) "Image generation refused: $refusalText (Finish: $finishReason, Block: $blockReason)"
+            else "Model completed without an image part (Finish: $finishReason, Block: $blockReason). Check prompt safety or Firebase Blaze/quota limits."
         )
+    }
+
+    private fun isAppCheckFailure(e: Throwable): Boolean {
+        val text = collectCauseChainSummary(e).lowercase()
+        return ("app check" in text || ("403" in text && "billing" !in text && "quota" !in text))
+    }
+
+    private suspend fun generateSingleNanoBananaImage(
+        promptText: String,
+        referenceBitmap: Bitmap? = null,
+        onStatus: (String) -> Unit = {}
+    ): Pair<Bitmap, String> {
+        val primaryError: Throwable = try {
+            val bmp = invokeImageModel(
+                model = imagePrimaryModel,
+                promptText = promptText,
+                referenceBitmap = referenceBitmap,
+                timeoutMs = IMAGE_PRIMARY_TIMEOUT_MS
+            )
+            return bmp to "Nano Banana 2.1"
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Nano Banana 2.1 timed out after ${IMAGE_PRIMARY_TIMEOUT_MS}ms; failing over to Nano Banana 2 Lite", e)
+                e
+            } else {
+                throw e
+            }
+        } catch (e: Exception) {
+            if (isAppCheckFailure(e)) {
+                throw IllegalStateException(formatNanoBananaError(e, null, null), e)
+            }
+            Log.w(TAG, "Nano Banana 2.1 failed (${e::class.java.simpleName}: ${e.message}); failing over to Nano Banana 2 Lite", e)
+            e
+        }
+
+        currentCoroutineContext().ensureActive()
+        onStatus("Nano Banana 2.1 unavailable — trying Nano Banana 2 Lite…")
+
+        val fallbackError: Throwable = try {
+            val bmp = invokeImageModel(
+                model = imageFallbackModel,
+                promptText = promptText,
+                referenceBitmap = referenceBitmap,
+                timeoutMs = IMAGE_FALLBACK_TIMEOUT_MS
+            )
+            return bmp to "Nano Banana 2 Lite"
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Nano Banana 2 Lite timed out after ${IMAGE_FALLBACK_TIMEOUT_MS}ms; failing over to Gemini 3 Pro Image", e)
+                e
+            } else {
+                throw e
+            }
+        } catch (e: Exception) {
+            if (isAppCheckFailure(e)) {
+                throw IllegalStateException(formatNanoBananaError(primaryError, e, null), e)
+            }
+            Log.w(TAG, "Nano Banana 2 Lite failed (${e::class.java.simpleName}: ${e.message}); failing over to Gemini 3 Pro Image", e)
+            e
+        }
+
+        currentCoroutineContext().ensureActive()
+        onStatus("Nano Banana 2 Lite unavailable — trying Gemini 3 Pro Image…")
+
+        return try {
+            val bmp = invokeImageModel(
+                model = imageThirdFallbackModel,
+                promptText = promptText,
+                referenceBitmap = referenceBitmap,
+                timeoutMs = IMAGE_THIRD_FALLBACK_TIMEOUT_MS
+            )
+            bmp to "Gemini 3 Pro Image"
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                throw IllegalStateException(formatNanoBananaError(primaryError, fallbackError, e), e)
+            }
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(formatNanoBananaError(primaryError, fallbackError, e), e)
+        }
     }
 
     suspend fun generateImageOrLogo(
         prompt: String,
         referenceBitmap: Bitmap? = null,
-        asAppLogo: Boolean = false
+        asAppLogo: Boolean = false,
+        onProgress: (String) -> Unit = {}
     ): UraniumMediaBundle = withContext(Dispatchers.IO) {
         val fullPrompt = if (asAppLogo) {
-            "Design a sleek, ultra-clean modern mobile app icon emblem on a dark frosted glass background, minimal high-contrast geometry, no text watermarks: $prompt"
+            "Design a sleek, high-craft minimalist modern mobile app icon emblem on a dark frosted glass backdrop, centered composition, no text clutter: $prompt"
         } else {
             prompt
         }
-        val bitmap = withTimeout(60_000L) {
-            val response = if (referenceBitmap != null) {
-                imageModel.generateContent(
-                    content {
-                        image(referenceBitmap)
-                        text(fullPrompt)
-                    }
-                )
-            } else {
-                imageModel.generateContent(fullPrompt)
-            }
-            response.candidates.firstOrNull()
-                ?.content?.parts?.filterIsInstance<ImagePart>()
-                ?.firstOrNull()?.image
-        } ?: throw IllegalStateException("No image was returned by gemini-nano-banana-2.1.")
+
+        val (bitmap, usedModelLabel) = generateSingleNanoBananaImage(
+            promptText = fullPrompt,
+            referenceBitmap = referenceBitmap,
+            onStatus = onProgress
+        )
+        val imgFile = saveBitmapToCache(bitmap, "img_${UUID.randomUUID().toString().take(8)}")
 
         UraniumMediaBundle(
             generatedImage = bitmap,
-            replyText = if (asAppLogo) {
-                "Generated custom EclipseHome logo emblem using Eclipse AI 5 Uranium. Tap 'Set as App Badge' to apply it."
-            } else {
-                "Generated image with Eclipse AI 5 Uranium."
+            generatedImageFilePath = imgFile.absolutePath,
+            replyText = buildString {
+                appendLine("Generated ${if (asAppLogo) "custom app emblem" else "image"} with $usedModelLabel (Eclipse AI 5 Uranium).")
+                append("Use the controls below to save, share, or apply it as your app logo.")
             }
         )
     }
 
     suspend fun generateMusicComposition(prompt: String): UraniumMediaBundle =
         withContext(Dispatchers.IO) {
+            val musicSchema = Schema.obj(
+                properties = mapOf(
+                    "title" to Schema.string("Creative track title"),
+                    "genre" to Schema.string("Musical genre"),
+                    "keySignature" to Schema.string("Musical key, e.g. C Minor"),
+                    "bpm" to Schema.integer("Tempo in BPM between 65 and 165"),
+                    "description" to Schema.string("1-2 sentence musical mood description"),
+                    "lyricsOrScore" to Schema.string("Chord progression, structure, or short lyrics"),
+                    "notes" to Schema.array(
+                        items = Schema.obj(
+                            properties = mapOf(
+                                "freqHz" to Schema.double("Frequency in Hz between 65.0 and 988.0"),
+                                "beats" to Schema.double("Beat length between 0.25 and 2.0"),
+                                "voice" to Schema.enumeration(listOf("bass", "pad", "lead"))
+                            )
+                        ),
+                        description = "24 to 48 expressive musical notes across bass, pad, and lead voices"
+                    )
+                )
+            )
+
             val sysPrompt = """
                 Compose an original musical piece for: "$prompt".
-                Return ONLY valid raw JSON (no markdown fences) matching this schema:
-                {
-                  "title": "Track title",
-                  "genre": "Genre",
-                  "keySignature": "e.g. C Minor",
-                  "bpm": 110,
-                  "description": "1-2 sentence musical feel",
-                  "lyricsOrScore": "Chord progression & short lyrics/arrangement notes",
-                  "notes": [
-                    {"freqHz": 261.63, "beats": 0.5, "voice": "pad"},
-                    {"freqHz": 329.63, "beats": 0.5, "voice": "lead"}
-                  ]
-                }
-                Include 20 to 44 expressive musical notes with realistic frequencies (65.0..988.0 Hz), varied rhythms (0.25..1.5 beats), and voice in ["bass","pad","lead"].
+                Create 24 to 48 expressive musical notes using realistic pitches (Hz) across "bass", "pad", and "lead" voices so it plays a cohesive melody and harmony.
             """.trimIndent()
 
-            val rawJson = generateTextWithFallback(sysPrompt)
-            val cleaned = extractJsonObject(rawJson)
-            val composition = try {
-                jsonParser.decodeFromString<UraniumMusicComposition>(cleaned)
-            } catch (e: Exception) {
-                Log.w(TAG, "Falling back on music JSON parse; using harmonic progression", e)
+            val rawJson = streamWithFailover(sysPrompt, schema = musicSchema, maxTokens = 4096)
+            val composition = runCatching {
+                jsonParser.decodeFromString<UraniumMusicComposition>(extractJsonObject(rawJson))
+            }.getOrElse {
+                Log.w(TAG, "Falling back on default harmonic progression", it)
                 UraniumMusicComposition(
                     title = prompt.take(36).ifBlank { "Uranium Nocturne" },
                     genre = "Ambient Synth",
                     keySignature = "A Minor",
                     bpm = 108,
-                    description = "Synthesized motif generated for: $prompt",
-                    lyricsOrScore = cleaned.take(400)
+                    description = "Polyphonic synth motif composed for: $prompt",
+                    lyricsOrScore = "Am9 • Fmaj7 • Cmaj7 • G6\nSoft pad intro building into rhythmic arpeggio lead."
                 )
             }
 
@@ -199,133 +421,223 @@ class UraniumMediaEngine(
                 audioLyricsOrScore = composition.lyricsOrScore,
                 replyText = buildString {
                     appendLine("Composed **${composition.title}** (${composition.genre}, ${composition.bpm} BPM, ${composition.keySignature}).")
-                    if (composition.description.isNotBlank()) appendLine(composition.description)
-                    append("Press Play below to listen to the synthesized WAV audio preview.")
+                    if (composition.description.isNotBlank()) append(composition.description)
                 }
             )
         }
 
-    suspend fun generateVideoStoryboard(prompt: String): UraniumMediaBundle =
-        withContext(Dispatchers.IO) {
-            val planPrompt = """
-                Create a concise 3-scene video production storyboard for: "$prompt".
-                Return ONLY valid raw JSON (no markdown fences) matching:
-                {
-                  "title": "Video title",
-                  "summary": "Brief visual direction summary",
-                  "scenes": [
-                    {
-                      "sceneNumber": 1,
-                      "title": "Opening Shot",
-                      "narration": "1 sentence voiceover caption",
-                      "visualPrompt": "Detailed cinematic frame prompt",
-                      "durationSec": 4
-                    }
-                  ]
-                }
-                Provide 3 scenes.
-            """.trimIndent()
+    suspend fun generateCanvasArtifact(
+        prompt: String,
+        contextSummary: String,
+        attachments: List<AttachedAiFile> = emptyList()
+    ): UraniumMediaBundle = withContext(Dispatchers.IO) {
+        val canvasSchema = Schema.obj(
+            properties = mapOf(
+                "title" to Schema.string("Short descriptive deliverable title"),
+                "artifactType" to Schema.enumeration(
+                    values = listOf("HTML_APP", "CODE", "DOCUMENT", "SLIDES"),
+                    description = "Choose HTML_APP for web pages/UI/dashboards/calculators/widgets, CODE for programming scripts, SLIDES for pitch/presentations, DOCUMENT for specs/essays"
+                ),
+                "language" to Schema.string("Language tag e.g. html, kotlin, python, markdown"),
+                "summary" to Schema.string("1-2 sentence explanation of what was built in Canvas"),
+                "content" to Schema.string("Full clean source code, markdown document, or HTML code"),
+                "htmlPreview" to Schema.string("When artifactType is HTML_APP or visual UI, provide complete self-contained responsive HTML5 with inline CSS & JS ready for WebView preview. Otherwise empty string."),
+                "slides" to Schema.array(
+                    items = Schema.string(),
+                    description = "Slide deck bullets when artifactType is SLIDES, or empty array"
+                )
+            ),
+            optionalProperties = listOf("htmlPreview", "slides")
+        )
 
-            val rawPlan = generateTextWithFallback(planPrompt)
-            val plan = try {
-                jsonParser.decodeFromString<VideoPlanPayload>(extractJsonObject(rawPlan))
-            } catch (_: Exception) {
-                VideoPlanPayload(
-                    title = prompt.take(40).ifBlank { "Uranium AI Video" },
-                    summary = "3-scene visual sequence for $prompt",
-                    scenes = listOf(
-                        VideoSceneSpec(1, "Establishing Shot", prompt, "Cinematic wide shot: $prompt", 4),
-                        VideoSceneSpec(2, "Dynamic Focus", "Exploring key details and atmosphere.", "Close-up dramatic lighting: $prompt", 4),
-                        VideoSceneSpec(3, "Closing Horizon", "Final visual resolution.", "Sweeping finale frame: $prompt", 4)
+        val attachmentContext = if (attachments.isNotEmpty()) {
+            attachments.joinToString("\n") {
+                "[Attached: ${it.displayName}] ${it.extractedText.orEmpty().take(1200)}"
+            }
+        } else ""
+
+        val fullPrompt = """
+            You are Eclipse AI 5 Uranium working in interactive Canvas Studio.
+            Build a complete, high-craft deliverable for the user's request instead of generic prose.
+            If they request a web UI, widget, calculator, game, timer, dashboard, or interactive visual, set artifactType="HTML_APP" and put a polished dark/modern self-contained HTML5+CSS+JS app inside htmlPreview (mobile viewport friendly, responsive) AND content.
+            $contextSummary
+            $attachmentContext
+            User Canvas Request: $prompt
+        """.trimIndent()
+
+        val rawJson = streamWithFailover(fullPrompt, schema = canvasSchema, maxTokens = 8192)
+        val artifact = runCatching {
+            jsonParser.decodeFromString<CanvasArtifact>(extractJsonObject(rawJson))
+        }.getOrElse {
+            CanvasArtifact(
+                title = prompt.take(40).ifBlank { "Uranium Canvas" },
+                artifactType = "DOCUMENT",
+                language = "markdown",
+                summary = "Generated Canvas deliverable.",
+                content = rawJson.ifBlank { "Canvas output ready." }
+            )
+        }
+
+        UraniumMediaBundle(
+            canvasArtifact = artifact,
+            replyText = artifact.summary.ifBlank { "Built **${artifact.title}** in Uranium Canvas." }
+        )
+    }
+
+    suspend fun runDeepResearch(
+        query: String,
+        contextSummary: String,
+        pages: List<WebPageExcerpt>,
+        searchEngineName: String = "System Search"
+    ): DeepResearchResult = withContext(Dispatchers.IO) {
+        val researchSchema = Schema.obj(
+            properties = mapOf(
+                "reportText" to Schema.string("Detailed, structured research report with Executive Summary, Key Findings, and Practical Recommendations."),
+                "sources" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "title" to Schema.string(),
+                            "url" to Schema.string(),
+                            "domain" to Schema.string(),
+                            "siteSummary" to Schema.string("1-2 sentences summarizing what was learned from this site.")
+                        )
                     )
                 )
-            }
+            )
+        )
 
-            val scenes = plan.scenes.take(3).ifEmpty {
-                listOf(VideoSceneSpec(1, "Scene 1", prompt, prompt, 4))
-            }
-
-            val frames = mutableListOf<GeneratedVideoFrame>()
-            for (scene in scenes) {
-                var bmp: Bitmap? = null
-                var errNote: String? = null
-                try {
-                    bmp = withTimeout(55_000L) {
-                        val resp = imageModel.generateContent(
-                            "Cinematic 16:9 movie still frame, no text overlays: ${scene.visualPrompt}"
-                        )
-                        resp.candidates.firstOrNull()
-                            ?.content?.parts?.filterIsInstance<ImagePart>()
-                            ?.firstOrNull()?.image
-                    }
-                    if (bmp == null) errNote = "No frame returned"
-                } catch (e: TimeoutCancellationException) {
-                    errNote = "Frame timed out"
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    errNote = e.localizedMessage ?: "Frame generation failed"
+        val pagesBlock = if (pages.isNotEmpty()) {
+            buildString {
+                appendLine("--- LIVE WEB PAGES READ IN BACKGROUND (${pages.size}) ---")
+                pages.forEachIndexed { idx, p ->
+                    appendLine("[Source #${idx + 1}] Title: ${p.title} | Domain: ${p.domain} | URL: ${p.url}")
+                    appendLine("Excerpt: ${p.cleanText.take(1800)}")
+                    appendLine()
                 }
-                frames += GeneratedVideoFrame(
-                    sceneNumber = scene.sceneNumber,
-                    title = scene.title,
-                    narration = scene.narration,
-                    durationSec = scene.durationSec.coerceIn(2, 10),
-                    bitmap = bmp,
-                    errorNote = errNote
-                )
             }
+        } else {
+            "No external web pages could be fetched; synthesize based on verified knowledge."
+        }
 
-            UraniumMediaBundle(
-                videoTitle = plan.title,
-                videoFrames = frames,
-                replyText = buildString {
-                    appendLine("Directed **${plan.title}** (${frames.size} scenes).")
-                    if (plan.summary.isNotBlank()) appendLine(plan.summary)
-                    append("Use the in-app Video Preview player below to play through the generated scenes.")
+        val fullPrompt = """
+            You are Eclipse AI 5 Uranium conducting background Deep Research for the user via $searchEngineName.
+            User Research Query: "$query"
+            $contextSummary
+            $pagesBlock
+            Synthesize a thorough multi-section report and summarize each consulted website source.
+        """.trimIndent()
+
+        val rawJson = streamWithFailover(fullPrompt, schema = researchSchema, maxTokens = 8192)
+        val parsed = runCatching {
+            jsonParser.decodeFromString<DeepResearchJsonPayload>(extractJsonObject(rawJson))
+        }.getOrNull()
+
+        if (parsed != null && parsed.reportText.isNotBlank()) {
+            val resolvedSources = parsed.sources.ifEmpty {
+                pages.map { p ->
+                    DeepResearchSource(
+                        title = p.title,
+                        url = p.url,
+                        domain = p.domain,
+                        siteSummary = "Consulted via $searchEngineName for live background research."
+                    )
                 }
+            }
+            return@withContext DeepResearchResult(
+                reportText = parsed.reportText,
+                sources = resolvedSources
             )
         }
 
-    suspend fun runDeepResearch(query: String, contextSummary: String): String =
-        withContext(Dispatchers.IO) {
-            val fullPrompt = """
-                Perform a structured Deep Research analysis for the user.
-                Organize clearly into:
-                1. Executive Summary
-                2. Technical & Practical Analysis
-                3. Step-by-Step Action Plan / Recommendations
-                4. Caveats & Verification Checklist
-                
-                $contextSummary
-                User Research Topic: $query
-            """.trimIndent()
+        DeepResearchResult(
+            reportText = rawJson.ifBlank { "Deep research synthesis completed for: $query." },
+            sources = pages.map { p ->
+                DeepResearchSource(
+                    title = p.title,
+                    url = p.url,
+                    domain = p.domain,
+                    siteSummary = "Extracted live data from ${p.domain}: ${p.cleanText.take(140)}..."
+                )
+            }
+        )
+    }
 
-            try {
-                withTimeout(45_000L) {
-                    researchModel.generateContent(fullPrompt).text.orEmpty().trim()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                withTimeout(30_000L) {
-                    fallbackTextModel.generateContent(fullPrompt).text.orEmpty().trim()
-                }
-            }.ifBlank { "Research completed." }
+    suspend fun runGuidedLearning(
+        topic: String,
+        contextSummary: String
+    ): UraniumMediaBundle = withContext(Dispatchers.IO) {
+        val learningSchema = Schema.obj(
+            properties = mapOf(
+                "title" to Schema.string("Clear lesson title"),
+                "summary" to Schema.string("Concise 1-2 sentence core intuition"),
+                "steps" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "stepNumber" to Schema.integer(),
+                            "heading" to Schema.string("Step title"),
+                            "explanation" to Schema.string("Clear digestible explanation for this step"),
+                            "takeaway" to Schema.string("1 short memorable rule or takeaway")
+                        )
+                    ),
+                    description = "3 to 4 progressive step-by-step explanations"
+                ),
+                "quizQuestions" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "id" to Schema.string("Unique id e.g. q1"),
+                            "question" to Schema.string("Check-in question testing understanding"),
+                            "options" to Schema.array(items = Schema.string(), description = "4 concise multiple choice options"),
+                            "correctIndex" to Schema.integer("0-based index of the correct option"),
+                            "explanation" to Schema.string("Why the correct answer works")
+                        )
+                    ),
+                    description = "3 interactive check-in quiz questions"
+                )
+            )
+        )
+
+        val fullPrompt = """
+            You are Eclipse AI 5 Uranium in Guided Learning mode.
+            Teach this topic progressively with 3-4 bite-sized steps and 3 interactive multiple-choice quiz questions so the user can actively test their knowledge.
+            $contextSummary
+            Topic: $topic
+        """.trimIndent()
+
+        val rawJson = streamWithFailover(fullPrompt, schema = learningSchema, maxTokens = 8192)
+        val lesson = runCatching {
+            jsonParser.decodeFromString<GuidedLearningLesson>(extractJsonObject(rawJson))
+        }.getOrElse {
+            GuidedLearningLesson(
+                title = topic.take(48).ifBlank { "Guided Learning" },
+                summary = rawJson.take(300).ifBlank { "Interactive lesson prepared for $topic." },
+                steps = listOf(
+                    LearningStep(1, "Core Intuition", rawJson.ifBlank { "Let's break down $topic step-by-step." }, "Focus on one building block at a time.")
+                ),
+                quizQuestions = emptyList()
+            )
         }
 
-    private suspend fun generateTextWithFallback(prompt: String): String {
-        return try {
-            withTimeout(25_000L) {
-                structuredModel.generateContent(prompt).text.orEmpty()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            withTimeout(30_000L) {
-                fallbackTextModel.generateContent(prompt).text.orEmpty()
-            }
+        val normalizedQuiz = lesson.quizQuestions.mapIndexed { idx, q ->
+            q.copy(
+                id = q.id.ifBlank { "q_${idx + 1}" },
+                correctIndex = q.correctIndex.coerceIn(0, (q.options.size - 1).coerceAtLeast(0))
+            )
         }
+        val finalLesson = lesson.copy(quizQuestions = normalizedQuiz)
+
+        UraniumMediaBundle(
+            guidedLesson = finalLesson,
+            replyText = finalLesson.summary.ifBlank { "Guided Learning lesson **${finalLesson.title}** is ready below." }
+        )
+    }
+
+    private fun saveBitmapToCache(bitmap: Bitmap, fileId: String): File {
+        val dir = File(context.cacheDir, "uranium_images").apply { mkdirs() }
+        val outFile = File(dir, "$fileId.png")
+        FileOutputStream(outFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
+        }
+        return outFile
     }
 
     private fun extractJsonObject(raw: String): String {
@@ -334,7 +646,57 @@ class UraniumMediaEngine(
         return if (start >= 0 && end > start) raw.substring(start, end + 1) else raw.trim()
     }
 
-    private companion object {
-        const val TAG = "UraniumMediaEngine"
+    companion object {
+        private const val TAG = "UraniumMediaEngine"
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private const val IMAGE_PRIMARY_TIMEOUT_MS = 60_000L
+        private const val IMAGE_FALLBACK_TIMEOUT_MS = 60_000L
+        private const val IMAGE_THIRD_FALLBACK_TIMEOUT_MS = 60_000L
+        private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_PHRASES = listOf(
+            "unavailable", "overloaded", "high demand", "resource exhausted",
+            "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+        )
+
+        internal fun collectCauseChainSummary(err: Throwable): String {
+            return generateSequence(err) { it.cause }
+                .take(5)
+                .map { t ->
+                    val name = t::class.java.simpleName
+                    val msg = t.message?.trim().orEmpty()
+                    if (msg.isNotBlank()) "$name: $msg" else name
+                }
+                .distinct()
+                .joinToString(" -> ")
+        }
+
+        internal fun formatNanoBananaError(
+            primaryErr: Throwable,
+            fallbackErr: Throwable?,
+            thirdErr: Throwable?
+        ): String {
+            val primaryDetail = collectCauseChainSummary(primaryErr)
+            val fallbackDetail = fallbackErr?.let { collectCauseChainSummary(it) }.orEmpty()
+            val thirdDetail = thirdErr?.let { collectCauseChainSummary(it) }.orEmpty()
+            val combined = listOf(primaryDetail, fallbackDetail, thirdDetail).filter { it.isNotBlank() }.joinToString(" | ")
+            val lower = combined.lowercase()
+            return when {
+                "app check" in lower || ("403" in lower && "billing" !in lower && "quota" !in lower) ->
+                    "Firebase App Check rejected image generation (HTTP 403). Verify App Check attestation matches this build.\nDetail: $combined"
+                "billing" in lower || "blaze" in lower || "pay-as-you-go" in lower || "quota" in lower ||
+                    "resource_exhausted" in lower || "429" in lower ||
+                    primaryErr is QuotaExceededException || fallbackErr is QuotaExceededException || thirdErr is QuotaExceededException ->
+                    "Nano Banana 2.1, Nano Banana 2 Lite, and Gemini 3 Pro Image require the Firebase Blaze pay-as-you-go billing plan or available Gemini image quota.\nDetail: $combined"
+                "unexpected" in lower || "permission_denied" in lower || "failed_precondition" in lower ||
+                    "not found" in lower || "404" in lower || "400" in lower ->
+                    "Image generation was rejected by Firebase AI ($combined). Note: Firebase image generation requires your linked Firebase project to be on the Blaze pay-as-you-go plan; if the project is on the free Spark plan, Photo/Image generation is blocked while Text, Music, Canvas, and Guided Learning still work."
+                primaryErr is TimeoutCancellationException && fallbackErr is TimeoutCancellationException && thirdErr is TimeoutCancellationException ->
+                    "Nano Banana 2.1, Nano Banana 2 Lite, and Gemini 3 Pro Image timed out after 60s each. Please retry with a shorter prompt."
+                else ->
+                    "Image generation failed across all 3 AI models ($combined)."
+            }
+        }
     }
 }

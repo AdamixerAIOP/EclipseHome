@@ -8,7 +8,9 @@ import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -21,43 +23,44 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import java.text.NumberFormat
-import java.util.Locale
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Science
-import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -66,7 +69,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,7 +80,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -103,9 +104,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.DeviceSearchEngineHelper
 import com.example.core.EclipseAccessibilityService
+import com.example.core.EclipseLiveCoordinator
 import com.example.core.WavPreviewPlayer
 import com.example.data.ai.UraniumCreationMode
+import com.example.data.model.AiSkill
 import com.example.data.model.AttachedAiFile
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
@@ -113,20 +117,29 @@ import com.example.data.model.SmartDevice
 import com.example.data.model.WalletUiState
 import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.components.StatusPill
+import com.example.data.model.VideoEditorApp
+import com.example.ui.components.UraniumCanvasPreviewCard
+import com.example.ui.components.UraniumGuidedLearningCard
+import com.example.ui.components.UraniumMusicPlayerCard
+import com.example.ui.components.VideoMakerBlueprintCard
+import com.example.ui.components.shareGeneratedMediaFile
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.WhitePure
 import com.example.ui.viewmodel.AiChatMessage
 import com.example.ui.viewmodel.AiInputState
-import kotlinx.coroutines.delay
+import java.text.NumberFormat
+import java.util.Locale
 
 @Composable
 fun AiAssistantScreen(
     userDisplayName: String,
     customBadgeBase64: String,
     selectedModel: EclipseAiModel,
-    creationMode: UraniumCreationMode,
+    creationMode: UraniumCreationMode?,
+    disabledSkills: Set<String> = emptySet(),
     attachments: List<AttachedAiFile>,
     messages: List<AiChatMessage>,
     liveMessages: List<AiChatMessage>,
@@ -134,31 +147,40 @@ fun AiAssistantScreen(
     devices: List<SmartDevice>,
     walletState: WalletUiState,
     readOnlyOffline: Boolean,
+    isImeVisible: Boolean = false,
     isModelLocked: (EclipseAiModel) -> Boolean,
     lockReasonFor: (EclipseAiModel) -> String?,
     onSelectModel: (EclipseAiModel) -> Unit,
-    onSelectCreationMode: (UraniumCreationMode) -> Unit,
+    onSelectCreationMode: (UraniumCreationMode?) -> Unit,
+    onToggleSkill: (AiSkill, Boolean) -> Unit = { _, _ -> },
     onAttachFileUri: (Uri) -> Unit,
+    onAttachBitmap: (Bitmap) -> Unit = {},
     onRemoveAttachment: (String) -> Unit,
     onNewChat: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onSendLiveTurn: (String, Bitmap?, Bitmap?, (String) -> Unit) -> Unit,
     onSetGeneratedLogoBadge: (Bitmap) -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onOpenVideoEditor: (VideoEditorApp) -> Unit = {},
     extraBottomPadding: Dp = 12.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val palette = EclipseTheme.palette
+    val defaultSearchEngineName = remember(context) {
+        DeviceSearchEngineHelper.resolveDefaultSearchEngineName(context)
+    }
     var draft by remember { mutableStateOf("") }
     var showModelMenu by remember { mutableStateOf(false) }
+    var showPlusSheet by remember { mutableStateOf(false) }
+    var showGalleryOverlay by remember { mutableStateOf(false) }
     var pendingGateReason by remember { mutableStateOf<Pair<EclipseAiModel, String>?>(null) }
     var showLiveDialog by remember { mutableStateOf(false) }
     var micListening by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
-    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val effectiveBottomPadding = maxOf(extraBottomPadding, imeBottom + 8.dp)
+    val effectiveBottomPadding = if (isImeVisible) 2.dp else extraBottomPadding
     val isBusy = inputState is AiInputState.Thinking || inputState is AiInputState.Streaming
 
     val wavPlayer = remember { WavPreviewPlayer() }
@@ -184,6 +206,26 @@ fun AiAssistantScreen(
         if (uri != null) onAttachFileUri(uri)
     }
 
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onAttachFileUri(uri)
+    }
+
+    val cameraPreviewLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) onAttachBitmap(bitmap)
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            cameraPreviewLauncher.launch(null)
+        }
+    }
+
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -192,8 +234,15 @@ fun AiAssistantScreen(
         }
     }
 
+    LaunchedEffect(selectedModel, creationMode) {
+        if (selectedModel != EclipseAiModel.URANIUM || creationMode == null) {
+            showGalleryOverlay = false
+        }
+    }
+
     LaunchedEffect(messages.size, inputState) {
         if (messages.isNotEmpty()) {
+            showGalleryOverlay = false
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
@@ -219,6 +268,7 @@ fun AiAssistantScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .padding(bottom = effectiveBottomPadding)
         ) {
             // Top Bar matching Gemini Screenshot #1 & #2
@@ -312,8 +362,14 @@ fun AiAssistantScreen(
                                 val modelRem = walletState.remainingModelCurrency(model)
                                 val modelUsed = walletState.usedForModel(model)
                                 val capacityText = when {
-                                    model.requiresPremium && walletState.isPremium -> "Unlimited (Premium)"
-                                    !walletState.isPremium && modelRem != null && modelUsed > 0L ->
+                                    walletState.isFullPremium -> "Unlimited (Premium)"
+                                    model == EclipseAiModel.CARBON -> model.statedCapacityBadge
+                                    (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) && walletState.hasPremiumLiteOrFull -> {
+                                        val remFmt = modelRem?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
+                                        "$remFmt left • Premium-Lite"
+                                    }
+                                    model.requiresPremium -> "Requires Premium-Lite or Pro"
+                                    modelRem != null && modelUsed > 0L ->
                                         "${NumberFormat.getIntegerInstance(Locale.US).format(modelRem)} left • ${model.statedCapacityBadge}"
                                     else -> model.statedCapacityBadge
                                 }
@@ -348,12 +404,12 @@ fun AiAssistantScreen(
                                                 color = palette.inkSecondary
                                             )
                                             Text(
-                                                text = if (locked && model.usesSharedFreePool && !walletState.isPremium && walletState.freeTokensRemaining <= 0) {
-                                                    "Stopped • 0 / 1,000 Free tokens left"
+                                                text = if (locked && model.usesSharedFreePool && !walletState.isFullPremium && walletState.freeTokensRemaining <= 0) {
+                                                    "Stopped • 0 / ${NumberFormat.getIntegerInstance(Locale.US).format(walletState.sharedPoolCap)} tokens left"
                                                 } else capacityText,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = when {
-                                                    locked && model.usesSharedFreePool && !walletState.isPremium -> CrimsonSos
+                                                    locked && model.usesSharedFreePool && !walletState.isFullPremium -> CrimsonSos
                                                     model.requiresPremium -> palette.glow
                                                     else -> palette.accent
                                                 }
@@ -386,7 +442,7 @@ fun AiAssistantScreen(
                     }
                 }
 
-                // Rounded Blue "Upgrade your plan" button + Custom Logo / Profile Avatar
+                // Rounded Blue "Upgrade your plan" button + Settings Shortcut + Profile Logo
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
@@ -408,10 +464,19 @@ fun AiAssistantScreen(
                             maxLines = 1
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("ai_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = palette.inkPrimary
+                        )
+                    }
                     Box(
                         modifier = Modifier
-                            .clickable { onOpenStudioSection(StudioSheetSection.APPEARANCE) }
+                            .clickable { onOpenSettings() }
                             .testTag("ai_profile_logo_button")
                     ) {
                         EclipseBadgeOrb(size = 34.dp, customBadgeBase64 = customBadgeBase64)
@@ -419,13 +484,37 @@ fun AiAssistantScreen(
                 }
             }
 
-            // Main Chat or Gemini Zero-State Canvas
+            // Main Chat, Photo 2 Mode Recommendations Gallery, or Zero-State Canvas
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                if (messages.isEmpty() && (inputState is AiInputState.Idle || inputState is AiInputState.Error)) {
+                val activeUraniumMode = if (selectedModel == EclipseAiModel.URANIUM) creationMode else null
+                val showRecommendationsGallery = activeUraniumMode != null &&
+                    (messages.isEmpty() || showGalleryOverlay) &&
+                    (inputState is AiInputState.Idle || inputState is AiInputState.Error)
+
+                if (showRecommendationsGallery && activeUraniumMode != null) {
+                    UraniumModeRecommendationsGallery(
+                        mode = activeUraniumMode,
+                        defaultSearchEngineName = defaultSearchEngineName,
+                        draftQuery = draft,
+                        onPrefillPrompt = { recPrompt ->
+                            draft = recPrompt
+                            showGalleryOverlay = false
+                        },
+                        onSendPromptNow = { recPrompt ->
+                            if (!readOnlyOffline) {
+                                showGalleryOverlay = false
+                                onSendPrompt(recPrompt)
+                            }
+                        },
+                        onOpenDeviceSearch = { query ->
+                            DeviceSearchEngineHelper.launchDefaultWebSearch(context, query)
+                        }
+                    )
+                } else if (messages.isEmpty() && (inputState is AiInputState.Idle || inputState is AiInputState.Error)) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -479,6 +568,11 @@ fun AiAssistantScreen(
                                     "Generate a futuristic EclipseHome logo",
                                     "Compose a chill synthwave track"
                                 )
+                                EclipseAiModel.LIGHT_3_5 -> listOf(
+                                    "Plan a 15s viral CapCut travel reel with beat cuts",
+                                    "Build an InShot product showcase timeline",
+                                    "Write a hook script with quick transitions"
+                                )
                             }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -499,9 +593,16 @@ fun AiAssistantScreen(
                         contentPadding = PaddingValues(vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(messages, key = { it.id }) { msg ->
+                        itemsIndexed(messages, key = { _, it -> it.id }) { idx, msg ->
+                            val retryPrompt = remember(messages, idx) {
+                                if (msg.failed) {
+                                    messages.subList(0, idx).lastOrNull { it.fromUser }?.text
+                                } else null
+                            }
+                            val canRetry = inputState !is AiInputState.Thinking && inputState !is AiInputState.Streaming
                             AiMessageCard(
                                 msg = msg,
+                                wavPlayer = wavPlayer,
                                 playingAudioPath = playingAudioPath,
                                 isAudioPlaying = isAudioPlaying,
                                 onToggleAudio = { path ->
@@ -511,7 +612,11 @@ fun AiAssistantScreen(
                                     }
                                 },
                                 onSetAsLogo = onSetGeneratedLogoBadge,
-                                isPremium = walletState.isPremium
+                                onRetryFailed = if (!retryPrompt.isNullOrBlank() && canRetry) {
+                                    { onSendPrompt(retryPrompt) }
+                                } else null,
+                                isPremium = walletState.isPremium,
+                                onOpenVideoEditor = onOpenVideoEditor
                             )
                         }
 
@@ -586,27 +691,69 @@ fun AiAssistantScreen(
                 }
             }
 
-            // Uranium Studio Mode Chips (when Uranium is selected)
-            if (selectedModel == EclipseAiModel.URANIUM) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Uranium-only subtle trigger strip (Full Premium Studio creations)
+            if (selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium && (creationMode == null || messages.isNotEmpty())) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val modes = listOf(
-                        Triple(UraniumCreationMode.AUTO_CHAT, "Chat & Code", Icons.Rounded.Code),
-                        Triple(UraniumCreationMode.IMAGE_OR_LOGO, "Image / Logo", Icons.Rounded.Image),
-                        Triple(UraniumCreationMode.MUSIC, "Music WAV", Icons.Rounded.MusicNote),
-                        Triple(UraniumCreationMode.VIDEO, "Video", Icons.Rounded.Movie),
-                        Triple(UraniumCreationMode.DEEP_RESEARCH, "Deep Research", Icons.Rounded.Science)
-                    )
-                    items(modes) { (mode, label, icon) ->
-                        FilterChip(
-                            selected = creationMode == mode,
-                            onClick = { onSelectCreationMode(mode) },
-                            label = { Text(label) },
-                            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        )
+                    if (creationMode == null) {
+                        Surface(
+                            onClick = { showPlusSheet = true },
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.cardColor,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier.testTag("uranium_studio_mode_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    tint = palette.glow,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Modes & Skills",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.inkPrimary
+                                )
+                            }
+                        }
+                    }
+                    if (creationMode != null && messages.isNotEmpty()) {
+                        Surface(
+                            onClick = { showGalleryOverlay = !showGalleryOverlay },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (showGalleryOverlay) palette.geminiBlueAction.copy(alpha = 0.18f) else palette.cardColor,
+                            border = BorderStroke(1.dp, if (showGalleryOverlay) palette.geminiBlueAction else palette.hairline),
+                            modifier = Modifier.testTag("uranium_toggle_ideas_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = palette.glow,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (showGalleryOverlay) "Back to Chat" else "Ideas",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.inkPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -671,8 +818,8 @@ fun AiAssistantScreen(
             val modelCurrencyRemaining = remember(selectedModel, walletState) {
                 walletState.remainingModelCurrency(selectedModel)
             }
-            val isStoppedByLimit = availableTokens != null && availableTokens <= 0L
-            val isOverLimit = availableTokens != null && typedTokens.toLong() > availableTokens
+            val isStoppedByLimit = !walletState.isFullPremium && availableTokens != null && availableTokens <= 0L
+            val isOverLimit = !walletState.isFullPremium && availableTokens != null && typedTokens.toLong() > availableTokens
 
             // Live 1-token = 1-letter meter & Stop Indicator
             Row(
@@ -682,20 +829,30 @@ fun AiAssistantScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                val poolCapFmt = NumberFormat.getIntegerInstance(Locale.US).format(walletState.sharedPoolCap)
                 val meterText = when {
-                    walletState.isPremium ->
+                    walletState.isFullPremium ->
                         "${selectedModel.shortTitle} • $typedTokens letters • Unlimited Premium"
                     selectedModel == EclipseAiModel.CARBON ->
                         "Carbon • $typedTokens letters • Unlimited app guide"
+                    (selectedModel == EclipseAiModel.URANIUM || selectedModel == EclipseAiModel.LIGHT_3_5) && walletState.hasPremiumLiteOrFull -> {
+                        val remFmt = availableTokens?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
+                        val capFmt = if (selectedModel == EclipseAiModel.URANIUM) "100,000" else "1,000,000"
+                        if (isStoppedByLimit) {
+                            "${selectedModel.shortTitle} stopped • 0 / $capFmt Lite tokens left"
+                        } else {
+                            "${selectedModel.shortTitle} • $typedTokens letters • $remFmt / $capFmt Lite left"
+                        }
+                    }
                     isStoppedByLimit ->
-                        "${selectedModel.shortTitle} stopped • 0 / ${EclipsePlanLimits.FREE_SHARED_TOKEN_CAP} tokens left (~${refillMinutes}m reset)"
+                        "${selectedModel.shortTitle} stopped • 0 / $poolCapFmt tokens left (~${refillMinutes}m reset)"
                     isOverLimit ->
                         "Over limit: $typedTokens letters > $availableTokens left (1 token = 1 letter)"
                     else -> {
                         val modelRemLabel = modelCurrencyRemaining?.let {
                             NumberFormat.getIntegerInstance(Locale.US).format(it)
                         } ?: "∞"
-                        "$typedTokens letters = $typedTokens tokens • $availableTokens / ${EclipsePlanLimits.FREE_SHARED_TOKEN_CAP} left (Model: $modelRemLabel)"
+                        "$typedTokens letters = $typedTokens tokens • $availableTokens / $poolCapFmt left (Model: $modelRemLabel)"
                     }
                 }
                 Text(
@@ -722,153 +879,379 @@ fun AiAssistantScreen(
                 }
             }
 
-            // Bottom Gemini-style Rounded Pill Composer matching Screenshots #1 & #2
+            // Bottom Floating Composer Card matching Photo 2 (with dismissible mode chip in Uranium mode)
+            val activeComposerMode = if (selectedModel == EclipseAiModel.URANIUM) creationMode else null
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(32.dp),
+                shape = RoundedCornerShape(28.dp),
                 color = palette.geminiComposerBg,
                 border = BorderStroke(
                     width = 1.dp,
                     color = if (isStoppedByLimit || isOverLimit) CrimsonSos.copy(alpha = 0.65f) else palette.hairline
                 ),
-                shadowElevation = 4.dp
+                shadowElevation = 6.dp
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { anyFilePicker.launch(arrayOf("*/*")) },
-                        enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                        modifier = Modifier.testTag("ai_attach_file_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Import any file",
-                            tint = if (isStoppedByLimit) palette.inkSecondary else palette.inkPrimary
+                        .padding(
+                            start = 12.dp,
+                            end = 10.dp,
+                            top = if (activeComposerMode != null) 10.dp else 6.dp,
+                            bottom = 6.dp
                         )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (draft.isEmpty()) {
-                            Text(
-                                text = when {
-                                    readOnlyOffline -> "Offline cached mode"
-                                    isStoppedByLimit -> "${selectedModel.shortTitle} stopped — 0 tokens left"
-                                    selectedModel == EclipseAiModel.URANIUM -> "Try @ for devices or describe anything…"
-                                    else -> "Ask ${selectedModel.shortTitle} • Try @ for devices…"
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isStoppedByLimit) CrimsonSos else palette.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary),
-                            cursorBrush = SolidColor(palette.glow),
-                            maxLines = 4,
+                ) {
+                    if (activeComposerMode != null) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("ai_prompt_input")
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!granted) {
-                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else if (speechRecognizer != null) {
-                                triggerVoiceDictation(speechRecognizer, { micListening = it }, { draft = it })
-                            }
-                        },
-                        enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                        modifier = Modifier.testTag("ai_mic_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = "Voice input",
-                            tint = when {
-                                micListening -> CrimsonSos
-                                isStoppedByLimit -> palette.inkSecondary
-                                else -> palette.inkPrimary
-                            }
-                        )
-                    }
-
-                    val hasSendContent = draft.isNotBlank() || attachments.isNotEmpty()
-                    if (hasSendContent) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(if (isStoppedByLimit || isOverLimit) CrimsonSos else palette.geminiBlueAction)
-                                .clickable(enabled = !readOnlyOffline && !isBusy) {
-                                    if (isStoppedByLimit) {
-                                        pendingGateReason = selectedModel to (
-                                            lockReasonFor(selectedModel)
-                                                ?: "${selectedModel.displayName} stopped: token limit reached."
-                                            )
-                                    } else {
-                                        val prompt = draft
-                                        if (!isOverLimit) {
-                                            draft = ""
-                                        }
-                                        onSendPrompt(prompt)
+                                .padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.cardHighlightedColor,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.testTag("active_uranium_mode_chip")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = uraniumModeIcon(activeComposerMode),
+                                        contentDescription = null,
+                                        tint = palette.inkPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = uraniumModeShortLabel(activeComposerMode),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.inkPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.inkPrimary)
+                                            .clickable { onSelectCreationMode(null) }
+                                            .testTag("clear_uranium_mode_chip"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear active mode",
+                                            tint = palette.geminiComposerBg,
+                                            modifier = Modifier.size(13.dp)
+                                        )
                                     }
                                 }
-                                .testTag("ai_send_button"),
-                            contentAlignment = Alignment.Center
+                            }
+
+                            if (activeComposerMode == UraniumCreationMode.DEEP_RESEARCH) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.geminiBlueAction.copy(alpha = 0.16f),
+                                    modifier = Modifier.testTag("composer_default_search_pill")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.TravelExplore,
+                                            contentDescription = null,
+                                            tint = palette.glow,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Background $defaultSearchEngineName",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.glow,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (activeComposerMode == null) {
+                            IconButton(
+                                onClick = { showPlusSheet = true },
+                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                                modifier = Modifier.testTag("ai_attach_file_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Attachments, modes and skills",
+                                    tint = if (isStoppedByLimit) palette.inkSecondary else palette.inkPrimary
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Icon(
-                                imageVector = if (isStoppedByLimit) Icons.Rounded.Lock else Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send prompt",
-                                tint = WhitePure
+                            if (draft.isEmpty()) {
+                                Text(
+                                    text = when {
+                                        readOnlyOffline -> "Offline cached mode"
+                                        isStoppedByLimit -> "${selectedModel.shortTitle} stopped — 0 tokens left"
+                                        selectedModel == EclipseAiModel.URANIUM -> uraniumComposerPlaceholder(activeComposerMode, defaultSearchEngineName)
+                                        selectedModel == EclipseAiModel.LIGHT_3_5 -> "Describe your video project for CapCut or InShot…"
+                                        else -> "Ask ${selectedModel.shortTitle} • Try @ for devices…"
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (isStoppedByLimit) CrimsonSos else palette.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary),
+                                cursorBrush = SolidColor(palette.glow),
+                                maxLines = 4,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_prompt_input")
                             )
                         }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(palette.geminiBlueAction)
-                                .clickable(enabled = !readOnlyOffline) {
-                                    if (!walletState.isPremium) {
-                                        pendingGateReason = EclipseAiModel.URANIUM to
-                                            "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
-                                    } else {
-                                        showLiveDialog = true
+
+                        if (activeComposerMode == null) {
+                            IconButton(
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!granted) {
+                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else if (speechRecognizer != null) {
+                                        triggerVoiceDictation(speechRecognizer, { micListening = it }, { draft = it })
                                     }
+                                },
+                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                                modifier = Modifier.testTag("ai_mic_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "Voice input",
+                                    tint = when {
+                                        micListening -> CrimsonSos
+                                        isStoppedByLimit -> palette.inkSecondary
+                                        else -> palette.inkPrimary
+                                    }
+                                )
+                            }
+
+                            val hasSendContent = draft.isNotBlank() || attachments.isNotEmpty()
+                            if (hasSendContent) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isStoppedByLimit || isOverLimit) CrimsonSos else palette.geminiBlueAction)
+                                        .clickable(enabled = !readOnlyOffline && !isBusy) {
+                                            if (isStoppedByLimit) {
+                                                pendingGateReason = selectedModel to (
+                                                    lockReasonFor(selectedModel)
+                                                        ?: "${selectedModel.displayName} stopped: token limit reached."
+                                                    )
+                                            } else {
+                                                val prompt = draft
+                                                if (!isOverLimit) {
+                                                    draft = ""
+                                                }
+                                                onSendPrompt(prompt)
+                                            }
+                                        }
+                                        .testTag("ai_send_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isStoppedByLimit) Icons.Rounded.Lock else Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Send prompt",
+                                        tint = WhitePure
+                                    )
                                 }
-                                .testTag("ai_live_button"),
-                            contentAlignment = Alignment.Center
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.geminiBlueAction)
+                                        .clickable(enabled = !readOnlyOffline) {
+                                            if (!walletState.isFullPremium) {
+                                                pendingGateReason = EclipseAiModel.URANIUM to
+                                                    "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
+                                            } else if (EclipseLiveCoordinator.canDrawOverlays(context)) {
+                                                EclipseLiveCoordinator.showFullOverlay(context)
+                                            } else {
+                                                showLiveDialog = true
+                                            }
+                                        }
+                                        .testTag("ai_live_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = "Eclipse AI Live",
+                                        tint = WhitePure
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeComposerMode != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = "Eclipse AI Live",
-                                tint = WhitePure
-                            )
+                            IconButton(
+                                onClick = { showPlusSheet = true },
+                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                                modifier = Modifier.testTag("ai_attach_file_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Attachments, modes and skills",
+                                    tint = if (isStoppedByLimit) palette.inkSecondary else palette.inkPrimary
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (!granted) {
+                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else if (speechRecognizer != null) {
+                                            triggerVoiceDictation(speechRecognizer, { micListening = it }, { draft = it })
+                                        }
+                                    },
+                                    enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                                    modifier = Modifier.testTag("ai_mic_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = "Voice input",
+                                        tint = when {
+                                            micListening -> CrimsonSos
+                                            isStoppedByLimit -> palette.inkSecondary
+                                            else -> palette.inkPrimary
+                                        }
+                                    )
+                                }
+
+                                val hasSendContent = draft.isNotBlank() || attachments.isNotEmpty()
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                !hasSendContent -> palette.cardHighlightedColor
+                                                isStoppedByLimit || isOverLimit -> CrimsonSos
+                                                else -> palette.geminiBlueAction
+                                            }
+                                        )
+                                        .clickable(enabled = !readOnlyOffline && !isBusy) {
+                                            if (hasSendContent) {
+                                                if (isStoppedByLimit) {
+                                                    pendingGateReason = selectedModel to (
+                                                        lockReasonFor(selectedModel)
+                                                            ?: "${selectedModel.displayName} stopped: token limit reached."
+                                                        )
+                                                } else {
+                                                    val prompt = draft
+                                                    if (!isOverLimit) {
+                                                        draft = ""
+                                                    }
+                                                    onSendPrompt(prompt)
+                                                }
+                                            } else if (!walletState.isFullPremium) {
+                                                pendingGateReason = EclipseAiModel.URANIUM to
+                                                    "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
+                                            } else if (EclipseLiveCoordinator.canDrawOverlays(context)) {
+                                                EclipseLiveCoordinator.showFullOverlay(context)
+                                            } else {
+                                                showLiveDialog = true
+                                            }
+                                        }
+                                        .testTag(if (hasSendContent) "ai_send_button" else "ai_live_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = when {
+                                            hasSendContent && isStoppedByLimit -> Icons.Rounded.Lock
+                                            hasSendContent -> Icons.AutoMirrored.Rounded.Send
+                                            else -> Icons.Rounded.GraphicEq
+                                        },
+                                        contentDescription = if (hasSendContent) "Send prompt" else "Eclipse AI Live",
+                                        tint = if (hasSendContent) WhitePure else palette.inkPrimary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showPlusSheet) {
+        UraniumComposerBottomSheet(
+            isUraniumSelected = selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium,
+            creationMode = if (selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium) creationMode else null,
+            disabledSkills = disabledSkills,
+            defaultSearchEngineName = defaultSearchEngineName,
+            onPickPhotos = {
+                photoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onLaunchCamera = {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    cameraPreviewLauncher.launch(null)
+                } else {
+                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
+            onPickFiles = { anyFilePicker.launch(arrayOf("*/*")) },
+            onSelectCreationMode = onSelectCreationMode,
+            onToggleSkill = onToggleSkill,
+            onDismiss = { showPlusSheet = false }
+        )
     }
 
     val gateInfo = pendingGateReason
@@ -923,6 +1306,7 @@ fun AiAssistantScreen(
 
     if (showLiveDialog) {
         EclipseAiLiveDialog(
+            userFirstName = shortName,
             liveMessages = liveMessages,
             inputState = inputState,
             onAttachFileClick = { anyFilePicker.launch(arrayOf("*/*")) },
@@ -935,11 +1319,14 @@ fun AiAssistantScreen(
 @Composable
 private fun AiMessageCard(
     msg: AiChatMessage,
+    wavPlayer: WavPreviewPlayer,
     playingAudioPath: String?,
     isAudioPlaying: Boolean,
     onToggleAudio: (String) -> Unit,
     onSetAsLogo: (Bitmap) -> Unit,
-    isPremium: Boolean
+    onRetryFailed: (() -> Unit)? = null,
+    isPremium: Boolean,
+    onOpenVideoEditor: (VideoEditorApp) -> Unit = {}
 ) {
     val palette = EclipseTheme.palette
     val modelLabel = EclipseAiModel.fromId(msg.modelId).displayName
@@ -950,11 +1337,31 @@ private fun AiMessageCard(
         border = BorderStroke(1.dp, if (msg.failed) CrimsonSos.copy(alpha = 0.5f) else palette.hairline)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = if (msg.fromUser) "YOU" else modelLabel.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (msg.failed) CrimsonSos else palette.glow
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (msg.fromUser) "YOU" else modelLabel.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (msg.failed) CrimsonSos else palette.glow
+                )
+                if (msg.failed) {
+                    val lowerErr = msg.text.lowercase()
+                    val badgeLabel = when {
+                        "blaze" in lowerErr || "billing" in lowerErr -> "Blaze Plan Required"
+                        "app check" in lowerErr || "403" in lowerErr -> "App Check 403"
+                        "quota" in lowerErr || "429" in lowerErr -> "Cloud Quota Limit"
+                        "timed out" in lowerErr -> "Timed Out"
+                        else -> "Request Error"
+                    }
+                    StatusPill(
+                        text = badgeLabel,
+                        accentColor = if ("blaze" in lowerErr || "quota" in lowerErr) AmberWarning else CrimsonSos
+                    )
+                }
+            }
 
             if (msg.attachmentLabels.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -964,63 +1371,261 @@ private fun AiMessageCard(
                 }
             }
 
-            Text(
-                text = msg.text,
-                style = MaterialTheme.typography.bodyLarge,
-                color = palette.inkPrimary
-            )
+            if (msg.text.isNotBlank()) {
+                Text(
+                    text = msg.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = palette.inkPrimary
+                )
+            }
+
+            if (msg.failed && onRetryFailed != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OutlinedButton(
+                        onClick = onRetryFailed,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.testTag("ai_retry_failed_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = palette.glow,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry", color = palette.glow)
+                    }
+                }
+            }
 
             if (msg.generatedImage != null) {
+                val context = LocalContext.current
                 Image(
                     bitmap = msg.generatedImage.asImageBitmap(),
-                    contentDescription = "Uranium Generated Image",
+                    contentDescription = "Nano Banana 2.1 Generated Image",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .border(1.dp, palette.hairline, RoundedCornerShape(16.dp))
                 )
-                if (isPremium) {
-                    OutlinedButton(onClick = { onSetAsLogo(msg.generatedImage) }) {
-                        Text("Set as Custom App Logo", color = palette.glow)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isPremium) {
+                        OutlinedButton(onClick = { onSetAsLogo(msg.generatedImage) }) {
+                            Text("Set as App Logo", color = palette.glow)
+                        }
+                    }
+                    if (!msg.generatedImageFilePath.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                shareGeneratedMediaFile(
+                                    context = context,
+                                    filePath = msg.generatedImageFilePath,
+                                    mimeType = "image/png",
+                                    shareTitle = "Uranium AI Image"
+                                )
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, tint = palette.glow, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Share", color = palette.glow)
+                        }
                     }
                 }
             }
 
             if (msg.audioFilePath != null) {
-                val activeHere = playingAudioPath == msg.audioFilePath && isAudioPlaying
+                UraniumMusicPlayerCard(
+                    filePath = msg.audioFilePath,
+                    title = msg.audioTitle ?: "Uranium Track",
+                    metadata = msg.audioMetadata ?: "Synthesized WAV Audio",
+                    lyricsOrScore = msg.audioLyricsOrScore,
+                    wavPlayer = wavPlayer,
+                    playingAudioPath = playingAudioPath,
+                    isAudioPlaying = isAudioPlaying,
+                    onToggleAudio = onToggleAudio
+                )
+            }
+
+            if (msg.videoBlueprint != null) {
+                VideoMakerBlueprintCard(
+                    blueprint = msg.videoBlueprint,
+                    onOpenEditor = onOpenVideoEditor
+                )
+            }
+
+            if (msg.canvasArtifact != null) {
+                UraniumCanvasPreviewCard(artifact = msg.canvasArtifact)
+            }
+
+            if (msg.guidedLesson != null) {
+                UraniumGuidedLearningCard(lesson = msg.guidedLesson)
+            }
+
+            if (msg.researchSources.isNotEmpty()) {
+                val context = LocalContext.current
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = palette.cardHighlightedColor,
                     border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("deep_research_sources_card")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(msg.audioTitle ?: "Uranium Track", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                            Text(msg.audioMetadata ?: "Synthesized WAV Audio", style = MaterialTheme.typography.labelSmall, color = palette.accent)
-                        }
-                        Button(
-                            onClick = { onToggleAudio(msg.audioFilePath) },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.geminiBlueAction, contentColor = WhitePure)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(if (activeHere) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Play/Pause Music")
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (activeHere) "Pause" else "Play WAV")
+                            Icon(
+                                imageVector = Icons.Rounded.TravelExplore,
+                                contentDescription = null,
+                                tint = palette.glow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Websites Consulted (${msg.researchSources.size} via ${msg.defaultSearchEngineName ?: "Default Engine"})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.inkPrimary
+                            )
+                        }
+
+                        msg.researchSources.forEach { source ->
+                            var expanded by remember { mutableStateOf(false) }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = palette.cardColor,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { expanded = !expanded }
+                                    .testTag("source_card_${source.domain}")
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = palette.geminiBlueAction.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = source.domain,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.glow,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = source.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.inkPrimary,
+                                                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (expanded) "Collapse summary" else "Expand summary",
+                                            tint = palette.inkSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = expanded) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (source.siteSummary.isNotBlank()) {
+                                                Text(
+                                                    text = source.siteSummary,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.inkSecondary
+                                                )
+                                            }
+                                            if (source.url.isNotBlank()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            runCatching {
+                                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(source.url)).apply {
+                                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                }
+                                                                context.startActivity(intent)
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                        modifier = Modifier.testTag("visit_source_link_${source.domain}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                            contentDescription = null,
+                                                            tint = palette.glow,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Visit Webpage", style = MaterialTheme.typography.labelSmall, color = palette.glow)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-
-            if (msg.videoFrames.isNotEmpty()) {
-                VideoStoryboardPlayerCard(
-                    title = msg.videoTitle ?: "Uranium AI Video",
-                    frames = msg.videoFrames
-                )
+            } else if (!msg.deepSearchQuery.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.cardColor,
+                    border = BorderStroke(1.dp, palette.hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TravelExplore,
+                            contentDescription = null,
+                            tint = palette.glow,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Background Deep Research via ${msg.defaultSearchEngineName ?: "Device Search Engine"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
             }
 
             msg.executedActions.forEach { action ->
@@ -1030,63 +1635,7 @@ private fun AiMessageCard(
     }
 }
 
-@Composable
-private fun VideoStoryboardPlayerCard(
-    title: String,
-    frames: List<com.example.data.ai.GeneratedVideoFrame>
-) {
-    val palette = EclipseTheme.palette
-    var frameIndex by remember { mutableIntStateOf(0) }
-    var autoPlaying by remember { mutableStateOf(false) }
 
-    LaunchedEffect(autoPlaying, frameIndex, frames.size) {
-        if (autoPlaying && frames.isNotEmpty()) {
-            val sec = frames[frameIndex].durationSec.coerceIn(2, 8)
-            delay(sec * 1000L)
-            frameIndex = (frameIndex + 1) % frames.size
-        }
-    }
-
-    val current = frames.getOrNull(frameIndex) ?: return
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = palette.cardHighlightedColor,
-        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("$title • Scene ${current.sceneNumber}/${frames.size}", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                Row {
-                    IconButton(onClick = { autoPlaying = !autoPlaying }) {
-                        Icon(if (autoPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Play Video", tint = palette.glow)
-                    }
-                    IconButton(onClick = { frameIndex = (frameIndex + 1) % frames.size }) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next Scene", tint = palette.inkPrimary)
-                    }
-                }
-            }
-            if (current.bitmap != null) {
-                Image(
-                    bitmap = current.bitmap.asImageBitmap(),
-                    contentDescription = current.title,
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(175.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                )
-            } else if (!current.errorNote.isNullOrBlank()) {
-                Text("Scene render error: ${current.errorNote}", style = MaterialTheme.typography.bodySmall, color = CrimsonSos)
-            }
-            Text("${current.title}: ${current.narration}", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
-        }
-    }
-}
 
 @Composable
 private fun GeminiFourPointStar(

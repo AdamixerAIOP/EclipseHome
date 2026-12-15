@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -99,6 +100,7 @@ fun DashboardScreen(
     onAcknowledgeAlert: (EmergencyAlert) -> Unit,
     onOpenSosSheet: () -> Unit,
     onOpenRoutinesTab: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
@@ -172,6 +174,11 @@ fun DashboardScreen(
                                 }
                             )
                             if (walletState != null) {
+                                val badgeLabel = when {
+                                    walletState.isFullPremium -> "PRO • ${walletState.coins}c"
+                                    walletState.isPremiumLite -> "LITE • ${walletState.coins}c"
+                                    else -> "${walletState.coins}c"
+                                }
                                 Surface(
                                     onClick = onOpenStudio,
                                     shape = RoundedCornerShape(999.dp),
@@ -180,7 +187,7 @@ fun DashboardScreen(
                                     modifier = Modifier.testTag("home_plan_coins_chip")
                                 ) {
                                     Text(
-                                        text = if (walletState.isPremium) "PRO • ${walletState.coins}c" else "${walletState.coins}c",
+                                        text = badgeLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = EclipseTheme.palette.glow,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -190,8 +197,66 @@ fun DashboardScreen(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("home_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = InkPrimary
+                    )
+                }
                 SosQuickButton(onClick = onOpenSosSheet)
+            }
+        }
+
+        if (walletState != null && !walletState.hasPremiumLiteOrFull) {
+            item {
+                GlassCard(
+                    highlighted = false,
+                    accentColor = VioletPrimary,
+                    onClick = onOpenStudio,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("free_premium_home_teaser_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            MiniIsometricHouseIcon(
+                                tint = VioletPrimary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Premium-Lite & 3D Virtual House",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = "Unlock with 250 coins or 183d streak: 3D Home Map, AI 3.5 Light (1M), Locate Lost Device & 25-item caps.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(
+                            text = "LITE+",
+                            accentColor = OrchidGlow
+                        )
+                    }
+                }
             }
         }
 

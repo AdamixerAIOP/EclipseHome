@@ -8,10 +8,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.EncryptedWalletStore
 import com.example.core.LauncherIconManager
+import com.example.core.TrustedAppChecker
 import com.example.data.ai.UraniumMediaEngine
 import com.example.data.local.CachedActivityLogEntity
 import com.example.data.local.CachedAiThreadEntity
+import com.example.data.model.AiSkill
 import com.example.data.model.AnimationStyleSetting
+import com.example.data.model.CloudSyncUiState
 import com.example.data.model.CustomThemePreset
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
@@ -22,6 +25,7 @@ import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UserPreferencesDoc
 import com.example.data.model.WalletUiState
 import com.example.data.remote.EclipseCloudRepository
+import com.example.data.remote.SmartHomeRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +49,7 @@ class EclipseAccountViewModel(
 
     val walletState: StateFlow<WalletUiState> = walletStore.walletState
 
-    private val _preferences = MutableStateFlow(UserPreferencesDoc(userId = currentUserId))
+    private val _preferences = MutableStateFlow(cloudRepository.loadLocalPreferences(currentUserId))
     val preferences: StateFlow<UserPreferencesDoc> = _preferences.asStateFlow()
 
     val aiThreads: StateFlow<List<CachedAiThreadEntity>> =
@@ -67,6 +71,9 @@ class EclipseAccountViewModel(
     private val _isGeneratingLogo = MutableStateFlow(false)
     val isGeneratingLogo: StateFlow<Boolean> = _isGeneratingLogo.asStateFlow()
 
+    private val _cloudSyncState = MutableStateFlow(CloudSyncUiState())
+    val cloudSyncState: StateFlow<CloudSyncUiState> = _cloudSyncState.asStateFlow()
+
     private var lastSyncedStreakDays = -1
 
     init {
@@ -78,9 +85,37 @@ class EclipseAccountViewModel(
         lastSyncedStreakDays = loaded.streakDays
 
         viewModelScope.launch {
-            cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified)
-            cloudRepository.syncAiThreadsFromCloud(currentUserId)
-            cloudRepository.syncActivityLogsFromCloud(currentUserId)
+            if (currentUserId == SmartHomeRepository.GUEST_USER_ID) {
+                _cloudSyncState.value = CloudSyncUiState(
+                    isSyncing = false,
+                    statusLabel = "Local guest storage active • Sign in with Google for Cloud Sync"
+                )
+            } else {
+                _cloudSyncState.value = _cloudSyncState.value.copy(
+                    isSyncing = true,
+                    statusLabel = "Syncing with Google Cloud…"
+                )
+                val wRes = cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified)
+                val tRes = cloudRepository.syncAiThreadsFromCloud(currentUserId)
+                val aRes = cloudRepository.syncActivityLogsFromCloud(currentUserId)
+                val err = wRes.exceptionOrNull() ?: tRes.exceptionOrNull() ?: aRes.exceptionOrNull()
+                val now = System.currentTimeMillis()
+                _cloudSyncState.value = if (err == null) {
+                    CloudSyncUiState(
+                        isSyncing = false,
+                        lastSyncedAtMillis = now,
+                        statusLabel = "Synced with Google Cloud",
+                        lastError = null
+                    )
+                } else {
+                    CloudSyncUiState(
+                        isSyncing = false,
+                        lastSyncedAtMillis = _cloudSyncState.value.lastSyncedAtMillis,
+                        statusLabel = "Partial Google Cloud sync",
+                        lastError = err.localizedMessage
+                    )
+                }
+            }
         }
 
         viewModelScope.launch {
@@ -90,11 +125,97 @@ class EclipseAccountViewModel(
                     _preferences.value = doc
                 }
         }
+
+        viewModelScope.launch {
+            linkedEcosystems.collect { list ->
+                reconcileInstalledEcosystems(list)
+            }
+        }
+    }
+
+    fun reconcileInstalledEcosystems(list: List<LinkedEcosystemDoc> = linkedEcosystems.value) {
+        if (!walletState.value.isPremium || currentUserId == SmartHomeRepository.GUEST_USER_ID) return
+        list.forEach { doc ->
+            if (doc.linked) {
+                val eco = TrustedEcosystem.fromRaw(doc.provider) ?: return@forEach
+                if (!TrustedAppChecker.isInstalled(appContext, eco)) {
+                    viewModelScope.launch {
+                        cloudRepository.setTrustedEcosystemLink(
+                            userId = currentUserId,
+                            isPremium = true,
+                            providerInput = eco.providerId,
+                            linked = false,
+                            accountLabel = doc.accountLabel.ifBlank { eco.displayName },
+                            syncedDeviceCount = 0
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncAllWithCloud() {
+        if (currentUserId == SmartHomeRepository.GUEST_USER_ID) {
+            _cloudSyncState.value = CloudSyncUiState(
+                isSyncing = false,
+                statusLabel = "Guest mode is device-only. Sign in with Google to sync to Cloud."
+            )
+            _feedbackMessage.value = "Sign in with Google to enable Google Cloud sync."
+            return
+        }
+        if (_cloudSyncState.value.isSyncing) return
+        viewModelScope.launch {
+            _cloudSyncState.value = _cloudSyncState.value.copy(
+                isSyncing = true,
+                statusLabel = "Syncing preferences, wallet & AI history…",
+                lastError = null
+            )
+            val pRes = cloudRepository.savePreferences(currentUserId, _preferences.value)
+            val wRes = cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified)
+            val tRes = cloudRepository.syncAiThreadsFromCloud(currentUserId)
+            val aRes = cloudRepository.syncActivityLogsFromCloud(currentUserId)
+            val err = pRes.exceptionOrNull() ?: wRes.exceptionOrNull() ?: tRes.exceptionOrNull() ?: aRes.exceptionOrNull()
+            val now = System.currentTimeMillis()
+            if (err == null) {
+                _cloudSyncState.value = CloudSyncUiState(
+                    isSyncing = false,
+                    lastSyncedAtMillis = now,
+                    statusLabel = "All settings, wallet & history synced with Google Cloud",
+                    lastError = null
+                )
+                _feedbackMessage.value = "Synced everything with Google Cloud!"
+            } else {
+                _cloudSyncState.value = CloudSyncUiState(
+                    isSyncing = false,
+                    lastSyncedAtMillis = _cloudSyncState.value.lastSyncedAtMillis,
+                    statusLabel = "Sync encountered an issue",
+                    lastError = err.localizedMessage ?: "Cloud sync failed"
+                )
+                _feedbackMessage.value = err.localizedMessage ?: "Google Cloud sync failed"
+            }
+        }
+    }
+
+    fun toggleAiSkill(skill: AiSkill, enabled: Boolean) {
+        val current = _preferences.value.disabledSkills.toMutableSet()
+        if (enabled) {
+            current.remove(skill.id)
+        } else {
+            current.add(skill.id)
+        }
+        updatePreferences(_preferences.value.copy(disabledSkills = current.sorted()))
+        _feedbackMessage.value = "${skill.label} ${if (enabled) "enabled" else "disabled"}"
+    }
+
+    fun enableAllAiSkills() {
+        updatePreferences(_preferences.value.copy(disabledSkills = emptyList()))
+        _feedbackMessage.value = "All AI skills enabled"
     }
 
     fun onAppForeground() {
         val updated = walletStore.onForegroundSessionStart()
         syncStreakAwardIfChanged(updated)
+        reconcileInstalledEcosystems()
     }
 
     fun onForegroundTick() {
@@ -116,10 +237,11 @@ class EclipseAccountViewModel(
                 }
                 cloudRepository.recordActivity(
                     userId = currentUserId,
-                    isPremium = updated.isPremium,
+                    isPremium = updated.hasPremiumLiteOrFull,
                     category = "STREAK",
                     title = "Day ${updated.streakDays} Streak Completed",
-                    details = "Earned daily streak coins$weeklyMsg"
+                    details = "Earned daily streak coins$weeklyMsg",
+                    maxSavedHistory = updated.maxSavedHistory
                 )
             }
         }
@@ -131,13 +253,28 @@ class EclipseAccountViewModel(
         }
     }
 
+    fun redeemPremiumLiteWithCoins() {
+        viewModelScope.launch {
+            val res = walletStore.redeemPremiumLiteWithCoins()
+            res.fold(
+                onSuccess = {
+                    cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
+                    _feedbackMessage.value = "EclipseHome Premium-Lite unlocked! Enjoy AI 5 (100k), 3.5 Light (1M), 25-item caps & 3D Map."
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Need ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST} coins or a ${EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS}-day streak."
+                }
+            )
+        }
+    }
+
     fun redeemPremiumWithCoins() {
         viewModelScope.launch {
             val res = walletStore.redeemPremiumWithCoins()
             res.fold(
                 onSuccess = {
                     cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
-                    _feedbackMessage.value = "EclipseHome Premium unlocked! Enjoy Uranium, Custom Themes & Cloud Sync."
+                    _feedbackMessage.value = "EclipseHome Premium unlocked! Enjoy Unlimited AI, Studio, Live Screen Share & Customizer."
                 },
                 onFailure = { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "Not enough coins yet."
@@ -147,8 +284,8 @@ class EclipseAccountViewModel(
     }
 
     fun setThemeMode(mode: ThemeModeSetting) {
-        if (mode == ThemeModeSetting.CUSTOM && !walletState.value.isPremium) {
-            _feedbackMessage.value = "Custom Themes require EclipseHome Premium."
+        if (mode == ThemeModeSetting.CUSTOM && !walletState.value.hasPremiumLiteOrFull) {
+            _feedbackMessage.value = "Custom Themes require EclipseHome Premium-Lite or Premium."
             return
         }
         val next = _preferences.value.copy(themeMode = mode.name)
@@ -156,8 +293,13 @@ class EclipseAccountViewModel(
     }
 
     fun applyCustomThemePreset(preset: CustomThemePreset) {
-        if (!walletState.value.isPremium) {
-            _feedbackMessage.value = "Custom Themes require EclipseHome Premium."
+        val wallet = walletState.value
+        if (!wallet.hasPremiumLiteOrFull) {
+            _feedbackMessage.value = "Custom Themes require EclipseHome Premium-Lite or Premium."
+            return
+        }
+        if (!wallet.isFullPremium && !preset.availableInLite) {
+            _feedbackMessage.value = "${preset.label} requires Full EclipseHome Premium."
             return
         }
         val next = _preferences.value.copy(
@@ -172,8 +314,8 @@ class EclipseAccountViewModel(
     }
 
     fun updateCustomColors(primaryHex: Long, accentHex: Long, surfaceHex: Long, darkSurface: Boolean) {
-        if (!walletState.value.isPremium) {
-            _feedbackMessage.value = "Custom Themes require EclipseHome Premium."
+        if (!walletState.value.isFullPremium) {
+            _feedbackMessage.value = "Custom Color Builder requires Full EclipseHome Premium."
             return
         }
         val next = _preferences.value.copy(
@@ -188,8 +330,8 @@ class EclipseAccountViewModel(
     }
 
     fun setAnimationStyle(style: AnimationStyleSetting, ambientMotion: Boolean) {
-        if (!walletState.value.isPremium) {
-            _feedbackMessage.value = "Custom Animations require EclipseHome Premium."
+        if (!walletState.value.isFullPremium) {
+            _feedbackMessage.value = "Custom Animations require Full EclipseHome Premium."
             return
         }
         val next = _preferences.value.copy(
@@ -200,8 +342,8 @@ class EclipseAccountViewModel(
     }
 
     fun setLauncherLogoPreset(preset: LauncherLogoPreset) {
-        if (!walletState.value.isPremium && preset != LauncherLogoPreset.DEFAULT_ECLIPSE) {
-            _feedbackMessage.value = "Custom App Logo requires EclipseHome Premium."
+        if (!walletState.value.isFullPremium && preset != LauncherLogoPreset.DEFAULT_ECLIPSE) {
+            _feedbackMessage.value = "Launcher Icon Presets require Full EclipseHome Premium."
             return
         }
         LauncherIconManager.applyLauncherPreset(appContext, preset)
@@ -210,8 +352,8 @@ class EclipseAccountViewModel(
     }
 
     fun applyCustomLogoBitmap(bitmap: Bitmap) {
-        if (!walletState.value.isPremium) {
-            _feedbackMessage.value = "Custom App Logo requires EclipseHome Premium."
+        if (!walletState.value.hasPremiumLiteOrFull) {
+            _feedbackMessage.value = "Custom App Badge requires EclipseHome Premium-Lite or Premium."
             return
         }
         viewModelScope.launch {
@@ -224,8 +366,8 @@ class EclipseAccountViewModel(
     }
 
     fun importCustomLogoFromUri(uri: Uri) {
-        if (!walletState.value.isPremium) {
-            _feedbackMessage.value = "Custom App Logo requires EclipseHome Premium."
+        if (!walletState.value.hasPremiumLiteOrFull) {
+            _feedbackMessage.value = "Custom App Badge requires EclipseHome Premium-Lite or Premium."
             return
         }
         viewModelScope.launch {
@@ -290,6 +432,10 @@ class EclipseAccountViewModel(
             _feedbackMessage.value = "Trusted ecosystem bridges require EclipseHome Premium."
             return
         }
+        if (link && !TrustedAppChecker.isInstalled(appContext, ecosystem)) {
+            _feedbackMessage.value = "${ecosystem.displayName} is not installed on this device. Install it from Google Play to link."
+            return
+        }
         viewModelScope.launch {
             val res = cloudRepository.setTrustedEcosystemLink(
                 userId = currentUserId,
@@ -315,29 +461,39 @@ class EclipseAccountViewModel(
         previewText: String,
         messagesJson: String
     ) {
-        if (!walletState.value.isPremium) return
+        val wallet = walletState.value
+        val isGuest = currentUserId == SmartHomeRepository.GUEST_USER_ID
+        if (!wallet.hasPremiumLiteOrFull && !isGuest) return
+        val maxHistory = if (wallet.hasPremiumLiteOrFull) {
+            wallet.maxSavedHistory
+        } else {
+            EclipsePlanLimits.LITE_MAX_SAVED_HISTORY
+        }
         viewModelScope.launch {
             cloudRepository.saveAiThread(
                 userId = currentUserId,
-                isPremium = true,
+                isPremium = wallet.hasPremiumLiteOrFull,
                 threadId = threadId,
                 title = title,
                 modelId = modelId,
                 previewText = previewText,
-                messagesJson = messagesJson
+                messagesJson = messagesJson,
+                maxSavedHistory = maxHistory
             )
         }
     }
 
     fun recordActivity(category: String, title: String, details: String) {
-        if (!walletState.value.isPremium) return
+        val wallet = walletState.value
+        if (!wallet.hasPremiumLiteOrFull) return
         viewModelScope.launch {
             cloudRepository.recordActivity(
                 userId = currentUserId,
                 isPremium = true,
                 category = category,
                 title = title,
-                details = details
+                details = details,
+                maxSavedHistory = wallet.maxSavedHistory
             )
         }
     }

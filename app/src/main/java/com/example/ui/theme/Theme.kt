@@ -90,45 +90,45 @@ val LightEclipsePalette = EclipsePalette(
 
 val DarkEclipsePalette = EclipsePalette(
     isDark = true,
-    backdropTop = Color(0xFF060913),
-    backdropMid = Color(0xFF0B1224),
-    backdropBottom = Color(0xFF0A1432),
-    ambientTopGlow = Color(0xFF1E3A8A),
-    ambientBottomGlow = Color(0xFF132A6B),
-    cardColor = Color(0xFF141B2D),
-    cardHighlightedColor = Color(0xFF19233C),
-    sheetSurface = Color(0xFF131926),
-    hairline = Color(0xFF2A3550),
-    inkPrimary = Color(0xFFF2F5FF),
-    inkSecondary = Color(0xFFA2AEC9),
-    primary = Color(0xFF5C8AFF),
-    primaryDeep = Color(0xFF2B64F6),
-    accent = Color(0xFF38BDF8),
-    glow = Color(0xFF81A4FF),
-    lavenderWash = Color(0xFF1D2949),
-    switchTrackOff = Color(0xFF2D3856),
+    backdropTop = ObsidianVoid,
+    backdropMid = ObsidianMidnight,
+    backdropBottom = ObsidianSlate,
+    ambientTopGlow = SolarGoldDeep,
+    ambientBottomGlow = Color(0xFF1E3250),
+    cardColor = ObsidianCard,
+    cardHighlightedColor = ObsidianCardElevated,
+    sheetSurface = ObsidianSheetSurface,
+    hairline = ObsidianHairline,
+    inkPrimary = ObsidianInkPrimary,
+    inkSecondary = ObsidianInkSecondary,
+    primary = SolarGold,
+    primaryDeep = SolarBronzeAction,
+    accent = Color(0xFF60A5FA),
+    glow = SolarCoronaGlow,
+    lavenderWash = AmberCoronaWash,
+    switchTrackOff = ObsidianTrackOff,
     navShellColors = listOf(
-        Color(0xFF1C2438).copy(alpha = 0.90f),
-        Color(0xFF151C2E).copy(alpha = 0.88f),
-        Color(0xFF111829).copy(alpha = 0.90f)
+        Color(0xFF192334).copy(alpha = 0.92f),
+        Color(0xFF131B2A).copy(alpha = 0.90f),
+        Color(0xFF0E1522).copy(alpha = 0.92f)
     ),
     navPillColors = listOf(
-        Color(0xFF354A7B).copy(alpha = 0.76f),
-        Color(0xFF293B66).copy(alpha = 0.80f),
-        Color(0xFF223157).copy(alpha = 0.78f)
+        SolarGoldDeep.copy(alpha = 0.42f),
+        SolarGold.copy(alpha = 0.24f),
+        Color(0xFF283549).copy(alpha = 0.80f)
     ),
-    navSelectedTint = Color(0xFFDCE6FF),
-    navUnselectedTint = Color(0xFF94A3C4),
-    geminiBgTop = Color(0xFF060913),
-    geminiBgBottom = Color(0xFF0B1A48),
-    geminiComposerBg = Color(0xFF1A202E),
-    geminiBlueAction = Color(0xFF2D65E6),
-    geminiMenuBg = Color(0xFF1D222D),
+    navSelectedTint = SolarCoronaGlow,
+    navUnselectedTint = ObsidianInkSecondary,
+    geminiBgTop = ObsidianVoid,
+    geminiBgBottom = Color(0xFF121C2D),
+    geminiComposerBg = ObsidianCard,
+    geminiBlueAction = SolarBronzeAction,
+    geminiMenuBg = Color(0xFF172233),
     animationScale = 1f,
     ambientMotionEnabled = true
 )
 
-val LocalEclipsePalette = staticCompositionLocalOf { LightEclipsePalette }
+val LocalEclipsePalette = staticCompositionLocalOf { DarkEclipsePalette }
 
 object EclipseTheme {
     val palette: EclipsePalette
@@ -144,10 +144,11 @@ fun resolveEclipsePalette(
     customDarkSurface: Boolean,
     animationStyle: AnimationStyleSetting,
     ambientMotionEnabled: Boolean,
-    isPremium: Boolean
+    isPremium: Boolean,
+    isFullPremium: Boolean = isPremium
 ): EclipsePalette {
     val effectiveMode = if (themeMode == ThemeModeSetting.CUSTOM && !isPremium) {
-        ThemeModeSetting.LIGHT
+        ThemeModeSetting.DARK
     } else {
         themeMode
     }
@@ -156,11 +157,16 @@ fun resolveEclipsePalette(
         ThemeModeSetting.LIGHT -> LightEclipsePalette
         ThemeModeSetting.DARK -> DarkEclipsePalette
         ThemeModeSetting.CUSTOM -> {
-            val useCustomBuilder = customPreset == CustomThemePreset.CUSTOM_BUILDER
-            val primary = Color(if (useCustomBuilder) customPrimaryHex else customPreset.primaryHex)
-            val accent = Color(if (useCustomBuilder) customAccentHex else customPreset.accentHex)
-            val surfaceBase = Color(if (useCustomBuilder) customSurfaceHex else customPreset.surfaceHex)
-            val isDark = if (useCustomBuilder) customDarkSurface else customPreset.isDark
+            val resolvedPreset = if (!isFullPremium && (customPreset == CustomThemePreset.CUSTOM_BUILDER || !customPreset.availableInLite)) {
+                CustomThemePreset.OBSIDIAN_SOLAR
+            } else {
+                customPreset
+            }
+            val useCustomBuilder = isFullPremium && resolvedPreset == CustomThemePreset.CUSTOM_BUILDER
+            val primary = Color(if (useCustomBuilder) customPrimaryHex else resolvedPreset.primaryHex)
+            val accent = Color(if (useCustomBuilder) customAccentHex else resolvedPreset.accentHex)
+            val surfaceBase = Color(if (useCustomBuilder) customSurfaceHex else resolvedPreset.surfaceHex)
+            val isDark = if (useCustomBuilder) customDarkSurface else resolvedPreset.isDark
 
             if (isDark) {
                 DarkEclipsePalette.copy(
@@ -246,17 +252,17 @@ val EclipseShapes = Shapes(
 
 @Composable
 fun EclipseHomeTheme(
-    palette: EclipsePalette = LightEclipsePalette,
+    palette: EclipsePalette = DarkEclipsePalette,
     content: @Composable () -> Unit
 ) {
     val scheme = if (palette.isDark) {
         darkColorScheme(
             primary = palette.primary,
-            onPrimary = WhitePure,
+            onPrimary = ObsidianVoid,
             primaryContainer = palette.lavenderWash,
             onPrimaryContainer = palette.inkPrimary,
             secondary = palette.accent,
-            onSecondary = WhitePure,
+            onSecondary = ObsidianVoid,
             secondaryContainer = palette.cardHighlightedColor,
             onSecondaryContainer = palette.inkPrimary,
             tertiary = Color(0xFF22C55E),

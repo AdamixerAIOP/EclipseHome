@@ -21,12 +21,15 @@ import com.example.data.model.AutomationRule
 import com.example.data.model.DeliveryChannel
 import com.example.data.model.DeviceToolsHelper
 import com.example.data.model.DeviceType
+import com.example.data.model.EcosystemDeviceTemplate
 import com.example.data.model.EmergencyAlert
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
 import com.example.data.model.Household
 import com.example.data.model.InvitationDeliveryMode
 import com.example.data.model.InvitationStatus
+import com.example.data.model.LostDeviceCommand
+import com.example.data.model.LostDeviceRecord
 import com.example.data.model.RoutineActionSpec
 import com.example.data.model.RuleOperator
 import com.example.data.model.SensorType
@@ -175,7 +178,7 @@ class SmartHomeRepository(
                     val currentMembers = (doc.get("memberUids") as? List<*>)
                         ?.mapNotNull { it as? String }
                         .orEmpty()
-                    val updatedMembers = (currentMembers + uid).distinct().take(10)
+                    val updatedMembers = (currentMembers + uid).distinct().take(50)
                     doc.reference.update(
                         mapOf(
                             "memberUids" to updatedMembers,
@@ -276,6 +279,7 @@ class SmartHomeRepository(
                                     ipAddress = it.ipAddress,
                                     ipPort = it.ipPort,
                                     toolsStateJson = it.toolsStateJson,
+                                    customFunctionsJson = it.customFunctionsJson,
                                     cachedAtMillis = now
                                 )
                             }
@@ -741,7 +745,7 @@ class SmartHomeRepository(
         return try {
             val uid = requireUserId()
             require(cleanName.isNotEmpty()) { "Device name is required" }
-            val members = (memberUids + uid).distinct().take(10)
+            val members = (memberUids + uid).distinct().take(50)
             val hRef = db.collection("households").document(householdId)
             val batch = db.batch()
             val devRef = hRef.collection("devices").document()
@@ -790,6 +794,138 @@ class SmartHomeRepository(
 
             batch.commit().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importEcosystemDevices(
+        householdId: String,
+        memberUids: List<String>,
+        templates: List<EcosystemDeviceTemplate>
+    ): Result<Int> {
+        if (templates.isEmpty()) return Result.success(0)
+        val cleanTemplates = templates.take(12)
+        if (isDeviceOnlyHousehold(householdId)) {
+            return try {
+                val now = System.currentTimeMillis()
+                cleanTemplates.forEach { spec ->
+                    val cleanName = spec.name.trim().take(60)
+                    val cleanRoom = spec.room.trim().ifBlank { "Living Room" }.take(40)
+                    val defaultVal = DeviceToolsHelper.defaultNumericValue(spec.deviceType)
+                    val unit = DeviceToolsHelper.defaultUnit(spec.deviceType)
+                    val toolsMap = DeviceToolsHelper.defaultToolsMap(spec.deviceType)
+                    val toolsJson = DeviceToolsHelper.encodeTools(toolsMap)
+                    val status = DeviceToolsHelper.formatStatusSummary(spec.deviceType, true, defaultVal, toolsMap)
+                    cacheDao.upsertDevice(
+                        CachedDeviceEntity(
+                            id = "dev_${UUID.randomUUID().toString().take(12)}",
+                            householdId = GUEST_HOUSEHOLD_ID,
+                            userId = GUEST_USER_ID,
+                            name = cleanName,
+                            room = cleanRoom,
+                            deviceType = spec.deviceType.name,
+                            powerOn = true,
+                            numericValue = defaultVal,
+                            unit = unit,
+                            statusText = status,
+                            bluetoothAddress = "",
+                            connectionKind = "MANUAL",
+                            ipAddress = "",
+                            ipPort = 80,
+                            toolsStateJson = toolsJson,
+                            cachedAtMillis = now
+                        )
+                    )
+                    buildTelemetrySpecsForDevice(cleanName, cleanRoom, spec.deviceType, ensureSensorEntry = false)
+                        .forEach { tele ->
+                            cacheDao.upsertSensor(
+                                CachedSensorEntity(
+                                    id = "sen_${UUID.randomUUID().toString().take(12)}",
+                                    householdId = GUEST_HOUSEHOLD_ID,
+                                    userId = GUEST_USER_ID,
+                                    name = tele.name,
+                                    room = cleanRoom,
+                                    sensorType = tele.sensorType.name,
+                                    readingValue = tele.reading,
+                                    unit = tele.unit,
+                                    alertLevel = AlertLevel.NORMAL.name,
+                                    historyCsv = tele.history.joinToString(","),
+                                    cachedAtMillis = now
+                                )
+                            )
+                        }
+                }
+                Result.success(cleanTemplates.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+        val path = "households/$householdId/devices"
+        return try {
+            val uid = requireUserId()
+            val members = (memberUids + uid).distinct().take(50)
+            val hRef = db.collection("households").document(householdId)
+            val batch = db.batch()
+            cleanTemplates.forEach { spec ->
+                val cleanName = spec.name.trim().take(60)
+                val cleanRoom = spec.room.trim().ifBlank { "Living Room" }.take(40)
+                val defaultVal = DeviceToolsHelper.defaultNumericValue(spec.deviceType)
+                val unit = DeviceToolsHelper.defaultUnit(spec.deviceType)
+                val toolsMap = DeviceToolsHelper.defaultToolsMap(spec.deviceType)
+                val toolsJson = DeviceToolsHelper.encodeTools(toolsMap)
+                val status = DeviceToolsHelper.formatStatusSummary(spec.deviceType, true, defaultVal, toolsMap)
+                val devRef = hRef.collection("devices").document()
+                batch.set(
+                    devRef,
+                    mapOf(
+                        "ownerUid" to uid,
+                        "memberUids" to members,
+                        "name" to cleanName,
+                        "room" to cleanRoom,
+                        "deviceType" to spec.deviceType.name,
+                        "powerOn" to true,
+                        "numericValue" to defaultVal,
+                        "unit" to unit,
+                        "statusText" to status,
+                        "bluetoothAddress" to "",
+                        "connectionKind" to "MANUAL",
+                        "ipAddress" to "",
+                        "ipPort" to 80,
+                        "toolsStateJson" to toolsJson,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                buildTelemetrySpecsForDevice(cleanName, cleanRoom, spec.deviceType, ensureSensorEntry = false)
+                    .forEach { tele ->
+                        val senRef = hRef.collection("sensors").document()
+                        batch.set(
+                            senRef,
+                            mapOf(
+                                "ownerUid" to uid,
+                                "memberUids" to members,
+                                "name" to tele.name.take(60),
+                                "room" to cleanRoom,
+                                "sensorType" to tele.sensorType.name,
+                                "readingValue" to tele.reading,
+                                "unit" to tele.unit,
+                                "alertLevel" to AlertLevel.NORMAL.name,
+                                "historyPoints" to tele.history,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+            }
+            batch.commit().await()
+            Result.success(cleanTemplates.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -913,7 +1049,7 @@ class SmartHomeRepository(
             val uid = requireUserId()
             require(cleanName.isNotEmpty()) { "Routine name is required" }
             require(encodedSpecs.isNotEmpty()) { "Select at least one device action" }
-            val members = (memberUids + uid).distinct().take(10)
+            val members = (memberUids + uid).distinct().take(50)
             db.collection("households").document(householdId)
                 .collection("routines").document()
                 .set(
@@ -1243,7 +1379,7 @@ class SmartHomeRepository(
         return try {
             val uid = requireUserId()
             require(cleanName.isNotEmpty()) { "Rule name is required" }
-            val members = (memberUids + uid).distinct().take(10)
+            val members = (memberUids + uid).distinct().take(50)
             val docRef = db.collection("households").document(householdId)
                 .collection("rules").document()
 
@@ -1574,11 +1710,11 @@ class SmartHomeRepository(
             val existingEmails = (hSnap.get("adminEmails") as? List<*>)
                 ?.mapNotNull { it as? String }
                 .orEmpty()
-            val updatedMembers = (existingMembers + uid).distinct().take(10)
+            val updatedMembers = (existingMembers + uid).distinct().take(50)
             val updatedEmails = (existingEmails + normalizeEmail(invitation.inviteeEmail))
                 .filter { it.isNotBlank() }
                 .distinct()
-                .take(10)
+                .take(50)
 
             hRef.update(
                 mapOf(
@@ -1689,7 +1825,7 @@ class SmartHomeRepository(
         return try {
             val hRef = db.collection("households").document(household.id)
             val subcollections = listOf("devices", "sensors", "routines", "rules", "admins", "alerts")
-            val targetMembers = household.memberUids.distinct().take(10)
+            val targetMembers = household.memberUids.distinct().take(50)
             for (sub in subcollections) {
                 val snap = hRef.collection(sub).whereArrayContains("memberUids", uid).get().await()
                 val batch = db.batch()
@@ -1697,7 +1833,7 @@ class SmartHomeRepository(
                 for (doc in snap.documents) {
                     val docMembers = (doc.get("memberUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
                     if (!docMembers.containsAll(targetMembers)) {
-                        val merged = (docMembers + targetMembers).distinct().take(10)
+                        val merged = (docMembers + targetMembers).distinct().take(50)
                         batch.update(
                             doc.reference,
                             mapOf(
@@ -1743,7 +1879,7 @@ class SmartHomeRepository(
                 "Valid E-Mail address is required"
             }
 
-            val members = (household.memberUids + uid).distinct().take(10)
+            val members = (household.memberUids + uid).distinct().take(50)
             val hRef = db.collection("households").document(household.id)
             val docRef = hRef.collection("admins").document()
             docRef.set(
@@ -1760,7 +1896,7 @@ class SmartHomeRepository(
             ).await()
 
             if (household.ownerUid == uid) {
-                val updatedEmails = (household.adminEmails + cleanEmail).distinct().take(10)
+                val updatedEmails = (household.adminEmails + cleanEmail).distinct().take(50)
                 hRef.update(
                     mapOf(
                         "adminEmails" to updatedEmails,
@@ -1844,7 +1980,7 @@ class SmartHomeRepository(
         val path = "households/${household.id}/alerts"
         return try {
             val uid = requireUserId()
-            val members = (household.memberUids + uid).distinct().take(10)
+            val members = (household.memberUids + uid).distinct().take(50)
             val docRef = db.collection("households").document(household.id)
                 .collection("alerts").document()
             docRef.set(
@@ -1936,6 +2072,161 @@ class SmartHomeRepository(
             }
             SensorType.MOTION, SensorType.DOOR_CONTACT ->
                 if (reading >= 1.0) AlertLevel.ELEVATED else AlertLevel.NORMAL
+        }
+    }
+
+    fun observeLostDevices(householdId: String, uid: String): Flow<List<LostDeviceRecord>> {
+        if (isDeviceOnlyHousehold(householdId) || uid == GUEST_USER_ID) {
+            return flow { emit(emptyList()) }
+        }
+        return flow {
+            val path = "households/$householdId/lostDevices"
+            emitAll(
+                db.collection("households").document(householdId).collection("lostDevices")
+                    .whereArrayContains("memberUids", uid)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(
+                            LostDeviceRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedBy { it.deviceName.lowercase(Locale.US) }
+                    }
+                    .catch { handleStreamError(it, OperationType.LIST, path, uid) }
+            )
+        }
+    }
+
+    suspend fun upsertLostDeviceState(
+        household: Household,
+        deviceId: String,
+        deviceName: String,
+        ownerEmail: String,
+        isHostDevice: Boolean,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Double,
+        batteryPercent: Int,
+        deviceAdminEnabled: Boolean,
+        lostModeActive: Boolean,
+        lostMessage: String,
+        ringing: Boolean
+    ): Result<Unit> {
+        if (isDeviceOnlyHousehold(household.id)) {
+            return Result.failure(IllegalStateException("Google Sign-In is required to register devices for remote Find."))
+        }
+        val path = "households/${household.id}/lostDevices/$deviceId"
+        return try {
+            val uid = requireUserId()
+            val members = (household.memberUids + uid).distinct().take(50)
+            val docRef = db.collection("households").document(household.id)
+                .collection("lostDevices").document(deviceId)
+            val existing = docRef.get().await()
+            val payload = mapOf(
+                "ownerUid" to uid,
+                "targetUid" to uid,
+                "targetEmail" to ownerEmail.trim().take(120),
+                "memberUids" to members,
+                "deviceName" to deviceName.trim().ifBlank { "Android Device" }.take(64),
+                "roleLabel" to (if (isHostDevice) "Host Device" else "Admin Device"),
+                "latitude" to latitude.coerceIn(-90.0, 90.0),
+                "longitude" to longitude.coerceIn(-180.0, 180.0),
+                "accuracyMeters" to accuracyMeters.coerceIn(0.0, 100000.0),
+                "batteryPercent" to batteryPercent.coerceIn(0, 100),
+                "deviceAdminActive" to deviceAdminEnabled,
+                "lostModeActive" to lostModeActive,
+                "lostModeMessage" to lostMessage.trim().take(240),
+                "ringing" to ringing,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!existing.exists()) {
+                docRef.set(
+                    payload + mapOf(
+                        "pendingCommand" to LostDeviceCommand.NONE.name,
+                        "lastCommandIssuedBy" to "",
+                        "commandNonce" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun issueLostDeviceCommand(
+        householdId: String,
+        deviceId: String,
+        command: LostDeviceCommand,
+        requestedByName: String,
+        lostMessage: String = ""
+    ): Result<Unit> {
+        if (isDeviceOnlyHousehold(householdId)) {
+            return Result.failure(IllegalStateException("Google Sign-In is required for remote Find actions."))
+        }
+        val path = "households/$householdId/lostDevices/$deviceId"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "pendingCommand" to command.name,
+                "lastCommandIssuedBy" to requestedByName.trim().ifBlank { "Household Admin" }.take(60),
+                "commandNonce" to FieldValue.increment(1L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (command == LostDeviceCommand.LOST_MODE) {
+                updates["lostModeActive"] = true
+                if (lostMessage.isNotBlank()) {
+                    updates["lostModeMessage"] = lostMessage.trim().take(240)
+                }
+            } else if (command == LostDeviceCommand.STOP_RING) {
+                updates["ringing"] = false
+            } else if (command == LostDeviceCommand.RING) {
+                updates["ringing"] = true
+            }
+            db.collection("households").document(householdId)
+                .collection("lostDevices").document(deviceId)
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acknowledgeLostDeviceCommand(
+        householdId: String,
+        deviceId: String,
+        ringing: Boolean? = null,
+        lostModeActive: Boolean? = null
+    ): Result<Unit> {
+        if (isDeviceOnlyHousehold(householdId)) return Result.success(Unit)
+        val path = "households/$householdId/lostDevices/$deviceId"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "pendingCommand" to LostDeviceCommand.NONE.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (ringing != null) updates["ringing"] = ringing
+            if (lostModeActive != null) updates["lostModeActive"] = lostModeActive
+            db.collection("households").document(householdId)
+                .collection("lostDevices").document(deviceId)
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
         }
     }
 }

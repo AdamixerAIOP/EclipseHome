@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -108,10 +109,12 @@ fun DeviceToolsSheet(
     device: SmartDevice,
     readOnlyOffline: Boolean,
     isPremium: Boolean = false,
+    isGeneratingCustomFunction: Boolean = false,
     lanStatus: String? = null,
     onTestLan: () -> Unit = {},
     onApplyCustomFunction: (CustomDeviceFunction) -> Unit = {},
     onAddCustomFunction: (String, String, Boolean, Long?, String) -> Unit = { _, _, _, _, _ -> },
+    onGenerateCustomFunctionWithUranium: (String) -> Unit = {},
     onRequestUpgrade: () -> Unit = {},
     onDismiss: () -> Unit,
     onUpdateTools: (powerOn: Boolean, numericValue: Long, toolsMap: Map<String, String>) -> Unit,
@@ -123,6 +126,7 @@ fun DeviceToolsSheet(
     val tools = device.parsedTools
     val customFunctions = device.parsedCustomFunctions
     var showAddFunctionDialog by remember { mutableStateOf(false) }
+    var uraniumFunctionPrompt by remember { mutableStateOf("") }
 
     fun applyChange(
         powerOn: Boolean = device.powerOn,
@@ -365,7 +369,7 @@ fun DeviceToolsSheet(
                 if (customFunctions.isEmpty()) {
                     Text(
                         text = if (isPremium) {
-                            "No custom functions yet. Tap '+ Add Preset' or ask Eclipse AI 5 Uranium to build one for ${device.name}."
+                            "No custom functions yet. Describe one below to generate with Eclipse AI 5 Uranium or tap '+ Add Preset'."
                         } else {
                             "Upgrade to EclipseHome Premium to craft custom AI functions for your linked devices with Eclipse AI 5 Uranium."
                         },
@@ -382,6 +386,44 @@ fun DeviceToolsSheet(
                             ) {
                                 Text(fn.name)
                             }
+                        }
+                    }
+                }
+                if (isPremium && !readOnlyOffline) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = uraniumFunctionPrompt,
+                        onValueChange = { uraniumFunctionPrompt = it },
+                        label = { Text("Describe custom function for Uranium AI…") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("uranium_custom_fn_input")
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Button(
+                        onClick = {
+                            val goal = uraniumFunctionPrompt
+                            uraniumFunctionPrompt = ""
+                            onGenerateCustomFunctionWithUranium(goal)
+                        },
+                        enabled = !isGeneratingCustomFunction && uraniumFunctionPrompt.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VioletDeep,
+                            contentColor = WhitePure
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("uranium_generate_custom_fn_button")
+                    ) {
+                        if (isGeneratingCustomFunction) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = WhitePure, strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Creating with Eclipse AI 5 Uranium…")
+                        } else {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Generate Function with Eclipse AI 5 Uranium")
                         }
                     }
                 }

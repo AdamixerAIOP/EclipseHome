@@ -70,15 +70,9 @@ import com.example.ui.components.EclipseBackdrop
 import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.CrimsonSos
-import com.example.ui.theme.CrimsonSosDeep
 import com.example.ui.theme.CyanTelemetry
+import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.MatteCardWhite
-import com.example.ui.theme.MatteHairline
-import com.example.ui.theme.VioletDeep
-import com.example.ui.theme.VioletPrimary
 import com.example.ui.theme.WhitePure
 
 @Composable
@@ -118,6 +112,7 @@ fun AuthScreen(
     }
 
     val isBusy = isGoogleLoading || isEmailLoading
+    val palette = EclipseTheme.palette
 
     EclipseBackdrop {
         Column(
@@ -133,18 +128,18 @@ fun AuthScreen(
                 modifier = Modifier.widthIn(max = 460.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                EclipseBadgeOrb(size = 76.dp)
+                EclipseBadgeOrb(size = 80.dp)
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = stringResource(R.string.auth_title),
                     style = MaterialTheme.typography.displaySmall,
-                    color = InkPrimary
+                    color = palette.inkPrimary
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.auth_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary,
+                    color = palette.inkSecondary,
                     textAlign = TextAlign.Center
                 )
 
@@ -160,7 +155,7 @@ fun AuthScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     FeatureRow(
                         icon = Icons.Rounded.AutoAwesome,
-                        tint = VioletPrimary,
+                        tint = palette.primary,
                         title = "Eclipse AI Device Assistant",
                         detail = "Ask questions, control connected devices, or generate media."
                     )
@@ -186,7 +181,7 @@ fun AuthScreen(
                         Text(
                             text = errorMessage!!,
                             style = MaterialTheme.typography.bodySmall,
-                            color = CrimsonSosDeep,
+                            color = CrimsonSos,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -219,7 +214,7 @@ fun AuthScreen(
                     },
                     enabled = !isBusy,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VioletDeep,
+                        containerColor = palette.geminiBlueAction,
                         contentColor = WhitePure
                     ),
                     shape = RoundedCornerShape(16.dp),
@@ -254,15 +249,15 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MatteHairline)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = palette.hairline)
                     Text(
                         text = stringResource(R.string.auth_or_divider),
                         style = MaterialTheme.typography.labelSmall,
-                        color = InkSecondary,
+                        color = palette.inkSecondary,
                         modifier = Modifier.padding(horizontal = 12.dp),
                         fontSize = 11.sp
                     )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MatteHairline)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = palette.hairline)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -277,14 +272,14 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(VioletPrimary.copy(alpha = 0.08f))
+                            .background(palette.primary.copy(alpha = 0.10f))
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        val signInBg = if (!isSignUpMode) VioletDeep else androidx.compose.ui.graphics.Color.Transparent
-                        val signInText = if (!isSignUpMode) WhitePure else InkPrimary
-                        val signUpBg = if (isSignUpMode) VioletDeep else androidx.compose.ui.graphics.Color.Transparent
-                        val signUpText = if (isSignUpMode) WhitePure else InkPrimary
+                        val signInBg = if (!isSignUpMode) palette.geminiBlueAction else androidx.compose.ui.graphics.Color.Transparent
+                        val signInText = if (!isSignUpMode) WhitePure else palette.inkPrimary
+                        val signUpBg = if (isSignUpMode) palette.geminiBlueAction else androidx.compose.ui.graphics.Color.Transparent
+                        val signUpText = if (isSignUpMode) WhitePure else palette.inkPrimary
 
                         Box(
                             modifier = Modifier
@@ -337,7 +332,7 @@ fun AuthScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Email,
                                 contentDescription = null,
-                                tint = VioletPrimary
+                                tint = palette.primary
                             )
                         },
                         singleLine = true,
@@ -346,10 +341,10 @@ fun AuthScreen(
                             imeAction = ImeAction.Next
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = VioletDeep,
-                            unfocusedBorderColor = MatteHairline,
-                            focusedTextColor = InkPrimary,
-                            unfocusedTextColor = InkPrimary
+                            focusedBorderColor = palette.primary,
+                            unfocusedBorderColor = palette.hairline,
+                            focusedTextColor = palette.inkPrimary,
+                            unfocusedTextColor = palette.inkPrimary
                         ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -367,7 +362,7 @@ fun AuthScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
                                 contentDescription = null,
-                                tint = VioletPrimary
+                                tint = palette.primary
                             )
                         },
                         trailingIcon = {
@@ -375,7 +370,7 @@ fun AuthScreen(
                                 Icon(
                                     imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                     contentDescription = if (passwordVisible) "Hide password" else "Show password",
-                                    tint = InkSecondary
+                                    tint = palette.inkSecondary
                                 )
                             }
                         },
@@ -391,10 +386,10 @@ fun AuthScreen(
                             }
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = VioletDeep,
-                            unfocusedBorderColor = MatteHairline,
-                            focusedTextColor = InkPrimary,
-                            unfocusedTextColor = InkPrimary
+                            focusedBorderColor = palette.primary,
+                            unfocusedBorderColor = palette.hairline,
+                            focusedTextColor = palette.inkPrimary,
+                            unfocusedTextColor = palette.inkPrimary
                         ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -441,7 +436,7 @@ fun AuthScreen(
                         },
                         enabled = !isBusy && emailInput.isNotBlank() && passwordInput.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VioletPrimary,
+                            containerColor = palette.geminiBlueAction,
                             contentColor = WhitePure
                         ),
                         shape = RoundedCornerShape(14.dp),
@@ -484,7 +479,7 @@ fun AuthScreen(
                         Text(
                             text = if (isSignUpMode) stringResource(R.string.auth_switch_to_signin) else stringResource(R.string.auth_switch_to_signup),
                             style = MaterialTheme.typography.bodySmall,
-                            color = VioletPrimary
+                            color = palette.primary
                         )
                     }
 
@@ -508,7 +503,7 @@ fun AuthScreen(
                             Text(
                                 text = "Forgot / Set Password via Email",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = VioletPrimary
+                                color = palette.primary
                             )
                         }
                     }
@@ -520,11 +515,11 @@ fun AuthScreen(
                 OutlinedButton(
                     onClick = onContinueAsGuest,
                     enabled = !isBusy,
-                    border = BorderStroke(1.dp, MatteHairline),
+                    border = BorderStroke(1.dp, palette.hairline),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = MatteCardWhite,
-                        contentColor = VioletDeep
+                        containerColor = palette.cardColor,
+                        contentColor = palette.primary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -534,7 +529,7 @@ fun AuthScreen(
                     Text(
                         text = stringResource(R.string.auth_continue_guest),
                         style = MaterialTheme.typography.labelLarge,
-                        color = VioletDeep
+                        color = palette.primary
                     )
                 }
 
@@ -543,7 +538,7 @@ fun AuthScreen(
                 Text(
                     text = stringResource(R.string.auth_guest_caption),
                     style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
+                    color = palette.inkSecondary,
                     textAlign = TextAlign.Center
                 )
             }
@@ -558,12 +553,13 @@ private fun FeatureRow(
     title: String,
     detail: String
 ) {
+    val palette = EclipseTheme.palette
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
-                .background(tint.copy(alpha = 0.12f)),
+                .background(tint.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -578,12 +574,12 @@ private fun FeatureRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = InkPrimary
+                color = palette.inkPrimary
             )
             Text(
                 text = detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = InkSecondary
+                color = palette.inkSecondary
             )
         }
     }

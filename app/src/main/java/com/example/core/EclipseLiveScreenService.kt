@@ -68,15 +68,19 @@ class EclipseLiveScreenService : Service() {
         if (resultCode != Int.MIN_VALUE && dataIntent != null) {
             try {
                 val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                teardownPersistentCapture()
                 mediaProjection?.stop()
                 mediaProjection = mgr.getMediaProjection(resultCode, dataIntent)?.also { projection ->
+                    val mainHandler = Handler(Looper.getMainLooper())
                     projection.registerCallback(object : MediaProjection.Callback() {
                         override fun onStop() {
+                            teardownPersistentCapture()
                             activeProjection = null
                             _isScreenShareActive.value = false
                         }
-                    }, Handler(Looper.getMainLooper()))
+                    }, mainHandler)
                     activeProjection = projection
+                    setupPersistentCapture(this, projection, mainHandler)
                     _isScreenShareActive.value = true
                 }
             } catch (e: Exception) {
@@ -89,17 +93,19 @@ class EclipseLiveScreenService : Service() {
     }
 
     override fun onDestroy() {
+        teardownPersistentCapture()
         activeProjection = null
         _isScreenShareActive.value = false
-        mediaProjection?.stop()
+        runCatching { mediaProjection?.stop() }
         mediaProjection = null
         super.onDestroy()
     }
 
     private fun stopProjectionAndSelf() {
+        teardownPersistentCapture()
         activeProjection = null
         _isScreenShareActive.value = false
-        mediaProjection?.stop()
+        runCatching { mediaProjection?.stop() }
         mediaProjection = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -123,7 +129,7 @@ class EclipseLiveScreenService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Eclipse AI Live")
-            .setContentText("Screen share active for Uranium visual analysis")
+            .setContentText("Screen share active for visual analysis")
             .setOngoing(true)
             .build()
     }
@@ -132,6 +138,7 @@ class EclipseLiveScreenService : Service() {
         private const val TAG = "EclipseLiveScreenSvc"
         private const val CHANNEL_ID = "eclipse_live_screen"
         private const val NOTIFICATION_ID = 4409
+        private const val FRAME_REFRESH_THROTTLE_MS = 700L
         const val ACTION_START = "com.example.action.START_LIVE_SCREEN"
         const val ACTION_STOP = "com.example.action.STOP_LIVE_SCREEN"
         const val EXTRA_RESULT_CODE = "extra_result_code"
@@ -139,6 +146,23 @@ class EclipseLiveScreenService : Service() {
 
         @Volatile
         private var activeProjection: MediaProjection? = null
+
+        @Volatile
+        private var persistentDisplay: VirtualDisplay? = null
+
+        @Volatile
+        private var persistentReader: ImageReader? = null
+
+        @Volatile
+        private var lastCachedFrame: Bitmap? = null
+
+        @Volatile
+        private var lastFrameDecodedAtMs: Long = 0L
+
+        @Volatile
+        private var pendingFrameDeferred: CompletableDeferred<Bitmap?>? = null
+
+        private val captureLock = Any()
 
         private val _isScreenShareActive = MutableStateFlow(false)
         val isScreenShareActive: StateFlow<Boolean> = _isScreenShareActive.asStateFlow()
@@ -159,65 +183,131 @@ class EclipseLiveScreenService : Service() {
             context.startService(intent)
         }
 
-        suspend fun captureCurrentFrame(context: Context): Bitmap? = withContext(Dispatchers.Main) {
-            val projection = activeProjection ?: return@withContext null
+        private fun setupPersistentCapture(
+            context: Context,
+            projection: MediaProjection,
+            handler: Handler
+        ) {
             val metrics = context.resources.displayMetrics
             val width = (metrics.widthPixels / 2).coerceIn(360, 720)
             val height = (metrics.heightPixels / 2).coerceIn(640, 1280)
             val density = metrics.densityDpi.coerceAtLeast(160)
 
-            var reader: ImageReader? = null
-            var display: VirtualDisplay? = null
-            try {
-                reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-                val deferred = CompletableDeferred<Bitmap?>()
+            synchronized(captureLock) {
+                teardownPersistentCaptureLocked()
+                val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
                 reader.setOnImageAvailableListener({ r ->
-                    if (deferred.isCompleted) return@setOnImageAvailableListener
                     val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                     try {
-                        val plane = image.planes.firstOrNull()
-                        if (plane == null) {
-                            deferred.complete(null)
-                        } else {
-                            val pixelStride = plane.pixelStride
-                            val rowStride = plane.rowStride
-                            val rowPadding = rowStride - pixelStride * width
-                            val rawBitmap = Bitmap.createBitmap(
-                                width + rowPadding / pixelStride,
-                                height,
-                                Bitmap.Config.ARGB_8888
-                            )
-                            rawBitmap.copyPixelsFromBuffer(plane.buffer)
-                            val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, width, height)
-                            if (rawBitmap !== cropped) rawBitmap.recycle()
-                            deferred.complete(cropped)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val waiter = pendingFrameDeferred
+                        val shouldDecode = waiter != null ||
+                            lastCachedFrame == null ||
+                            (now - lastFrameDecodedAtMs) >= FRAME_REFRESH_THROTTLE_MS
+                        if (!shouldDecode) return@setOnImageAvailableListener
+
+                        val plane = image.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                        val pixelStride = plane.pixelStride
+                        val rowStride = plane.rowStride
+                        val rowPadding = (rowStride - pixelStride * width).coerceAtLeast(0)
+                        val rawBitmap = Bitmap.createBitmap(
+                            width + rowPadding / pixelStride,
+                            height,
+                            Bitmap.Config.ARGB_8888
+                        )
+                        rawBitmap.copyPixelsFromBuffer(plane.buffer)
+                        val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, width, height)
+                        if (rawBitmap !== cropped) rawBitmap.recycle()
+
+                        synchronized(captureLock) {
+                            val previous = lastCachedFrame
+                            lastCachedFrame = cropped
+                            lastFrameDecodedAtMs = now
+                            if (previous != null && previous !== cropped && !previous.isRecycled) {
+                                previous.recycle()
+                            }
+                            val activeWaiter = pendingFrameDeferred
+                            if (activeWaiter != null && !activeWaiter.isCompleted) {
+                                pendingFrameDeferred = null
+                                val copy = cropped.config?.let { cfg -> cropped.copy(cfg, false) } ?: cropped
+                                activeWaiter.complete(copy)
+                            }
                         }
                     } catch (e: Exception) {
-                        Log.w(TAG, "Failed decoding projected frame", e)
-                        deferred.complete(null)
+                        Log.w(TAG, "Failed decoding persistent projected frame", e)
+                        val activeWaiter = pendingFrameDeferred
+                        if (activeWaiter != null && !activeWaiter.isCompleted) {
+                            pendingFrameDeferred = null
+                            activeWaiter.complete(null)
+                        }
                     } finally {
                         image.close()
                     }
-                }, Handler(Looper.getMainLooper()))
+                }, handler)
 
-                display = projection.createVirtualDisplay(
-                    "EclipseLiveCapture",
+                persistentReader = reader
+                persistentDisplay = projection.createVirtualDisplay(
+                    "EclipseLivePersistentCapture",
                     width,
                     height,
                     density,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                     reader.surface,
                     null,
-                    null
+                    handler
                 )
-                withTimeoutOrNull(2500L) { deferred.await() }
-            } catch (e: Exception) {
-                Log.w(TAG, "Screen frame capture failed", e)
-                null
-            } finally {
-                display?.release()
-                reader?.close()
             }
+        }
+
+        private fun teardownPersistentCapture() {
+            synchronized(captureLock) {
+                teardownPersistentCaptureLocked()
+            }
+        }
+
+        private fun teardownPersistentCaptureLocked() {
+            pendingFrameDeferred?.let {
+                if (!it.isCompleted) it.complete(null)
+            }
+            pendingFrameDeferred = null
+            runCatching { persistentDisplay?.release() }
+            persistentDisplay = null
+            runCatching { persistentReader?.close() }
+            persistentReader = null
+            val cached = lastCachedFrame
+            lastCachedFrame = null
+            lastFrameDecodedAtMs = 0L
+            if (cached != null && !cached.isRecycled) {
+                cached.recycle()
+            }
+        }
+
+        suspend fun captureCurrentFrame(context: Context): Bitmap? = withContext(Dispatchers.Main) {
+            val projection = activeProjection ?: return@withContext null
+            if (persistentDisplay == null || persistentReader == null) {
+                setupPersistentCapture(context.applicationContext, projection, Handler(Looper.getMainLooper()))
+            }
+
+            val waiter = CompletableDeferred<Bitmap?>()
+            synchronized(captureLock) {
+                pendingFrameDeferred = waiter
+            }
+
+            val fresh = withTimeoutOrNull(700L) { waiter.await() }
+            if (fresh != null && !fresh.isRecycled) {
+                return@withContext fresh
+            }
+
+            synchronized(captureLock) {
+                if (pendingFrameDeferred === waiter) {
+                    pendingFrameDeferred = null
+                }
+                val cached = lastCachedFrame
+                if (cached != null && !cached.isRecycled) {
+                    return@withContext cached.config?.let { cfg -> cached.copy(cfg, false) } ?: cached
+                }
+            }
+            null
         }
     }
 }

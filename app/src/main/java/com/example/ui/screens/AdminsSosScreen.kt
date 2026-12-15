@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sos
@@ -87,6 +88,8 @@ fun AdminsSosScreen(
     onAcknowledgeAlert: (EmergencyAlert) -> Unit,
     onRequireGoogleSignIn: () -> Unit = {},
     isPremium: Boolean = false,
+    isPremiumLiteOrFull: Boolean = isPremium,
+    onOpenLostDeviceFinder: () -> Unit = {},
     onOpenStudio: () -> Unit = {},
     onSignOut: () -> Unit,
     extraBottomPadding: Dp = 24.dp,
@@ -204,6 +207,51 @@ fun AdminsSosScreen(
                     }
                     TextButton(onClick = onOpenStudio) {
                         Text(if (isPremium) "Customize" else "Open", color = OrchidGlow)
+                    }
+                }
+            }
+        }
+
+        // Locate Lost Admin & Host Device Card
+        item {
+            GlassCard(
+                highlighted = isPremiumLiteOrFull,
+                accentColor = CyanTelemetry,
+                onClick = onOpenLostDeviceFinder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admins_locate_device_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "Locate Lost Admin & Host Device",
+                            tint = CyanTelemetry
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Locate Lost Admin & Host Device",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = InkPrimary
+                            )
+                            Text(
+                                text = "Track live GPS, Ring loudly, Lock remotely via Device Admin, or enable Lost Mode.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = onOpenLostDeviceFinder,
+                        modifier = Modifier.testTag("admins_locate_device_button")
+                    ) {
+                        Text(if (isPremiumLiteOrFull) "Open Find" else "Lite+", color = CyanTelemetry)
                     }
                 }
             }

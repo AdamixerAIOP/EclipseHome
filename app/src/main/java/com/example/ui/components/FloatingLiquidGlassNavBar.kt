@@ -148,7 +148,7 @@ fun FloatingLiquidGlassNavBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 5.dp, vertical = 5.dp)
+                .padding(horizontal = 4.dp, vertical = 5.dp)
         ) {
             val slotWidth = maxWidth / items.size
             val lensOffset by animateDpAsState(
@@ -298,7 +298,7 @@ fun FloatingLiquidGlassNavBar(
                             text = item.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 11.sp
+                                fontSize = 10.sp
                             ),
                             color = tintColor,
                             maxLines = 1,

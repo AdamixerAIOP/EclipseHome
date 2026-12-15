@@ -8,8 +8,10 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 
 @Serializable
 data class SynthNote(
@@ -38,7 +40,7 @@ object UraniumAudioSynth {
         composition: UraniumMusicComposition,
         fileId: String
     ): File {
-        val safeBpm = composition.bpm.coerceIn(55, 190)
+        val safeBpm = composition.bpm.coerceIn(60, 180)
         val beatSec = 60.0 / safeBpm
         val notes = if (composition.notes.isNotEmpty()) {
             composition.notes.take(64)
@@ -46,51 +48,106 @@ object UraniumAudioSynth {
             defaultArpeggioNotes()
         }
 
-        val totalSeconds = notes.sumOf { it.beats.coerceIn(0.2, 4.0) * beatSec }.coerceIn(4.0, 32.0)
+        val totalSeconds = notes.sumOf { it.beats.coerceIn(0.25, 4.0) * beatSec }.coerceIn(8.0, 32.0)
         val totalSamples = (totalSeconds * SAMPLE_RATE).toInt()
         val mix = DoubleArray(totalSamples)
 
+        // Subtle rhythmic pulse (kick + crisp off-beat hi-hat) aligned to BPM
+        val beatSamples = (beatSec * SAMPLE_RATE).toInt().coerceAtLeast(1)
+        var beatCursor = 0
+        var beatNumber = 0
+        while (beatCursor < totalSamples) {
+            val isDownbeat = beatNumber % 2 == 0
+            if (isDownbeat) {
+                val kickLen = minOf((0.18 * SAMPLE_RATE).toInt(), totalSamples - beatCursor)
+                for (i in 0 until kickLen) {
+                    val t = i.toDouble() / SAMPLE_RATE
+                    val freq = 48.0 + 95.0 * exp(-28.0 * t)
+                    val kickEnv = exp(-14.0 * t)
+                    mix[beatCursor + i] += sin(2.0 * PI * freq * t) * kickEnv * 0.28
+                }
+            }
+            val hatOffset = beatCursor + (beatSamples / 2)
+            if (hatOffset < totalSamples) {
+                val hatLen = minOf((0.045 * SAMPLE_RATE).toInt(), totalSamples - hatOffset)
+                var noiseSeed = (beatNumber + 1) * 1103515245
+                for (i in 0 until hatLen) {
+                    noiseSeed = noiseSeed * 1664525 + 1013904223
+                    val white = ((noiseSeed ushr 16) and 0x7FFF) / 16384.0 - 1.0
+                    val hatEnv = exp(-75.0 * (i.toDouble() / SAMPLE_RATE))
+                    mix[hatOffset + i] += white * hatEnv * 0.08
+                }
+            }
+            beatCursor += beatSamples
+            beatNumber++
+        }
+
+        // Polyphonic synthesis across pads, basslines, and detuned leads
         var cursorSamples = 0
-        for (note in notes) {
-            if (cursorSamples >= totalSamples) break
-            val noteDurationSec = note.beats.coerceIn(0.2, 4.0) * beatSec
+        var noteIndex = 0
+        while (cursorSamples < totalSamples) {
+            val note = notes[noteIndex % notes.size]
+            val noteDurationSec = note.beats.coerceIn(0.25, 4.0) * beatSec
             val noteSamples = (noteDurationSec * SAMPLE_RATE).toInt().coerceAtLeast(1)
             val freq = note.freqHz.coerceIn(55.0, 1760.0)
-            val isPad = note.voice.equals("pad", ignoreCase = true) || note.voice.equals("bass", ignoreCase = true)
+            val isBass = note.voice.equals("bass", ignoreCase = true)
+            val isPad = note.voice.equals("pad", ignoreCase = true)
 
             for (i in 0 until noteSamples) {
                 val idx = cursorSamples + i
                 if (idx >= totalSamples) break
                 val t = i.toDouble() / SAMPLE_RATE
                 val progress = i.toDouble() / noteSamples
-                val attack = (t / 0.025).coerceAtMost(1.0)
-                val decay = if (isPad) {
-                    (1.0 - progress * 0.45)
-                } else {
-                    exp(-3.4 * progress)
+                val attack = (t / if (isPad) 0.06 else 0.015).coerceAtMost(1.0)
+                val decay = when {
+                    isPad -> (1.0 - progress * 0.35)
+                    isBass -> exp(-2.2 * progress)
+                    else -> exp(-3.0 * progress)
                 }
                 val env = attack * decay
 
-                val fundamental = sin(2.0 * PI * freq * t)
-                val harmonic2 = 0.35 * sin(2.0 * PI * (freq * 2.0) * t)
-                val harmonic3 = if (isPad) 0.15 * sin(2.0 * PI * (freq * 1.5) * t) else 0.18 * sin(2.0 * PI * (freq * 3.0) * t)
-                val sub = if (note.voice.equals("bass", ignoreCase = true)) {
-                    0.45 * sin(2.0 * PI * (freq * 0.5) * t)
-                } else {
-                    0.18 * sin(2.0 * PI * (freq * 0.5) * t)
+                val voiceSignal = when {
+                    isBass -> {
+                        val sub = sin(2.0 * PI * (freq * 0.5) * t)
+                        val warm = 0.55 * sin(2.0 * PI * freq * t)
+                        val punch = 0.2 * sin(2.0 * PI * (freq * 2.0) * t) * exp(-10.0 * t)
+                        (sub + warm + punch) * 0.42
+                    }
+                    isPad -> {
+                        val root = sin(2.0 * PI * freq * t)
+                        val third = 0.45 * sin(2.0 * PI * (freq * 1.25) * t)
+                        val fifth = 0.42 * sin(2.0 * PI * (freq * 1.5) * t)
+                        val shimmer = 0.25 * sin(2.0 * PI * (freq * 1.004) * t)
+                        (root + third + fifth + shimmer) * 0.28
+                    }
+                    else -> {
+                        val lead1 = sin(2.0 * PI * freq * t)
+                        val leadDetune = 0.6 * sin(2.0 * PI * (freq * 1.0035) * t)
+                        val bellOver = 0.32 * sin(2.0 * PI * (freq * 2.0) * t)
+                        val sparkle = 0.14 * sin(2.0 * PI * (freq * 3.0) * t)
+                        (lead1 + leadDetune + bellOver + sparkle) * 0.32
+                    }
                 }
-                mix[idx] += (fundamental + harmonic2 + harmonic3 + sub) * env * 0.34
+                mix[idx] += voiceSignal * env
             }
             cursorSamples += noteSamples
+            noteIndex++
         }
 
-        // Normalize softly to prevent clipping
-        val peak = mix.maxOfOrNull { kotlin.math.abs(it) }?.coerceAtLeast(0.001) ?: 1.0
-        val scale = if (peak > 0.92) 0.92 / peak else 1.0
+        // Gentle slapback echo for spaciousness
+        val delaySamples = (beatSec * 0.75 * SAMPLE_RATE).toInt().coerceIn(2205, SAMPLE_RATE)
+        for (i in delaySamples until totalSamples) {
+            mix[i] += mix[i - delaySamples] * 0.22
+        }
+
+        // Warm soft-clip + normalization
+        val peak = mix.maxOfOrNull { abs(it) }?.coerceAtLeast(0.001) ?: 1.0
+        val scale = if (peak > 0.90) 0.90 / peak else 1.0
         val pcmBytes = ByteArray(totalSamples * 2)
         val bb = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
         for (sample in mix) {
-            val s = (sample * scale * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            val shaped = tanh(sample * scale * 1.15)
+            val s = (shaped * 32000.0).toInt().coerceIn(-32767, 32767).toShort()
             bb.putShort(s)
         }
 
@@ -108,13 +165,13 @@ object UraniumAudioSynth {
             putInt(totalDataLen)
             put("WAVE".toByteArray(Charsets.US_ASCII))
             put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16) // PCM chunk size
-            putShort(1) // PCM format
-            putShort(1) // mono
+            putInt(16)
+            putShort(1)
+            putShort(1)
             putInt(SAMPLE_RATE)
             putInt(byteRate)
-            putShort(2) // block align
-            putShort(16) // bits per sample
+            putShort(2)
+            putShort(16)
             put("data".toByteArray(Charsets.US_ASCII))
             putInt(pcmData.size)
         }.array()
@@ -148,14 +205,21 @@ object UraniumAudioSynth {
 class WavPreviewPlayer {
     private var mediaPlayer: MediaPlayer? = null
     private var currentPath: String? = null
+    private var cachedDurationMs: Int = 0
 
     fun togglePlay(
         filePath: String,
         onStateChanged: (playing: Boolean, activePath: String?) -> Unit
     ) {
-        if (currentPath == filePath && mediaPlayer?.isPlaying == true) {
-            mediaPlayer?.pause()
-            onStateChanged(false, filePath)
+        if (currentPath == filePath && mediaPlayer != null) {
+            val mp = mediaPlayer!!
+            if (mp.isPlaying) {
+                mp.pause()
+                onStateChanged(false, filePath)
+            } else {
+                mp.start()
+                onStateChanged(true, filePath)
+            }
             return
         }
         stop()
@@ -163,9 +227,10 @@ class WavPreviewPlayer {
             val mp = MediaPlayer().apply {
                 setDataSource(filePath)
                 prepare()
+                cachedDurationMs = duration.coerceAtLeast(1)
                 setOnCompletionListener {
-                    currentPath = null
-                    onStateChanged(false, null)
+                    runCatching { seekTo(0) }
+                    onStateChanged(false, filePath)
                 }
                 start()
             }
@@ -178,6 +243,22 @@ class WavPreviewPlayer {
         }
     }
 
+    fun seekTo(filePath: String, positionMs: Int) {
+        if (currentPath == filePath) {
+            mediaPlayer?.runCatching {
+                seekTo(positionMs.coerceIn(0, cachedDurationMs.coerceAtLeast(1)))
+            }
+        }
+    }
+
+    fun currentPositionMs(): Int = mediaPlayer?.runCatching { currentPosition }?.getOrDefault(0) ?: 0
+
+    fun durationMs(): Int = cachedDurationMs
+
+    fun isPlaying(): Boolean = mediaPlayer?.runCatching { isPlaying }?.getOrDefault(false) ?: false
+
+    fun activeFilePath(): String? = currentPath
+
     fun stop() {
         mediaPlayer?.runCatching {
             if (isPlaying) stop()
@@ -185,5 +266,6 @@ class WavPreviewPlayer {
         }
         mediaPlayer = null
         currentPath = null
+        cachedDurationMs = 0
     }
 }

@@ -52,13 +52,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.LauncherIconManager
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.CrimsonSosDeep
 import com.example.ui.theme.EclipseTheme
+import com.example.ui.theme.ObsidianMidnight
 import com.example.ui.theme.WhitePure
 
 @Composable
@@ -333,31 +336,15 @@ fun EclipseBadgeOrb(
                 .border(2.dp, palette.glow.copy(alpha = 0.85f), CircleShape)
         )
     } else {
-        Box(
+        Image(
+            painter = painterResource(id = R.drawable.eclipse_home_emblem),
+            contentDescription = "EclipseHome Solar Obsidian Logo",
+            contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(palette.primaryDeep, palette.primary, palette.accent)
-                    )
-                )
-                .border(2.dp, WhitePure.copy(alpha = 0.9f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(size * 0.46f)
-                    .clip(CircleShape)
-                    .background(WhitePure.copy(alpha = 0.92f))
-            )
-            Box(
-                modifier = Modifier
-                    .size(size * 0.34f)
-                    .offset(x = size * 0.10f, y = -size * 0.08f)
-                    .clip(CircleShape)
-                    .background(palette.primary.copy(alpha = 0.85f))
-            )
-        }
+                .background(ObsidianMidnight)
+                .border(1.75.dp, palette.glow.copy(alpha = 0.78f), CircleShape)
+        )
     }
 }

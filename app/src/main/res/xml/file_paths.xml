@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="uranium_videos" path="uranium_videos/" />
+    <cache-path name="uranium_audio" path="uranium_audio/" />
+    <cache-path name="uranium_images" path="uranium_images/" />
+</paths>

@@ -151,11 +151,20 @@ interface OfflineCacheDao {
     @Query("SELECT * FROM cached_ai_threads WHERE userId = :userId ORDER BY updatedAtMillis DESC")
     fun observeAiThreads(userId: String): Flow<List<CachedAiThreadEntity>>
 
+    @Query("SELECT * FROM cached_ai_threads WHERE id = :threadId AND userId = :userId LIMIT 1")
+    suspend fun getAiThreadById(threadId: String, userId: String): CachedAiThreadEntity?
+
+    @Query("SELECT * FROM cached_ai_threads WHERE userId = :userId ORDER BY updatedAtMillis DESC LIMIT 1")
+    suspend fun getLatestAiThread(userId: String): CachedAiThreadEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAiThread(item: CachedAiThreadEntity)
 
     @Query("DELETE FROM cached_ai_threads WHERE id = :threadId AND userId = :userId")
     suspend fun deleteAiThread(threadId: String, userId: String)
+
+    @Query("DELETE FROM cached_ai_threads WHERE userId = :userId AND id NOT IN (SELECT id FROM cached_ai_threads WHERE userId = :userId ORDER BY updatedAtMillis DESC LIMIT :keepCount)")
+    suspend fun trimAiThreads(userId: String, keepCount: Int)
 
     @Query("SELECT * FROM cached_activity_logs WHERE userId = :userId ORDER BY createdAtMillis DESC LIMIT 100")
     fun observeActivityLogs(userId: String): Flow<List<CachedActivityLogEntity>>
@@ -165,4 +174,7 @@ interface OfflineCacheDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertActivityLogs(items: List<CachedActivityLogEntity>)
+
+    @Query("DELETE FROM cached_activity_logs WHERE userId = :userId AND id NOT IN (SELECT id FROM cached_activity_logs WHERE userId = :userId ORDER BY createdAtMillis DESC LIMIT :keepCount)")
+    suspend fun trimActivityLogs(userId: String, keepCount: Int)
 }

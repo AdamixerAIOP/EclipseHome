@@ -6,20 +6,27 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.CapturedLocation
 import com.example.core.ConnectivityObserver
 import com.example.core.LanDeviceClient
+import com.example.data.ai.SmartHomeAiAssistant
 import com.example.data.local.CacheMetaEntity
 import com.example.data.model.AdminContact
 import com.example.data.model.AdminInvitation
 import com.example.data.model.AutomationRule
 import com.example.data.model.DeliveryChannel
 import com.example.data.model.DeviceType
+import com.example.data.model.EclipseTier
+import com.example.data.model.EcosystemDeviceTemplate
 import com.example.data.model.EmergencyAlert
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
 import com.example.data.model.Household
 import com.example.data.model.InvitationStatus
+import com.example.data.model.LostDeviceCommand
+import com.example.data.model.LostDeviceRecord
 import com.example.data.model.RuleOperator
 import com.example.data.model.SmartDevice
+import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UiState
+import com.example.data.model.WalletUiState
 import com.example.data.remote.InviteAdminOutcome
 import com.example.data.remote.SmartHomeRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -160,6 +167,14 @@ class SmartHomeViewModel(
                 .catch { emit(unwrapFirestoreError("alerts", it)) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val lostDevices: StateFlow<List<LostDeviceRecord>> = activeHouseholdId
+        .flatMapLatest { hId ->
+            if (hId.isNullOrBlank() || isDeviceOnlyMode) flowOf(emptyList())
+            else repository.observeLostDevices(hId, currentUserId)
+                .catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     // Resolved lists (live when online & loaded, cached Room fallback when offline/loading)
     val effectiveDevices: StateFlow<List<SmartDevice>> =
@@ -351,6 +366,29 @@ class SmartHomeViewModel(
         }
     }
 
+    fun setDeviceFavorite(device: SmartDevice, favorite: Boolean) {
+        val hId = currentHousehold()?.id ?: return
+        val nextTools = device.parsedTools.toMutableMap().apply {
+            this["favorite"] = favorite.toString()
+        }
+        viewModelScope.launch {
+            val res = repository.updateDeviceState(
+                householdId = hId,
+                device = device,
+                powerOn = device.powerOn,
+                numericValue = device.numericValue,
+                updatedTools = nextTools
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = {
+                    if (favorite) "${device.name} pinned to Favorites"
+                    else "${device.name} removed from Favorites"
+                },
+                onFailure = { it.localizedMessage ?: "Could not update favorite" }
+            )
+        }
+    }
+
     fun testDeviceLan(device: SmartDevice) {
         if (!device.isIpLinked) return
         viewModelScope.launch {
@@ -385,6 +423,9 @@ class SmartHomeViewModel(
     private val _upgradePromptEvent = MutableStateFlow<String?>(null)
     val upgradePromptEvent: StateFlow<String?> = _upgradePromptEvent.asStateFlow()
 
+    private val _isGeneratingCustomFunction = MutableStateFlow(false)
+    val isGeneratingCustomFunction: StateFlow<Boolean> = _isGeneratingCustomFunction.asStateFlow()
+
     fun clearUpgradePromptEvent() {
         _upgradePromptEvent.value = null
     }
@@ -398,17 +439,30 @@ class SmartHomeViewModel(
         ipAddress: String = "",
         ipPort: Int = 80,
         ensureSensorEntry: Boolean = false,
-        isPremium: Boolean = false
+        isPremium: Boolean = false,
+        walletState: WalletUiState? = null
     ) {
         val household = currentHousehold() ?: return
-        if (!isPremium) {
-            if (effectiveDevices.value.size >= com.example.data.model.EclipsePlanLimits.FREE_MAX_DEVICES) {
-                val msg = "Free plan limit reached (up to ${com.example.data.model.EclipsePlanLimits.FREE_MAX_DEVICES} devices). Upgrade to EclipseHome Premium for unlimited devices."
+        val effectiveTier = walletState?.tier ?: if (isPremium) EclipseTier.PREMIUM_FULL else EclipseTier.FREE
+        val deviceCap = when (effectiveTier) {
+            EclipseTier.FREE -> com.example.data.model.EclipsePlanLimits.FREE_MAX_DEVICES
+            EclipseTier.PREMIUM_LITE -> com.example.data.model.EclipsePlanLimits.LITE_MAX_DEVICES
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+        val sensorCap = when (effectiveTier) {
+            EclipseTier.FREE -> com.example.data.model.EclipsePlanLimits.FREE_MAX_SENSORS
+            EclipseTier.PREMIUM_LITE -> com.example.data.model.EclipsePlanLimits.LITE_MAX_SENSORS
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+        if (effectiveTier != EclipseTier.PREMIUM_FULL) {
+            val tierLabel = if (effectiveTier == EclipseTier.PREMIUM_LITE) "Premium-Lite" else "Free"
+            if (effectiveDevices.value.size >= deviceCap) {
+                val msg = "$tierLabel plan limit reached (up to $deviceCap devices). Upgrade to EclipseHome Premium for unlimited devices."
                 _feedbackMessage.value = msg
                 _upgradePromptEvent.value = msg
                 return
             }
-            if (effectiveSensors.value.size >= com.example.data.model.EclipsePlanLimits.FREE_MAX_SENSORS &&
+            if (effectiveSensors.value.size >= sensorCap &&
                 (ensureSensorEntry || type in listOf(
                     DeviceType.AIR_CONDITIONER,
                     DeviceType.THERMOSTAT,
@@ -418,7 +472,7 @@ class SmartHomeViewModel(
                     DeviceType.SENSOR_HUB
                 ))
             ) {
-                val msg = "Free plan limit reached (up to ${com.example.data.model.EclipsePlanLimits.FREE_MAX_SENSORS} sensors). Upgrade to EclipseHome Premium for unlimited sensors."
+                val msg = "$tierLabel plan limit reached (up to $sensorCap sensors). Upgrade to EclipseHome Premium for unlimited sensors."
                 _feedbackMessage.value = msg
                 _upgradePromptEvent.value = msg
                 return
@@ -527,6 +581,84 @@ class SmartHomeViewModel(
         }
     }
 
+    fun generateCustomDeviceFunctionWithUranium(
+        device: SmartDevice,
+        goalPrompt: String,
+        assistant: SmartHomeAiAssistant,
+        isPremium: Boolean
+    ) {
+        if (!isPremium) {
+            val msg = "Custom device functions via Eclipse AI 5 Uranium require EclipseHome Premium."
+            _feedbackMessage.value = msg
+            _upgradePromptEvent.value = msg
+            return
+        }
+        val cleanGoal = goalPrompt.trim()
+        if (cleanGoal.isEmpty()) {
+            _feedbackMessage.value = "Describe the custom function for ${device.name} first."
+            return
+        }
+        val hId = currentHousehold()?.id ?: return
+        if (_isGeneratingCustomFunction.value) return
+        viewModelScope.launch {
+            _isGeneratingCustomFunction.value = true
+            try {
+                val res = assistant.synthesizeCustomDeviceFunction(device, cleanGoal)
+                res.fold(
+                    onSuccess = { fn ->
+                        val next = (device.parsedCustomFunctions + fn).takeLast(12)
+                        val saveRes = repository.updateDeviceCustomFunctions(hId, device, next)
+                        _feedbackMessage.value = saveRes.fold(
+                            onSuccess = { "Added '${fn.name}' to ${device.name} with Eclipse AI 5 Uranium" },
+                            onFailure = { it.localizedMessage ?: "Failed to save Uranium custom function" }
+                        )
+                    },
+                    onFailure = { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Eclipse AI 5 Uranium could not generate function."
+                    }
+                )
+            } finally {
+                _isGeneratingCustomFunction.value = false
+            }
+        }
+    }
+
+    fun importDevicesFromEcosystem(
+        ecosystem: TrustedEcosystem,
+        templates: List<EcosystemDeviceTemplate>,
+        isPremium: Boolean,
+        isInstalled: Boolean = true,
+        isLinked: Boolean = true
+    ) {
+        if (!isPremium) {
+            val msg = "Importing devices from ${ecosystem.displayName} requires EclipseHome Premium."
+            _feedbackMessage.value = msg
+            _upgradePromptEvent.value = msg
+            return
+        }
+        if (!isInstalled) {
+            _feedbackMessage.value = "${ecosystem.displayName} is not installed on this device. Install it first to import devices."
+            return
+        }
+        if (!isLinked) {
+            _feedbackMessage.value = "Link ${ecosystem.displayName} first before importing its devices."
+            return
+        }
+        val household = currentHousehold() ?: return
+        if (templates.isEmpty()) return
+        viewModelScope.launch {
+            val res = repository.importEcosystemDevices(
+                householdId = household.id,
+                memberUids = household.memberUids,
+                templates = templates
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = { count -> "Imported $count device(s) from ${ecosystem.displayName}!" },
+                onFailure = { it.localizedMessage ?: "Failed to import devices from ${ecosystem.displayName}" }
+            )
+        }
+    }
+
     fun removeDevice(device: SmartDevice) {
         val hId = currentHousehold()?.id ?: return
         viewModelScope.launch {
@@ -538,14 +670,21 @@ class SmartHomeViewModel(
         }
     }
 
-    fun addDevice(name: String, room: String, type: DeviceType, isPremium: Boolean = false) {
+    fun addDevice(
+        name: String,
+        room: String,
+        type: DeviceType,
+        isPremium: Boolean = false,
+        walletState: WalletUiState? = null
+    ) {
         linkBluetoothOrManualDevice(
             name = name,
             room = room,
             type = type,
             bluetoothAddress = "",
             connectionKind = "MANUAL",
-            isPremium = isPremium
+            isPremium = isPremium,
+            walletState = walletState
         )
     }
 
@@ -553,9 +692,23 @@ class SmartHomeViewModel(
         name: String,
         subtitle: String,
         actionsSummary: String,
-        actionSpecs: List<com.example.data.model.RoutineActionSpec>
+        actionSpecs: List<com.example.data.model.RoutineActionSpec>,
+        walletState: WalletUiState? = null
     ) {
         val household = currentHousehold() ?: return
+        val effectiveTier = walletState?.tier ?: EclipseTier.FREE
+        val routineCap = when (effectiveTier) {
+            EclipseTier.FREE -> com.example.data.model.EclipsePlanLimits.FREE_MAX_ROUTINES
+            EclipseTier.PREMIUM_LITE -> com.example.data.model.EclipsePlanLimits.LITE_MAX_ROUTINES
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+        if (effectiveTier != EclipseTier.PREMIUM_FULL && effectiveRoutines.value.size >= routineCap) {
+            val tierLabel = if (effectiveTier == EclipseTier.PREMIUM_LITE) "Premium-Lite" else "Free"
+            val msg = "$tierLabel plan limit reached (up to $routineCap routines). Upgrade to Full Premium for unlimited routines."
+            _feedbackMessage.value = msg
+            _upgradePromptEvent.value = msg
+            return
+        }
         viewModelScope.launch {
             val res = repository.createRoutine(
                 householdId = household.id,
@@ -620,9 +773,23 @@ class SmartHomeViewModel(
         threshold: Double,
         device: SmartDevice,
         targetPowerOn: Boolean,
-        targetValue: Long
+        targetValue: Long,
+        walletState: WalletUiState? = null
     ) {
         val household = currentHousehold() ?: return
+        val effectiveTier = walletState?.tier ?: EclipseTier.FREE
+        val ruleCap = when (effectiveTier) {
+            EclipseTier.FREE -> com.example.data.model.EclipsePlanLimits.FREE_MAX_RULES
+            EclipseTier.PREMIUM_LITE -> com.example.data.model.EclipsePlanLimits.LITE_MAX_RULES
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+        if (effectiveTier != EclipseTier.PREMIUM_FULL && effectiveRules.value.size >= ruleCap) {
+            val tierLabel = if (effectiveTier == EclipseTier.PREMIUM_LITE) "Premium-Lite" else "Free"
+            val msg = "$tierLabel plan limit reached (up to $ruleCap automation rules). Upgrade to Full Premium for unlimited rules."
+            _feedbackMessage.value = msg
+            _upgradePromptEvent.value = msg
+            return
+        }
         viewModelScope.launch {
             val res = repository.createAutomationRule(
                 householdId = household.id,
@@ -725,15 +892,23 @@ class SmartHomeViewModel(
         email: String,
         phone: String,
         roleLabel: String,
-        isPremium: Boolean = false
+        isPremium: Boolean = false,
+        walletState: WalletUiState? = null
     ) {
         val household = currentHousehold() ?: return
         if (isDeviceOnlyMode) {
             _feedbackMessage.value = "Sign in with Google to verify and invite an admin."
             return
         }
-        if (!isPremium && effectiveAdmins.value.size >= com.example.data.model.EclipsePlanLimits.FREE_MAX_ADMINS) {
-            val msg = "Free plan limit reached (up to ${com.example.data.model.EclipsePlanLimits.FREE_MAX_ADMINS} admins). Upgrade to EclipseHome Premium for unlimited admins."
+        val effectiveTier = walletState?.tier ?: if (isPremium) EclipseTier.PREMIUM_FULL else EclipseTier.FREE
+        val adminCap = when (effectiveTier) {
+            EclipseTier.FREE -> com.example.data.model.EclipsePlanLimits.FREE_MAX_ADMINS
+            EclipseTier.PREMIUM_LITE -> com.example.data.model.EclipsePlanLimits.LITE_MAX_ADMINS
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
+        }
+        if (effectiveTier != EclipseTier.PREMIUM_FULL && effectiveAdmins.value.size >= adminCap) {
+            val tierLabel = if (effectiveTier == EclipseTier.PREMIUM_LITE) "Premium-Lite" else "Free"
+            val msg = "$tierLabel plan limit reached (up to $adminCap admins). Upgrade to EclipseHome Premium for unlimited admins."
             _feedbackMessage.value = msg
             _upgradePromptEvent.value = msg
             return
@@ -850,6 +1025,86 @@ class SmartHomeViewModel(
         val livePhones = effectiveAdmins.value.map { it.phone }.filter { it.isNotBlank() }
         if (livePhones.isNotEmpty()) return livePhones.distinct()
         return repository.getCachedAdminPhonesOnce(currentUserId).distinct()
+    }
+
+    fun upsertLostDeviceState(
+        deviceId: String,
+        deviceName: String,
+        isHostDevice: Boolean,
+        location: CapturedLocation?,
+        batteryPercent: Int,
+        deviceAdminEnabled: Boolean,
+        lostModeActive: Boolean,
+        lostMessage: String,
+        ringing: Boolean
+    ) {
+        val household = currentHousehold() ?: return
+        if (isDeviceOnlyMode) {
+            _feedbackMessage.value = "Sign in with Google to enable remote Find & Locate."
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.upsertLostDeviceState(
+                household = household,
+                deviceId = deviceId,
+                deviceName = deviceName,
+                ownerEmail = currentUserEmail,
+                isHostDevice = isHostDevice,
+                latitude = location?.latitude ?: 0.0,
+                longitude = location?.longitude ?: 0.0,
+                accuracyMeters = location?.accuracyMeters ?: 0.0,
+                batteryPercent = batteryPercent,
+                deviceAdminEnabled = deviceAdminEnabled,
+                lostModeActive = lostModeActive,
+                lostMessage = lostMessage,
+                ringing = ringing
+            )
+            res.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Could not sync device location."
+            }
+        }
+    }
+
+    fun issueLostDeviceCommand(
+        device: LostDeviceRecord,
+        command: LostDeviceCommand,
+        lostMessage: String = ""
+    ) {
+        val hId = currentHousehold()?.id ?: return
+        if (isDeviceOnlyMode) return
+        viewModelScope.launch {
+            val res = repository.issueLostDeviceCommand(
+                householdId = hId,
+                deviceId = device.id,
+                command = command,
+                requestedByName = currentUserName.ifBlank { currentUserEmail.ifBlank { "Admin" } },
+                lostMessage = lostMessage
+            )
+            _feedbackMessage.value = res.fold(
+                onSuccess = {
+                    when (command) {
+                        LostDeviceCommand.RING -> "Ring signal sent to ${device.deviceName}"
+                        LostDeviceCommand.STOP_RING -> "Stopped ring on ${device.deviceName}"
+                        LostDeviceCommand.LOCK -> "Device Admin lock command sent to ${device.deviceName}"
+                        LostDeviceCommand.LOST_MODE -> "Lost Mode activated on ${device.deviceName}"
+                        LostDeviceCommand.PING -> "Location ping sent to ${device.deviceName}"
+                        LostDeviceCommand.NONE -> "Command cleared"
+                    }
+                },
+                onFailure = { it.localizedMessage ?: "Failed to send command to ${device.deviceName}" }
+            )
+        }
+    }
+
+    fun acknowledgeLostDeviceCommand(
+        deviceId: String,
+        ringing: Boolean? = null,
+        lostModeActive: Boolean? = null
+    ) {
+        val hId = currentHousehold()?.id ?: return
+        viewModelScope.launch {
+            repository.acknowledgeLostDeviceCommand(hId, deviceId, ringing, lostModeActive)
+        }
     }
 
     private fun <T> unwrapFirestoreError(label: String, error: Throwable): UiState<T> {

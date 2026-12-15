@@ -1,0 +1,927 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.ai.UraniumCreationMode
+import com.example.data.model.AiSkill
+import com.example.ui.theme.EclipseTheme
+import com.example.ui.theme.WhitePure
+
+data class UraniumModeRecommendation(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val category: String,
+    val prompt: String,
+    val colors: List<Color>,
+    val motif: Int,
+    val icon: ImageVector
+)
+
+fun uraniumModeIcon(mode: UraniumCreationMode?): ImageVector = when (mode) {
+    UraniumCreationMode.IMAGE_OR_LOGO -> Icons.Rounded.Image
+    UraniumCreationMode.MUSIC -> Icons.Rounded.MusicNote
+    UraniumCreationMode.AUTO_CHAT -> Icons.Rounded.LibraryAdd
+    UraniumCreationMode.DEEP_RESEARCH -> Icons.Rounded.Science
+    UraniumCreationMode.GUIDED_LEARNING -> Icons.AutoMirrored.Rounded.MenuBook
+    null -> Icons.Rounded.Tune
+}
+
+fun uraniumModeSheetTitle(mode: UraniumCreationMode): String = when (mode) {
+    UraniumCreationMode.IMAGE_OR_LOGO -> "Create Images"
+    UraniumCreationMode.MUSIC -> "Create Music"
+    UraniumCreationMode.AUTO_CHAT -> "Canvas"
+    UraniumCreationMode.DEEP_RESEARCH -> "Deep Research"
+    UraniumCreationMode.GUIDED_LEARNING -> "Guided Learning"
+}
+
+fun uraniumModeShortLabel(mode: UraniumCreationMode): String = when (mode) {
+    UraniumCreationMode.IMAGE_OR_LOGO -> "Images"
+    UraniumCreationMode.MUSIC -> "Music"
+    UraniumCreationMode.AUTO_CHAT -> "Canvas"
+    UraniumCreationMode.DEEP_RESEARCH -> "Deep Research"
+    UraniumCreationMode.GUIDED_LEARNING -> "Guided Learning"
+}
+
+fun uraniumModeSubtitle(mode: UraniumCreationMode, defaultSearchEngineName: String): String = when (mode) {
+    UraniumCreationMode.IMAGE_OR_LOGO -> "Generate & edit images via Nano Banana 2.1"
+    UraniumCreationMode.MUSIC -> "Compose playable WAV tracks with scrubber"
+    UraniumCreationMode.AUTO_CHAT -> "Interactive HTML previews, code & slide decks"
+    UraniumCreationMode.DEEP_RESEARCH -> "Detailed reports via $defaultSearchEngineName"
+    UraniumCreationMode.GUIDED_LEARNING -> "Step-by-step lessons & interactive quizzes"
+}
+
+fun uraniumComposerPlaceholder(
+    mode: UraniumCreationMode?,
+    defaultSearchEngineName: String
+): String = when (mode) {
+    UraniumCreationMode.IMAGE_OR_LOGO -> "Describe your image"
+    UraniumCreationMode.MUSIC -> "Describe your music track"
+    UraniumCreationMode.AUTO_CHAT -> "Code, write, or design in Canvas"
+    UraniumCreationMode.DEEP_RESEARCH -> "Research via $defaultSearchEngineName"
+    UraniumCreationMode.GUIDED_LEARNING -> "What do you want to learn?"
+    null -> "Try @ for devices or describe anything…"
+}
+
+private fun skillIcon(skill: AiSkill): ImageVector = when (skill) {
+    AiSkill.SMART_HOME_CONTROL -> Icons.Rounded.Home
+    AiSkill.CUSTOM_DEVICE_FUNCTIONS -> Icons.Rounded.AutoAwesome
+    AiSkill.VOICE_ACCESS_PHONE -> Icons.Rounded.AccessibilityNew
+    AiSkill.IMAGE_LOGO_GEN -> Icons.Rounded.Image
+    AiSkill.MUSIC_GEN -> Icons.Rounded.GraphicEq
+    AiSkill.DEEP_RESEARCH -> Icons.Rounded.Science
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UraniumComposerBottomSheet(
+    isUraniumSelected: Boolean,
+    creationMode: UraniumCreationMode?,
+    disabledSkills: Set<String>,
+    defaultSearchEngineName: String,
+    onPickPhotos: () -> Unit,
+    onLaunchCamera: () -> Unit,
+    onPickFiles: () -> Unit,
+    onSelectCreationMode: (UraniumCreationMode?) -> Unit,
+    onToggleSkill: (AiSkill, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = EclipseTheme.palette
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.sheetSurface,
+        contentColor = palette.inkPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        modifier = Modifier.testTag("uranium_composer_bottom_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top 3 Attachment Tiles (Photos, Camera, Files) matching Photo 1
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SheetMediaTile(
+                    label = "Photos",
+                    icon = Icons.Rounded.AddPhotoAlternate,
+                    onClick = {
+                        onDismiss()
+                        onPickPhotos()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("sheet_tile_photos")
+                )
+                SheetMediaTile(
+                    label = "Camera",
+                    icon = Icons.Rounded.PhotoCamera,
+                    onClick = {
+                        onDismiss()
+                        onLaunchCamera()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("sheet_tile_camera")
+                )
+                SheetMediaTile(
+                    label = "Files",
+                    icon = Icons.Rounded.AttachFile,
+                    onClick = {
+                        onDismiss()
+                        onPickFiles()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("sheet_tile_files")
+                )
+            }
+
+            if (isUraniumSelected) {
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Uranium Modes List WITHOUT checkmarks (Photo 1 layout)
+                val modes = listOf(
+                    UraniumCreationMode.IMAGE_OR_LOGO,
+                    UraniumCreationMode.MUSIC,
+                    UraniumCreationMode.AUTO_CHAT,
+                    UraniumCreationMode.DEEP_RESEARCH,
+                    UraniumCreationMode.GUIDED_LEARNING
+                )
+                modes.forEach { mode ->
+                    val isActive = creationMode == mode
+                    Surface(
+                        onClick = {
+                            onSelectCreationMode(mode)
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isActive) palette.geminiBlueAction.copy(alpha = 0.14f) else Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("uranium_mode_row_${mode.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = uraniumModeIcon(mode),
+                                contentDescription = null,
+                                tint = if (isActive) palette.glow else palette.inkPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = uraniumModeSheetTitle(mode),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = palette.inkPrimary
+                                )
+                                Text(
+                                    text = uraniumModeSubtitle(mode, defaultSearchEngineName),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (mode == UraniumCreationMode.DEEP_RESEARCH) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.cardHighlightedColor
+                                ) {
+                                    Text(
+                                        text = defaultSearchEngineName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.accent,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    color = palette.hairline
+                )
+
+                Text(
+                    text = "Uranium Skills",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.glow,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
+
+                // Uranium Skills Rows WITHOUT checkmarks — uses Switch matching bottom of Photo 1
+                AiSkill.entries.forEach { skill ->
+                    val enabled = skill.id !in disabledSkills
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleSkill(skill, !enabled) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("uranium_skill_row_${skill.id}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = skillIcon(skill),
+                            contentDescription = null,
+                            tint = if (enabled) palette.inkPrimary else palette.inkSecondary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        ) {
+                            Text(
+                                text = skill.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = skill.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { onToggleSkill(skill, it) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetMediaTile(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = EclipseTheme.palette
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = palette.cardHighlightedColor,
+        border = BorderStroke(1.dp, palette.hairline),
+        modifier = modifier.height(94.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = palette.inkPrimary,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.inkPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun UraniumModeRecommendationsGallery(
+    mode: UraniumCreationMode,
+    defaultSearchEngineName: String,
+    draftQuery: String,
+    onPrefillPrompt: (String) -> Unit,
+    onSendPromptNow: (String) -> Unit,
+    onOpenDeviceSearch: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = EclipseTheme.palette
+    val allItems = remember(mode, defaultSearchEngineName) {
+        recommendationsForMode(mode, defaultSearchEngineName)
+    }
+    val categories = remember(allItems) {
+        listOf("All") + allItems.map { it.category }.distinct()
+    }
+    var selectedCategory by remember(mode) { mutableStateOf("All") }
+    val filteredItems = remember(allItems, selectedCategory) {
+        if (selectedCategory == "All") allItems else allItems.filter { it.category == selectedCategory }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("uranium_recommendations_gallery")
+    ) {
+        // Horizontal Category Chips matching Photo 2
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(categories) { cat ->
+                val selected = cat == selectedCategory
+                Surface(
+                    onClick = { selectedCategory = cat },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) palette.cardHighlightedColor else Color.Transparent,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) palette.primary.copy(alpha = 0.55f) else palette.hairline
+                    ),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cat,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) palette.inkPrimary else palette.inkSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (mode == UraniumCreationMode.DEEP_RESEARCH) {
+            Surface(
+                onClick = {
+                    val q = draftQuery.trim().ifBlank { filteredItems.firstOrNull()?.prompt ?: "Smart home standards" }
+                    onOpenDeviceSearch(q)
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = palette.geminiBlueAction.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, palette.geminiBlueAction.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("deep_research_default_engine_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = palette.glow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Default search engine: $defaultSearchEngineName",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "Search",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.glow
+                    )
+                }
+            }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(filteredItems, key = { it.id }) { rec ->
+                RecommendationGridCard(
+                    rec = rec,
+                    onClickCard = { onPrefillPrompt(rec.prompt) },
+                    onQuickRun = { onSendPromptNow(rec.prompt) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationGridCard(
+    rec: UraniumModeRecommendation,
+    onClickCard: () -> Unit,
+    onQuickRun: () -> Unit
+) {
+    Surface(
+        onClick = onClickCard,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(166.dp)
+            .testTag("recommendation_card_${rec.id}")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Layered procedural artwork matching visual editorial cards in Photo 2
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = rec.colors,
+                        start = Offset(0f, 0f),
+                        end = Offset(w, h)
+                    )
+                )
+
+                when (rec.motif % 4) {
+                    0 -> {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.34f), Color.Transparent),
+                                center = Offset(w * 0.72f, h * 0.28f),
+                                radius = w * 0.55f
+                            ),
+                            center = Offset(w * 0.72f, h * 0.28f),
+                            radius = w * 0.55f
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.16f),
+                            topLeft = Offset(w * 0.12f, h * 0.16f),
+                            size = Size(w * 0.38f, h * 0.42f),
+                            cornerRadius = CornerRadius(24f, 24f)
+                        )
+                    }
+                    1 -> {
+                        val path = Path().apply {
+                            moveTo(0f, h * 0.62f)
+                            cubicTo(w * 0.3f, h * 0.36f, w * 0.65f, h * 0.78f, w, h * 0.44f)
+                            lineTo(w, h)
+                            lineTo(0f, h)
+                            close()
+                        }
+                        drawPath(path, color = Color.White.copy(alpha = 0.14f))
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.24f),
+                            radius = w * 0.18f,
+                            center = Offset(w * 0.24f, h * 0.3f)
+                        )
+                    }
+                    2 -> {
+                        val bars = 7
+                        val spacing = w / (bars + 2)
+                        for (i in 1..bars) {
+                            val barH = h * (0.18f + ((i * 19 + rec.motif * 7) % 38) / 100f)
+                            val x = spacing * i
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.28f),
+                                topLeft = Offset(x, h * 0.42f - barH / 2f),
+                                size = Size(spacing * 0.45f, barH),
+                                cornerRadius = CornerRadius(12f, 12f)
+                            )
+                        }
+                    }
+                    else -> {
+                        for (ring in 1..3) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.20f / ring),
+                                radius = w * (0.16f * ring),
+                                center = Offset(w * 0.5f, h * 0.38f),
+                                style = Stroke(width = 3f)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom contrast scrim for legible crisp white titles
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                        startY = h * 0.35f,
+                        endY = h
+                    )
+                )
+            }
+
+            // Mode badge + quick send button top row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.36f)
+                ) {
+                    Icon(
+                        imageVector = rec.icon,
+                        contentDescription = null,
+                        tint = WhitePure,
+                        modifier = Modifier
+                            .padding(7.dp)
+                            .size(16.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onQuickRun,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Run recommendation",
+                            tint = WhitePure,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = rec.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = WhitePure,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = rec.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WhitePure.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun recommendationsForMode(
+    mode: UraniumCreationMode,
+    defaultSearchEngineName: String
+): List<UraniumModeRecommendation> = when (mode) {
+    UraniumCreationMode.IMAGE_OR_LOGO -> listOf(
+        UraniumModeRecommendation(
+            id = "img_technicolor",
+            title = "Technicolor",
+            subtitle = "Bold neon editorial lighting",
+            category = "Style",
+            prompt = "Generate a vibrant technicolor editorial artwork of a futuristic glass smart home interior with warm coral and cyan rim lights.",
+            colors = listOf(Color(0xFF0EA5E9), Color(0xFFEC4899), Color(0xFFF59E0B)),
+            motif = 0,
+            icon = Icons.Rounded.Image
+        ),
+        UraniumModeRecommendation(
+            id = "img_soft_portrait",
+            title = "Soft Daylight",
+            subtitle = "Warm window architecture",
+            category = "Style",
+            prompt = "Create a calm sunlit Nordic living room scene with natural oak furniture, smart ambient lamps, and soft afternoon window light.",
+            colors = listOf(Color(0xFF334155), Color(0xFFD97706), Color(0xFF1E293B)),
+            motif = 1,
+            icon = Icons.Rounded.Image
+        ),
+        UraniumModeRecommendation(
+            id = "img_app_logo",
+            title = "Glass Orb Logo",
+            subtitle = "Custom EclipseHome emblem",
+            category = "Logos",
+            prompt = "Design a minimal luxury EclipseHome app icon badge featuring a luminous sapphire and emerald eclipse orb on obsidian glass.",
+            colors = listOf(Color(0xFF1E3A8A), Color(0xFF06B6D4), Color(0xFF0F172A)),
+            motif = 3,
+            icon = Icons.Rounded.AutoAwesome
+        ),
+        UraniumModeRecommendation(
+            id = "img_isometric",
+            title = "Isometric Villa",
+            subtitle = "3D miniature cutaway",
+            category = "Smart Home",
+            prompt = "Render an isometric 3D diorama of a two-story smart villa showing glowing smart lights, rooftop solar panels, and climate sensors.",
+            colors = listOf(Color(0xFF059669), Color(0xFF0D9488), Color(0xFF134E4A)),
+            motif = 0,
+            icon = Icons.Rounded.Home
+        ),
+        UraniumModeRecommendation(
+            id = "img_enamel_pin",
+            title = "Metallic Emblem",
+            subtitle = "Clean vector crest",
+            category = "Logos",
+            prompt = "Create a brushed titanium enamel-style geometric shield logo for a smart home sanctuary with subtle gold highlights.",
+            colors = listOf(Color(0xFF475569), Color(0xFFCA8A04), Color(0xFF1E293B)),
+            motif = 3,
+            icon = Icons.Rounded.AutoAwesome
+        ),
+        UraniumModeRecommendation(
+            id = "img_top_view",
+            title = "Top-Down Plan",
+            subtitle = "Architectural floor view",
+            category = "Smart Home",
+            prompt = "Create a sleek overhead architectural concept render of a modern smart apartment with warm recessed lighting zones.",
+            colors = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFF1E1B4B)),
+            motif = 1,
+            icon = Icons.Rounded.Home
+        )
+    )
+
+
+
+    UraniumCreationMode.MUSIC -> listOf(
+        UraniumModeRecommendation(
+            id = "mus_lofi",
+            title = "Midnight Lo-Fi",
+            subtitle = "Warm Rhodes & chill beat",
+            category = "Focus",
+            prompt = "Compose a warm midnight lo-fi instrumental track with mellow electric chords and soft rain ambiance for evening reading.",
+            colors = listOf(Color(0xFF6D28D9), Color(0xFFDB2777), Color(0xFF1E1B4B)),
+            motif = 2,
+            icon = Icons.Rounded.MusicNote
+        ),
+        UraniumModeRecommendation(
+            id = "mus_synthwave",
+            title = "Synthwave Drive",
+            subtitle = "Retro analog pulse",
+            category = "Electronic",
+            prompt = "Synthesize an energetic 112 BPM retro synthwave track with shimmering arpeggios and deep neon bassline.",
+            colors = listOf(Color(0xFFEC4899), Color(0xFF6366F1), Color(0xFF0F172A)),
+            motif = 2,
+            icon = Icons.Rounded.GraphicEq
+        ),
+        UraniumModeRecommendation(
+            id = "mus_sunrise",
+            title = "Acoustic Morning",
+            subtitle = "Gentle home wake-up chime",
+            category = "Ambient",
+            prompt = "Create an uplifting gentle morning chime and acoustic harmonic melody ideal for a smart home Good Morning routine.",
+            colors = listOf(Color(0xFFD97706), Color(0xFF10B981), Color(0xFF1F2937)),
+            motif = 1,
+            icon = Icons.Rounded.MusicNote
+        ),
+        UraniumModeRecommendation(
+            id = "mus_deep_focus",
+            title = "Deep Focus Pulse",
+            subtitle = "Minimal binaural calm",
+            category = "Focus",
+            prompt = "Generate a smooth minimalist ambient synthesizer pad at 72 BPM designed for deep work and zero distractions.",
+            colors = listOf(Color(0xFF0EA5E9), Color(0xFF14B8A6), Color(0xFF0F172A)),
+            motif = 3,
+            icon = Icons.Rounded.GraphicEq
+        )
+    )
+
+    UraniumCreationMode.AUTO_CHAT -> listOf(
+        UraniumModeRecommendation(
+            id = "can_night_spec",
+            title = "Night Routine Spec",
+            subtitle = "Automate locks & lights",
+            category = "Automations",
+            prompt = "Write a complete bedtime automation plan using my connected devices to dim lights, secure doors, and lower climate temp.",
+            colors = listOf(Color(0xFF1D4ED8), Color(0xFF0F172A), Color(0xFF312E81)),
+            motif = 0,
+            icon = Icons.Rounded.Code
+        ),
+        UraniumModeRecommendation(
+            id = "can_energy_audit",
+            title = "Energy Audit",
+            subtitle = "Savings & peak hours",
+            category = "Writing",
+            prompt = "Draft a structured home energy optimization checklist based on my current smart devices and active sensors.",
+            colors = listOf(Color(0xFF059669), Color(0xFF0369A1), Color(0xFF0B132B)),
+            motif = 1,
+            icon = Icons.Rounded.LibraryAdd
+        ),
+        UraniumModeRecommendation(
+            id = "can_kotlin_card",
+            title = "Compose Widget",
+            subtitle = "Sensor telemetry UI code",
+            category = "Code",
+            prompt = "Write clean Jetpack Compose Material 3 code for a real-time room temperature and humidity telemetry card.",
+            colors = listOf(Color(0xFF7C3AED), Color(0xFF2563EB), Color(0xFF0F172A)),
+            motif = 2,
+            icon = Icons.Rounded.Code
+        ),
+        UraniumModeRecommendation(
+            id = "can_guest_guide",
+            title = "Guest Welcome",
+            subtitle = "Smart home house manual",
+            category = "Writing",
+            prompt = "Write a concise, friendly 1-page smart home welcome guide explaining lighting scenes, Wi-Fi, and thermostat controls.",
+            colors = listOf(Color(0xFFB45309), Color(0xFFDC2626), Color(0xFF1E293B)),
+            motif = 3,
+            icon = Icons.Rounded.LibraryAdd
+        )
+    )
+
+    UraniumCreationMode.DEEP_RESEARCH -> listOf(
+        UraniumModeRecommendation(
+            id = "dr_matter",
+            title = "Matter 1.4 Guide",
+            subtitle = "Via $defaultSearchEngineName",
+            category = "Smart Tech",
+            prompt = "Research Matter 1.4 smart home device compatibility, Thread border routers, and energy reporting capabilities.",
+            colors = listOf(Color(0xFF0284C7), Color(0xFF1D4ED8), Color(0xFF090D16)),
+            motif = 3,
+            icon = Icons.Rounded.Science
+        ),
+        UraniumModeRecommendation(
+            id = "dr_solar",
+            title = "Solar & Battery ROI",
+            subtitle = "Home storage analysis",
+            category = "Energy",
+            prompt = "Conduct deep research comparing LFP home battery sizing, peak shaving schedules, and solar payback periods.",
+            colors = listOf(Color(0xFF059669), Color(0xFFD97706), Color(0xFF064E3B)),
+            motif = 1,
+            icon = Icons.Rounded.Public
+        ),
+        UraniumModeRecommendation(
+            id = "dr_hepa",
+            title = "Indoor Air & HEPA",
+            subtitle = "PM2.5 & VOC science",
+            category = "Health & Air",
+            prompt = "Research optimal indoor humidity, CO2 ventilation targets, and HEPA CADR sizing per room volume.",
+            colors = listOf(Color(0xFF0D9488), Color(0xFF38BDF8), Color(0xFF0F172A)),
+            motif = 0,
+            icon = Icons.Rounded.Science
+        ),
+        UraniumModeRecommendation(
+            id = "dr_wifi7",
+            title = "Wi-Fi 7 Mesh Plan",
+            subtitle = "Low-latency IoT layout",
+            category = "Smart Tech",
+            prompt = "Research Wi-Fi 7 MLO backhaul placement, 2.4 GHz IoT VLAN separation, and Zigbee/Thread channel interference avoidance.",
+            colors = listOf(Color(0xFF6366F1), Color(0xFF9333EA), Color(0xFF1E1B4B)),
+            motif = 2,
+            icon = Icons.Rounded.Public
+        )
+    )
+
+    UraniumCreationMode.GUIDED_LEARNING -> listOf(
+        UraniumModeRecommendation(
+            id = "gl_sensors",
+            title = "Sensors 101",
+            subtitle = "Step-by-step mastery",
+            category = "Basics",
+            prompt = "Teach me step by step how motion, contact, and air quality sensors work together to trigger smart routines.",
+            colors = listOf(Color(0xFF2563EB), Color(0xFF06B6D4), Color(0xFF0F172A)),
+            motif = 3,
+            icon = Icons.AutoMirrored.Rounded.MenuBook
+        ),
+        UraniumModeRecommendation(
+            id = "gl_energy",
+            title = "Cut Peak Energy",
+            subtitle = "Interactive coaching",
+            category = "Automations",
+            prompt = "Guide me through reducing monthly electricity bills using thermostat schedules and smart plug standby rules.",
+            colors = listOf(Color(0xFF10B981), Color(0xFF047857), Color(0xFF064E3B)),
+            motif = 1,
+            icon = Icons.AutoMirrored.Rounded.MenuBook
+        ),
+        UraniumModeRecommendation(
+            id = "gl_voice",
+            title = "Voice Access Pro",
+            subtitle = "Hands-free gestures",
+            category = "Hardware",
+            prompt = "Walk me through using Eclipse Voice Access hands-free screen numbering and smart home voice shortcuts.",
+            colors = listOf(Color(0xFF7C3AED), Color(0xFFEC4899), Color(0xFF1E1B4B)),
+            motif = 2,
+            icon = Icons.AutoMirrored.Rounded.MenuBook
+        ),
+        UraniumModeRecommendation(
+            id = "gl_functions",
+            title = "Custom Functions",
+            subtitle = "Device presets tutorial",
+            category = "Automations",
+            prompt = "Explain step by step how to design custom Uranium functions on linked lights, fans, locks, and thermostats.",
+            colors = listOf(Color(0xFFD97706), Color(0xFFEA580C), Color(0xFF1F2937)),
+            motif = 0,
+            icon = Icons.AutoMirrored.Rounded.MenuBook
+        )
+    )
+}

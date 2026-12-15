@@ -10,14 +10,23 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -26,16 +35,16 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Sensors
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +81,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.ConnectivityObserver
 import com.example.core.EclipseAccessibilityService
+import com.example.core.EclipseDeviceAdminReceiver
+import com.example.core.EclipseLiveCoordinator
+import com.example.core.EmergencyLocationHelper
 import com.example.core.EncryptedWalletStore
+import com.example.core.LostDeviceAlarmController
+import com.example.core.TrustedAppChecker
 import com.example.core.configureAppCheck
 import com.example.data.ai.SmartHomeAiAssistant
 import com.example.data.ai.UraniumMediaEngine
@@ -81,7 +95,9 @@ import com.example.data.model.AdminInvitation
 import com.example.data.model.AnimationStyleSetting
 import com.example.data.model.CustomThemePreset
 import com.example.data.model.EclipseAiModel
+import com.example.data.model.LostDeviceCommand
 import com.example.data.model.ThemeModeSetting
+import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UiState
 import com.example.data.remote.EclipseCloudRepository
 import com.example.data.remote.SmartHomeRepository
@@ -91,22 +107,29 @@ import com.example.ui.auth.signOutUser
 import com.example.ui.components.EclipseBackdrop
 import com.example.ui.components.FloatingLiquidGlassNavBar
 import com.example.ui.components.FloatingNavItem
-import com.example.ui.screens.AdminsSosScreen
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AutomationsScreen
 import com.example.ui.screens.BluetoothAddDeviceSheet
 import com.example.ui.screens.ConnectivityGateOverlay
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeviceToolsSheet
+import com.example.ui.screens.DevicesHubScreen
 import com.example.ui.screens.EmergencySosSheet
 import com.example.ui.screens.IncomingAdminInviteDialog
 import com.example.ui.screens.InvitationRefusedPopupDialog
+import com.example.ui.screens.LostDeviceLocateScreen
+import com.example.ui.screens.MenuHubScreen
 import com.example.ui.screens.OfflineCachedBanner
 import com.example.ui.screens.OfflineInviteEmailFallbackDialog
 import com.example.ui.screens.PlansAndRewardsSheet
-import com.example.ui.screens.SensorsScreen
+import com.example.ui.screens.PremiumHomeScreen
 import com.example.ui.screens.StudioSheetSection
+import com.example.ui.screens.VirtualHouseMapScreen
 import com.example.ui.screens.buildAdminInviteEmailBody
+import com.example.ui.screens.readBatteryPercent
+import com.example.ui.screens.resolveDeviceFriendlyName
+import com.example.ui.screens.resolveHostTrackerDeviceId
+import com.example.ui.theme.DarkEclipsePalette
 import com.example.ui.theme.EclipseHomeTheme
 import com.example.ui.theme.resolveEclipsePalette
 import com.example.ui.viewmodel.AiAssistantViewModel
@@ -126,11 +149,11 @@ private enum class AppTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    DASHBOARD("dashboard", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    SENSORS("sensors", "Sensors", Icons.Rounded.Sensors, Icons.Outlined.Sensors),
-    AUTOMATIONS("automations", "Routines", Icons.Rounded.Bolt, Icons.Outlined.Bolt),
-    ASSISTANT("assistant", "AI", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
-    ADMINS("admins", "Admins", Icons.Rounded.AdminPanelSettings, Icons.Outlined.AdminPanelSettings)
+    HOME("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
+    DEVICES("devices", "Devices", Icons.Rounded.DevicesOther, Icons.Outlined.DevicesOther),
+    ROUTINES("routines", "Routines", Icons.Rounded.PlayCircle, Icons.Outlined.PlayCircle),
+    AI("ai", "AI", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
+    MENU("menu", "Menu", Icons.Rounded.Menu, Icons.Outlined.Menu)
 }
 
 private fun extractInviteIdFromIntent(intent: Intent?): String? {
@@ -152,14 +175,8 @@ class MainActivity : ComponentActivity() {
         pendingInviteIdState = extractInviteIdFromIntent(intent)
 
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            )
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
         setContent {
@@ -173,6 +190,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        configureAppCheck(this, intent)
         extractInviteIdFromIntent(intent)?.let { id ->
             pendingInviteIdState = id
         }
@@ -242,7 +260,7 @@ fun AppNavigation(
             )
         }
     } else {
-        EclipseHomeTheme {
+        EclipseHomeTheme(palette = DarkEclipsePalette) {
             AuthScreen(
                 onAuthSuccess = {
                     authenticatedUser = Firebase.auth.currentUser
@@ -258,6 +276,7 @@ fun AppNavigation(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EclipseHomeShell(
     currentUserId: String,
@@ -278,11 +297,14 @@ private fun EclipseHomeShell(
         onDispose { connectivityObserver.unregister() }
     }
 
-    val repository = remember(context) {
+    val dao = remember(context) {
+        EclipseCacheDatabase.getInstance(context.applicationContext).cacheDao()
+    }
+
+    val repository = remember(context, dao) {
         val db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
-        val dao = EclipseCacheDatabase.getInstance(context.applicationContext).cacheDao()
         SmartHomeRepository(db, dao)
     }
 
@@ -296,6 +318,10 @@ private fun EclipseHomeShell(
 
     val mediaEngine = remember(context) {
         UraniumMediaEngine(context.applicationContext)
+    }
+
+    val sharedAiAssistant = remember(context, repository) {
+        SmartHomeAiAssistant(context.applicationContext, repository)
     }
 
     val smartHomeVm: SmartHomeViewModel = viewModel(
@@ -338,8 +364,10 @@ private fun EclipseHomeShell(
             initializer {
                 AiAssistantViewModel(
                     appContext = context.applicationContext,
-                    assistant = SmartHomeAiAssistant(context.applicationContext, repository),
-                    walletStore = walletStore
+                    assistant = sharedAiAssistant,
+                    walletStore = walletStore,
+                    currentUserId = currentUserId,
+                    cacheDao = dao
                 )
             }
         }
@@ -366,6 +394,7 @@ private fun EclipseHomeShell(
     val activeIncomingInvitation by smartHomeVm.activeIncomingInvitation.collectAsStateWithLifecycle()
     val refusedInvitationPopup by smartHomeVm.refusedInvitationPopup.collectAsStateWithLifecycle()
     val isRespondingToInvite by smartHomeVm.isRespondingToInvite.collectAsStateWithLifecycle()
+    val lostDevices by smartHomeVm.lostDevices.collectAsStateWithLifecycle()
 
     val walletState by accountVm.walletState.collectAsStateWithLifecycle()
     val preferences by accountVm.preferences.collectAsStateWithLifecycle()
@@ -374,6 +403,8 @@ private fun EclipseHomeShell(
     val linkedEcosystems by accountVm.linkedEcosystems.collectAsStateWithLifecycle()
     val accountFeedback by accountVm.feedbackMessage.collectAsStateWithLifecycle()
     val isGeneratingLogo by accountVm.isGeneratingLogo.collectAsStateWithLifecycle()
+    val cloudSyncState by accountVm.cloudSyncState.collectAsStateWithLifecycle()
+    val isGeneratingCustomFunction by smartHomeVm.isGeneratingCustomFunction.collectAsStateWithLifecycle()
 
     val selectedAiModel by aiVm.selectedModel.collectAsStateWithLifecycle()
     val creationMode by aiVm.creationMode.collectAsStateWithLifecycle()
@@ -382,7 +413,9 @@ private fun EclipseHomeShell(
     val liveMessages by aiVm.liveReplies.collectAsStateWithLifecycle()
     val aiInputState by aiVm.inputState.collectAsStateWithLifecycle()
 
-    var currentTab by remember { mutableStateOf(AppTab.DASHBOARD) }
+    var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var showVirtualHouseMap by remember { mutableStateOf(false) }
+    var showLostDeviceFinder by remember { mutableStateOf(false) }
     var showSosSheet by remember { mutableStateOf(false) }
     var addDeviceFromSensors by remember { mutableStateOf<Boolean?>(null) }
     var activeToolsDeviceId by remember { mutableStateOf<String?>(null) }
@@ -390,7 +423,36 @@ private fun EclipseHomeShell(
     var activeStudioSection by remember { mutableStateOf<StudioSheetSection?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val resolvedPalette = remember(preferences, walletState.isPremium) {
+    val smartThingsInstalled = remember(linkedEcosystems, currentTab, showVirtualHouseMap) {
+        TrustedAppChecker.isInstalled(context, TrustedEcosystem.SMARTTHINGS)
+    }
+    val smartThingsLinked = remember(linkedEcosystems, smartThingsInstalled) {
+        smartThingsInstalled && linkedEcosystems.any {
+            it.provider == TrustedEcosystem.SMARTTHINGS.providerId && it.linked
+        }
+    }
+    val openVirtualHouseIfPremium: () -> Unit = {
+        if (walletState.hasPremiumLiteOrFull) {
+            showVirtualHouseMap = true
+        } else {
+            activeStudioSection = StudioSheetSection.PLANS_COINS
+            scope.launch {
+                snackbarHostState.showSnackbar("Interactive 3D/2D Virtual House Map requires EclipseHome Premium-Lite or Full Premium.")
+            }
+        }
+    }
+    val openLostDeviceFinderIfAllowed: () -> Unit = {
+        if (walletState.hasPremiumLiteOrFull) {
+            showLostDeviceFinder = true
+        } else {
+            activeStudioSection = StudioSheetSection.PLANS_COINS
+            scope.launch {
+                snackbarHostState.showSnackbar("Locate Lost Host & Admin Device requires EclipseHome Premium-Lite or Full Premium.")
+            }
+        }
+    }
+
+    val resolvedPalette = remember(preferences, walletState.hasPremiumLiteOrFull, walletState.isFullPremium) {
         resolveEclipsePalette(
             themeMode = ThemeModeSetting.fromRaw(preferences.themeMode),
             customPreset = CustomThemePreset.fromRaw(preferences.customThemePreset),
@@ -400,7 +462,8 @@ private fun EclipseHomeShell(
             customDarkSurface = preferences.customDarkSurface,
             animationStyle = AnimationStyleSetting.fromRaw(preferences.animationStyle),
             ambientMotionEnabled = preferences.ambientMotionEnabled,
-            isPremium = walletState.isPremium
+            isPremium = walletState.hasPremiumLiteOrFull,
+            isFullPremium = walletState.isFullPremium
         )
     }
 
@@ -446,9 +509,16 @@ private fun EclipseHomeShell(
         }
     }
 
-    LaunchedEffect(preferences.selectedAiModel, walletState.isPremium) {
+    LaunchedEffect(currentUserName, preferences.disabledSkills) {
+        EclipseLiveCoordinator.updateUserContext(
+            firstName = currentUserName,
+            disabledSkills = preferences.disabledSkills.toSet()
+        )
+    }
+
+    LaunchedEffect(preferences.selectedAiModel, walletState.tier) {
         val preferred = EclipseAiModel.fromId(preferences.selectedAiModel)
-        if (!preferred.requiresPremium || walletState.isPremium) {
+        if (walletState.canAccessModel(preferred)) {
             if (selectedAiModel != preferred) {
                 aiVm.selectModel(preferred)
             }
@@ -507,8 +577,65 @@ private fun EclipseHomeShell(
         }
     }
 
-    if (currentTab != AppTab.DASHBOARD) {
-        BackHandler { currentTab = AppTab.DASHBOARD }
+    val hostDeviceId = remember(context) { resolveHostTrackerDeviceId(context) }
+    val hostDeviceName = remember { resolveDeviceFriendlyName() }
+    val activeHousehold = (householdState as? UiState.Success)?.data
+    val isHostHouseholdOwner = activeHousehold?.ownerUid == currentUserId
+
+    var lastHandledNonce by remember { mutableStateOf(-1L) }
+    LaunchedEffect(lostDevices, activeHousehold?.id, isOnline, isDeviceOnlyMode) {
+        if (isDeviceOnlyMode || !isOnline || activeHousehold == null) return@LaunchedEffect
+        val localRecord = lostDevices.firstOrNull { it.id == hostDeviceId } ?: return@LaunchedEffect
+        if (localRecord.parsedCommand == LostDeviceCommand.NONE) return@LaunchedEffect
+        if (localRecord.commandNonce > 0L && localRecord.commandNonce == lastHandledNonce) return@LaunchedEffect
+        lastHandledNonce = localRecord.commandNonce
+
+        when (localRecord.parsedCommand) {
+            LostDeviceCommand.PING -> {
+                val loc = EmergencyLocationHelper.fetchCurrentLocation(context)
+                smartHomeVm.upsertLostDeviceState(
+                    deviceId = hostDeviceId,
+                    deviceName = hostDeviceName,
+                    isHostDevice = isHostHouseholdOwner,
+                    location = loc,
+                    batteryPercent = readBatteryPercent(context),
+                    deviceAdminEnabled = EclipseDeviceAdminReceiver.isAdminActive(context),
+                    lostModeActive = localRecord.lostModeActive,
+                    lostMessage = localRecord.lostModeMessage,
+                    ringing = LostDeviceAlarmController.isRinging.value
+                )
+            }
+            LostDeviceCommand.RING -> {
+                LostDeviceAlarmController.startAlarm(context)
+                smartHomeVm.acknowledgeLostDeviceCommand(hostDeviceId, ringing = true)
+            }
+            LostDeviceCommand.STOP_RING -> {
+                LostDeviceAlarmController.stopAlarm(context)
+                smartHomeVm.acknowledgeLostDeviceCommand(hostDeviceId, ringing = false)
+            }
+            LostDeviceCommand.LOCK -> {
+                EclipseDeviceAdminReceiver.lockDeviceNow(context)
+                smartHomeVm.acknowledgeLostDeviceCommand(hostDeviceId)
+            }
+            LostDeviceCommand.LOST_MODE -> {
+                val msg = localRecord.lostModeMessage.ifBlank {
+                    "This device has been placed in EclipseHome Lost Mode."
+                }
+                LostModeActivity.launch(
+                    context = context,
+                    deviceName = hostDeviceName,
+                    ownerEmail = localRecord.targetEmail.ifBlank { currentUserEmail },
+                    lostMessage = msg
+                )
+                EclipseDeviceAdminReceiver.lockDeviceNow(context)
+                smartHomeVm.acknowledgeLostDeviceCommand(hostDeviceId, lostModeActive = true)
+            }
+            LostDeviceCommand.NONE -> Unit
+        }
+    }
+
+    if (currentTab != AppTab.HOME && !showVirtualHouseMap && !showLostDeviceFinder) {
+        BackHandler { currentTab = AppTab.HOME }
     }
 
     if (!isOnline && viewCachedOffline) {
@@ -541,8 +668,9 @@ private fun EclipseHomeShell(
             EclipseBackdrop {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useRail = maxWidth >= 600.dp
+                    val isImeVisible = WindowInsets.isImeVisible
                     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val floatingBarClearance = if (useRail) 24.dp else 98.dp + navBarBottomInset
+                    val floatingBarClearance = if (useRail || isImeVisible) 24.dp else 98.dp + navBarBottomInset
                     val floatingNavItems = remember {
                         AppTab.entries.map { tab ->
                             FloatingNavItem(
@@ -631,182 +759,369 @@ private fun EclipseHomeShell(
                                         }
                                     }
                                 } else {
-                                    when (currentTab) {
-                                        AppTab.DASHBOARD -> DashboardScreen(
-                                            householdName = householdName,
-                                            devices = devices,
-                                            sensors = sensors,
-                                            routines = routines,
-                                            alerts = alerts,
-                                            selectedRoom = selectedRoom,
-                                            readOnlyOffline = readOnlyOffline,
-                                            isDeviceOnlyMode = isDeviceOnlyMode,
-                                            customBadgeBase64 = preferences.customBadgeBase64,
-                                            walletState = walletState,
-                                            onOpenStudio = { activeStudioSection = StudioSheetSection.PLANS_COINS },
-                                            onSelectRoom = smartHomeVm::selectRoom,
-                                            onToggleDevice = smartHomeVm::toggleDevice,
-                                            onAdjustDeviceValue = smartHomeVm::setDeviceNumericValue,
-                                            onRunRoutine = smartHomeVm::runRoutine,
-                                            onOpenAddDevice = { addDeviceFromSensors = false },
-                                            onOpenDeviceTools = { dev -> activeToolsDeviceId = dev.id },
-                                            onAcknowledgeAlert = smartHomeVm::acknowledgeAlert,
-                                            onOpenSosSheet = { showSosSheet = true },
-                                            onOpenRoutinesTab = { currentTab = AppTab.AUTOMATIONS },
-                                            extraBottomPadding = floatingBarClearance
-                                        )
-
-                                        AppTab.SENSORS -> SensorsScreen(
-                                            sensors = sensors,
-                                            readOnlyOffline = readOnlyOffline,
-                                            isDeviceOnlyMode = isDeviceOnlyMode,
-                                            onSimulateSensorReading = smartHomeVm::updateSensorReading,
-                                            onOpenAddDevice = { addDeviceFromSensors = true },
-                                            extraBottomPadding = floatingBarClearance
-                                        )
-
-                                        AppTab.AUTOMATIONS -> AutomationsScreen(
-                                            routines = routines,
-                                            rules = rules,
-                                            sensors = sensors,
-                                            devices = devices,
-                                            readOnlyOffline = readOnlyOffline,
-                                            onRunRoutine = smartHomeVm::runRoutine,
-                                            onCreateRoutine = smartHomeVm::createRoutine,
-                                            onToggleRule = smartHomeVm::toggleRule,
-                                            onCreateRule = smartHomeVm::createRule,
-                                            extraBottomPadding = floatingBarClearance
-                                        )
-
-                                        AppTab.ASSISTANT -> AiAssistantScreen(
-                                            userDisplayName = currentUserName,
-                                            customBadgeBase64 = preferences.customBadgeBase64,
-                                            selectedModel = selectedAiModel,
-                                            creationMode = creationMode,
-                                            attachments = attachments,
-                                            messages = aiMessages,
-                                            liveMessages = liveMessages,
-                                            inputState = aiInputState,
-                                            devices = devices,
-                                            walletState = walletState,
-                                            readOnlyOffline = readOnlyOffline,
-                                            isModelLocked = { model ->
-                                                aiVm.isModelLocked(
-                                                    model = model,
-                                                    isPremium = walletState.isPremium,
-                                                    freeTokensRemaining = walletState.freeTokensRemaining
-                                                )
-                                            },
-                                            lockReasonFor = { model ->
-                                                aiVm.lockReason(
-                                                    model = model,
-                                                    isPremium = walletState.isPremium,
-                                                    freeTokensRemaining = walletState.freeTokensRemaining
-                                                )
-                                            },
-                                            onSelectModel = { model ->
-                                                aiVm.selectModel(model)
-                                                accountVm.saveSelectedAiModel(model)
-                                            },
-                                            onSelectCreationMode = aiVm::selectCreationMode,
-                                            onAttachFileUri = { uri ->
-                                                aiVm.attachFile(uri) { err ->
-                                                    scope.launch { snackbarHostState.showSnackbar(err) }
-                                                }
-                                            },
-                                            onRemoveAttachment = aiVm::removeAttachment,
-                                            onNewChat = aiVm::startNewChat,
-                                            onSendPrompt = { prompt ->
-                                                aiVm.sendMessage(
-                                                    prompt = prompt,
-                                                    household = smartHomeVm.currentHousehold(),
-                                                    devices = devices,
-                                                    sensors = sensors,
-                                                    routines = routines,
-                                                    rules = rules,
-                                                    isPremium = walletState.isPremium,
-                                                    onNeedUpgrade = {
-                                                        activeStudioSection = StudioSheetSection.PLANS_COINS
-                                                    },
-                                                    onNeedAccessibility = {
-                                                        EclipseAccessibilityService.openAccessibilitySettings(context)
-                                                    },
-                                                    onTokensConsumed = {
-                                                        accountVm.pushWalletStateAfterAiConsumption()
-                                                    },
-                                                    onPersistThreadIfPremium = { id, title, modelId, preview, jsonStr ->
-                                                        accountVm.saveAiThreadIfPremium(id, title, modelId, preview, jsonStr)
-                                                    },
-                                                    onRecordActivityIfPremium = { cat, title, details ->
-                                                        accountVm.recordActivity(cat, title, details)
-                                                    }
-                                                )
-                                            },
-                                            onSendLiveTurn = { livePrompt, camBmp, screenBmp, onReply ->
-                                                aiVm.sendLiveTurn(
-                                                    prompt = livePrompt,
-                                                    cameraBitmap = camBmp,
-                                                    screenBitmap = screenBmp,
-                                                    household = smartHomeVm.currentHousehold(),
-                                                    devices = devices,
-                                                    sensors = sensors,
-                                                    routines = routines,
-                                                    rules = rules,
-                                                    onReplyReady = onReply
-                                                )
-                                            },
-                                            onSetGeneratedLogoBadge = { bmp ->
-                                                accountVm.applyCustomLogoBitmap(bmp)
-                                            },
-                                            onOpenStudioSection = { section ->
-                                                activeStudioSection = section
-                                            },
-                                            extraBottomPadding = floatingBarClearance
-                                        )
-
-                                        AppTab.ADMINS -> AdminsSosScreen(
-                                            currentUserEmail = currentUserEmail,
-                                            admins = admins,
-                                            outgoingInvitations = outgoingInvitations,
-                                            alerts = alerts,
-                                            readOnlyOffline = readOnlyOffline,
-                                            isDeviceOnlyMode = isDeviceOnlyMode,
-                                            isCheckingInviteAccount = isCheckingInviteAccount,
-                                            adminInviteEmailError = adminInviteEmailError,
-                                            adminInviteSuccessTick = adminInviteSuccessTick,
-                                            onClearInviteError = smartHomeVm::clearAdminInviteEmailError,
-                                            onAddAdmin = { name, email, phone, role ->
-                                                smartHomeVm.addAdminContact(
-                                                    displayName = name,
-                                                    email = email,
-                                                    phone = phone,
-                                                    roleLabel = role,
-                                                    isPremium = walletState.isPremium
-                                                )
-                                            },
-                                            onRemoveAdmin = smartHomeVm::removeAdmin,
-                                            onOpenSosSheet = { showSosSheet = true },
-                                            onAcknowledgeAlert = smartHomeVm::acknowledgeAlert,
-                                            onRequireGoogleSignIn = onExitGuest,
-                                            isPremium = walletState.isPremium,
-                                            onOpenStudio = { activeStudioSection = StudioSheetSection.PLANS_COINS },
-                                            onSignOut = {
-                                                if (isDeviceOnlyMode) {
-                                                    onExitGuest()
+                                    val animMs = (260 * resolvedPalette.animationScale).toInt().coerceIn(80, 420)
+                                    AnimatedContent(
+                                        targetState = currentTab,
+                                        transitionSpec = {
+                                            val forward = targetState.ordinal >= initialState.ordinal
+                                            (fadeIn(tween(animMs)) + slideInHorizontally(tween(animMs)) {
+                                                if (forward) it / 8 else -it / 8
+                                            }) togetherWith (fadeOut(tween(animMs / 2)) + slideOutHorizontally(tween(animMs)) {
+                                                if (forward) -it / 10 else it / 10
+                                            })
+                                        },
+                                        label = "tab_transition",
+                                        modifier = Modifier.weight(1f)
+                                    ) { activeTab ->
+                                        when (activeTab) {
+                                            AppTab.HOME -> {
+                                                if (walletState.isPremium) {
+                                                    PremiumHomeScreen(
+                                                        currentUserId = currentUserId,
+                                                        householdName = householdName,
+                                                        devices = devices,
+                                                        sensors = sensors,
+                                                        routines = routines,
+                                                        alerts = alerts,
+                                                        walletState = walletState,
+                                                        customBadgeBase64 = preferences.customBadgeBase64,
+                                                        linkedEcosystemCount = linkedEcosystems.count { it.linked },
+                                                        smartThingsLinked = smartThingsLinked,
+                                                        readOnlyOffline = readOnlyOffline,
+                                                        isGeneratingCustomFunction = isGeneratingCustomFunction,
+                                                        onOpenVirtualHouseMap = openVirtualHouseIfPremium,
+                                                        onToggleDevice = smartHomeVm::toggleDevice,
+                                                        onSetDeviceFavorite = smartHomeVm::setDeviceFavorite,
+                                                        onOpenDeviceTools = { dev -> activeToolsDeviceId = dev.id },
+                                                        onApplyCustomFunction = smartHomeVm::applyCustomDeviceFunction,
+                                                        onGenerateCustomFunctionWithUranium = { dev, goal ->
+                                                            smartHomeVm.generateCustomDeviceFunctionWithUranium(
+                                                                device = dev,
+                                                                goalPrompt = goal,
+                                                                assistant = sharedAiAssistant,
+                                                                isPremium = walletState.isPremium
+                                                            )
+                                                        },
+                                                        onRunRoutine = smartHomeVm::runRoutine,
+                                                        onOpenAddDevice = { addDeviceFromSensors = false },
+                                                        onOpenDevicesTab = { currentTab = AppTab.DEVICES },
+                                                        onOpenRoutinesTab = { currentTab = AppTab.ROUTINES },
+                                                        onOpenMenuTab = { currentTab = AppTab.MENU },
+                                                        onOpenStudio = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                                        onOpenSosSheet = { showSosSheet = true },
+                                                        onAcknowledgeAlert = smartHomeVm::acknowledgeAlert,
+                                                        extraBottomPadding = floatingBarClearance
+                                                    )
                                                 } else {
-                                                    scope.launch {
-                                                        withContext(NonCancellable) {
-                                                            smartHomeVm.markOfflineBeforeSignOut()
-                                                        }
-                                                        signOutUser(credentialManager, scope)
-                                                    }
+                                                    DashboardScreen(
+                                                        householdName = householdName,
+                                                        devices = devices,
+                                                        sensors = sensors,
+                                                        routines = routines,
+                                                        alerts = alerts,
+                                                        selectedRoom = selectedRoom,
+                                                        readOnlyOffline = readOnlyOffline,
+                                                        isDeviceOnlyMode = isDeviceOnlyMode,
+                                                        customBadgeBase64 = preferences.customBadgeBase64,
+                                                        walletState = walletState,
+                                                        onOpenStudio = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                                        onSelectRoom = smartHomeVm::selectRoom,
+                                                        onToggleDevice = smartHomeVm::toggleDevice,
+                                                        onAdjustDeviceValue = smartHomeVm::setDeviceNumericValue,
+                                                        onRunRoutine = smartHomeVm::runRoutine,
+                                                        onOpenAddDevice = { addDeviceFromSensors = false },
+                                                        onOpenDeviceTools = { dev -> activeToolsDeviceId = dev.id },
+                                                        onAcknowledgeAlert = smartHomeVm::acknowledgeAlert,
+                                                        onOpenSosSheet = { showSosSheet = true },
+                                                        onOpenRoutinesTab = { currentTab = AppTab.ROUTINES },
+                                                        onOpenSettings = { currentTab = AppTab.MENU },
+                                                        extraBottomPadding = floatingBarClearance
+                                                    )
                                                 }
-                                            },
-                                            extraBottomPadding = floatingBarClearance
-                                        )
+                                            }
+
+                                            AppTab.DEVICES -> DevicesHubScreen(
+                                                devices = devices,
+                                                sensors = sensors,
+                                                selectedRoom = selectedRoom,
+                                                isPremium = walletState.isPremium,
+                                                readOnlyOffline = readOnlyOffline,
+                                                isDeviceOnlyMode = isDeviceOnlyMode,
+                                                isGeneratingCustomFunction = isGeneratingCustomFunction,
+                                                onSelectRoom = smartHomeVm::selectRoom,
+                                                onToggleDevice = smartHomeVm::toggleDevice,
+                                                onSetDeviceFavorite = smartHomeVm::setDeviceFavorite,
+                                                onOpenDeviceTools = { dev -> activeToolsDeviceId = dev.id },
+                                                onApplyCustomFunction = smartHomeVm::applyCustomDeviceFunction,
+                                                onGenerateCustomFunctionWithUranium = { dev, goal ->
+                                                    smartHomeVm.generateCustomDeviceFunctionWithUranium(
+                                                        device = dev,
+                                                        goalPrompt = goal,
+                                                        assistant = sharedAiAssistant,
+                                                        isPremium = walletState.isPremium
+                                                    )
+                                                },
+                                                onSimulateSensorReading = smartHomeVm::updateSensorReading,
+                                                onOpenAddDevice = { fromSens -> addDeviceFromSensors = fromSens },
+                                                onOpenVirtualHouseMap = openVirtualHouseIfPremium,
+                                                onRequestUpgrade = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                                extraBottomPadding = floatingBarClearance
+                                            )
+
+                                            AppTab.ROUTINES -> AutomationsScreen(
+                                                routines = routines,
+                                                rules = rules,
+                                                sensors = sensors,
+                                                devices = devices,
+                                                readOnlyOffline = readOnlyOffline,
+                                                onRunRoutine = smartHomeVm::runRoutine,
+                                                onCreateRoutine = { name, subtitle, actionsSummary, specs ->
+                                                    smartHomeVm.createRoutine(name, subtitle, actionsSummary, specs, walletState)
+                                                },
+                                                onToggleRule = smartHomeVm::toggleRule,
+                                                onCreateRule = { name, sensor, op, threshold, dev, pOn, targetVal ->
+                                                    smartHomeVm.createRule(name, sensor, op, threshold, dev, pOn, targetVal, walletState)
+                                                },
+                                                extraBottomPadding = floatingBarClearance
+                                            )
+
+                                            AppTab.AI -> AiAssistantScreen(
+                                                userDisplayName = currentUserName,
+                                                customBadgeBase64 = preferences.customBadgeBase64,
+                                                selectedModel = selectedAiModel,
+                                                creationMode = creationMode,
+                                                disabledSkills = preferences.disabledSkills.toSet(),
+                                                attachments = attachments,
+                                                messages = aiMessages,
+                                                liveMessages = liveMessages,
+                                                inputState = aiInputState,
+                                                devices = devices,
+                                                walletState = walletState,
+                                                readOnlyOffline = readOnlyOffline,
+                                                isImeVisible = isImeVisible,
+                                                isModelLocked = { model ->
+                                                    aiVm.isModelLocked(
+                                                        model = model,
+                                                        isPremium = walletState.isPremium,
+                                                        freeTokensRemaining = walletState.freeTokensRemaining
+                                                    )
+                                                },
+                                                lockReasonFor = { model ->
+                                                    aiVm.lockReason(
+                                                        model = model,
+                                                        isPremium = walletState.isPremium,
+                                                        freeTokensRemaining = walletState.freeTokensRemaining
+                                                    )
+                                                },
+                                                onSelectModel = { model ->
+                                                    aiVm.selectModel(model)
+                                                    accountVm.saveSelectedAiModel(model)
+                                                },
+                                                onSelectCreationMode = aiVm::selectCreationMode,
+                                                onToggleSkill = accountVm::toggleAiSkill,
+                                                onAttachFileUri = { uri ->
+                                                    aiVm.attachFile(uri) { err ->
+                                                        scope.launch { snackbarHostState.showSnackbar(err) }
+                                                    }
+                                                },
+                                                onAttachBitmap = aiVm::attachCameraBitmap,
+                                                onRemoveAttachment = aiVm::removeAttachment,
+                                                onNewChat = aiVm::startNewChat,
+                                                onSendPrompt = { prompt ->
+                                                    aiVm.sendMessage(
+                                                        prompt = prompt,
+                                                        household = smartHomeVm.currentHousehold(),
+                                                        devices = devices,
+                                                        sensors = sensors,
+                                                        routines = routines,
+                                                        rules = rules,
+                                                        disabledSkills = preferences.disabledSkills.toSet(),
+                                                        isPremium = walletState.isPremium,
+                                                        onNeedUpgrade = {
+                                                            activeStudioSection = StudioSheetSection.PLANS_COINS
+                                                        },
+                                                        onNeedAccessibility = {
+                                                            EclipseAccessibilityService.openAccessibilitySettings(context)
+                                                        },
+                                                        onTokensConsumed = {
+                                                            accountVm.pushWalletStateAfterAiConsumption()
+                                                        },
+                                                        onPersistThreadIfPremium = { id, title, modelId, preview, jsonStr ->
+                                                            accountVm.saveAiThreadIfPremium(id, title, modelId, preview, jsonStr)
+                                                        },
+                                                        onRecordActivityIfPremium = { cat, title, details ->
+                                                            accountVm.recordActivity(cat, title, details)
+                                                        }
+                                                    )
+                                                },
+                                                onSendLiveTurn = { livePrompt, camBmp, screenBmp, onReply ->
+                                                    aiVm.sendLiveTurn(
+                                                        prompt = livePrompt,
+                                                        cameraBitmap = camBmp,
+                                                        screenBitmap = screenBmp,
+                                                        household = smartHomeVm.currentHousehold(),
+                                                        devices = devices,
+                                                        sensors = sensors,
+                                                        routines = routines,
+                                                        rules = rules,
+                                                        disabledSkills = preferences.disabledSkills.toSet(),
+                                                        onReplyReady = onReply
+                                                    )
+                                                },
+                                                onSetGeneratedLogoBadge = { bmp ->
+                                                    accountVm.applyCustomLogoBitmap(bmp)
+                                                },
+                                                onOpenStudioSection = { section ->
+                                                    activeStudioSection = section
+                                                },
+                                                onOpenSettings = { currentTab = AppTab.MENU },
+                                                onOpenVideoEditor = { app -> aiVm.openVideoEditor(app) },
+                                                extraBottomPadding = floatingBarClearance
+                                            )
+
+                                            AppTab.MENU -> MenuHubScreen(
+                                                currentUserEmail = currentUserEmail,
+                                                isGuestMode = isDeviceOnlyMode,
+                                                walletState = walletState,
+                                                preferences = preferences,
+                                                cloudSyncState = cloudSyncState,
+                                                linkedEcosystems = linkedEcosystems,
+                                                isGeneratingLogo = isGeneratingLogo,
+                                                admins = admins,
+                                                outgoingInvitations = outgoingInvitations,
+                                                alerts = alerts,
+                                                readOnlyOffline = readOnlyOffline,
+                                                isCheckingInviteAccount = isCheckingInviteAccount,
+                                                adminInviteEmailError = adminInviteEmailError,
+                                                adminInviteSuccessTick = adminInviteSuccessTick,
+                                                onSyncCloudNow = accountVm::syncAllWithCloud,
+                                                onSelectThemeMode = accountVm::setThemeMode,
+                                                onSelectCustomPreset = accountVm::applyCustomThemePreset,
+                                                onUpdateCustomColors = accountVm::updateCustomColors,
+                                                onSetAnimationStyle = accountVm::setAnimationStyle,
+                                                onSelectLauncherPreset = accountVm::setLauncherLogoPreset,
+                                                onImportCustomLogoUri = accountVm::importCustomLogoFromUri,
+                                                onGenerateCustomLogoPrompt = accountVm::generateCustomLogoWithUranium,
+                                                onClearCustomLogo = accountVm::clearCustomLogoBadge,
+                                                onToggleEcosystem = { eco, link, label ->
+                                                    accountVm.toggleTrustedEcosystem(eco, link, label, devices.size)
+                                                },
+                                                onImportEcosystemDevices = { eco, templates ->
+                                                    val isInstalled = TrustedAppChecker.isInstalled(context, eco)
+                                                    val isLinked = linkedEcosystems.any { it.provider == eco.providerId && it.linked }
+                                                    smartHomeVm.importDevicesFromEcosystem(
+                                                        ecosystem = eco,
+                                                        templates = templates,
+                                                        isPremium = walletState.isPremium,
+                                                        isInstalled = isInstalled,
+                                                        isLinked = isLinked
+                                                    )
+                                                },
+                                                onToggleAiSkill = accountVm::toggleAiSkill,
+                                                onEnableAllAiSkills = accountVm::enableAllAiSkills,
+                                                onOpenStudioSection = { sec -> activeStudioSection = sec },
+                                                onClearInviteError = smartHomeVm::clearAdminInviteEmailError,
+                                                onAddAdmin = { name, email, phone, role ->
+                                                    smartHomeVm.addAdminContact(
+                                                        displayName = name,
+                                                        email = email,
+                                                        phone = phone,
+                                                        roleLabel = role,
+                                                        isPremium = walletState.isFullPremium,
+                                                        walletState = walletState
+                                                    )
+                                                },
+                                                onRemoveAdmin = smartHomeVm::removeAdmin,
+                                                onOpenSosSheet = { showSosSheet = true },
+                                                onAcknowledgeAlert = smartHomeVm::acknowledgeAlert,
+                                                onOpenVirtualHouseMap = openVirtualHouseIfPremium,
+                                                onOpenLostDeviceFinder = openLostDeviceFinderIfAllowed,
+                                                onRequireGoogleSignIn = onExitGuest,
+                                                onSignOut = {
+                                                    if (isDeviceOnlyMode) {
+                                                        onExitGuest()
+                                                    } else {
+                                                        scope.launch {
+                                                            withContext(NonCancellable) {
+                                                                smartHomeVm.markOfflineBeforeSignOut()
+                                                            }
+                                                            signOutUser(credentialManager, scope)
+                                                        }
+                                                    }
+                                                },
+                                                extraBottomPadding = floatingBarClearance
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
+
+                        if (showVirtualHouseMap && walletState.hasPremiumLiteOrFull) {
+                            VirtualHouseMapScreen(
+                                householdName = householdName,
+                                devices = devices,
+                                sensors = sensors,
+                                routines = routines,
+                                smartThingsInstalled = smartThingsInstalled,
+                                smartThingsLinked = smartThingsLinked,
+                                readOnlyOffline = readOnlyOffline,
+                                isGeneratingCustomFunction = isGeneratingCustomFunction,
+                                onBack = { showVirtualHouseMap = false },
+                                onToggleDevice = smartHomeVm::toggleDevice,
+                                onOpenDeviceTools = { dev -> activeToolsDeviceId = dev.id },
+                                onApplyCustomFunction = smartHomeVm::applyCustomDeviceFunction,
+                                onGenerateCustomFunctionWithUranium = { dev, goal ->
+                                    smartHomeVm.generateCustomDeviceFunctionWithUranium(
+                                        device = dev,
+                                        goalPrompt = goal,
+                                        assistant = sharedAiAssistant,
+                                        isPremium = walletState.isPremium
+                                    )
+                                },
+                                onRunRoutine = smartHomeVm::runRoutine,
+                                onOpenAddDevice = { addDeviceFromSensors = false },
+                                onSyncSmartThingsMap = {
+                                    smartHomeVm.importDevicesFromEcosystem(
+                                        ecosystem = TrustedEcosystem.SMARTTHINGS,
+                                        templates = TrustedEcosystem.SMARTTHINGS.importableTemplates(),
+                                        isPremium = walletState.isPremium,
+                                        isInstalled = smartThingsInstalled,
+                                        isLinked = smartThingsLinked
+                                    )
+                                },
+                                onOpenSmartThingsApp = {
+                                    if (!TrustedAppChecker.openInstalledApp(context, TrustedEcosystem.SMARTTHINGS)) {
+                                        TrustedAppChecker.openPlayStoreInstall(context, TrustedEcosystem.SMARTTHINGS)
+                                    }
+                                }
+                            )
+                        }
+
+                        if (showLostDeviceFinder && walletState.hasPremiumLiteOrFull) {
+                            LostDeviceLocateScreen(
+                                lostDevices = lostDevices,
+                                isHostHouseholdOwner = isHostHouseholdOwner,
+                                isDeviceOnlyMode = isDeviceOnlyMode,
+                                readOnlyOffline = readOnlyOffline,
+                                onSyncLocalDevice = { loc, battery, adminActive, lostModeActive, lostMsg ->
+                                    smartHomeVm.upsertLostDeviceState(
+                                        deviceId = hostDeviceId,
+                                        deviceName = hostDeviceName,
+                                        isHostDevice = isHostHouseholdOwner,
+                                        location = loc,
+                                        batteryPercent = battery,
+                                        deviceAdminEnabled = adminActive,
+                                        lostModeActive = lostModeActive,
+                                        lostMessage = lostMsg,
+                                        ringing = LostDeviceAlarmController.isRinging.value
+                                    )
+                                },
+                                onIssueCommand = { target, cmd, message ->
+                                    smartHomeVm.issueLostDeviceCommand(target, cmd, message)
+                                },
+                                onBack = { showLostDeviceFinder = false }
+                            )
                         }
 
                         SnackbarHost(
@@ -814,13 +1129,13 @@ private fun EclipseHomeShell(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(
-                                    bottom = if (useRail) 16.dp else floatingBarClearance + 4.dp,
+                                    bottom = if (useRail || isImeVisible || showVirtualHouseMap || showLostDeviceFinder) 16.dp else floatingBarClearance + 4.dp,
                                     start = 16.dp,
                                     end = 16.dp
                                 )
                         )
 
-                        if (!useRail) {
+                        if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder) {
                             FloatingLiquidGlassNavBar(
                                 items = floatingNavItems,
                                 selectedIndex = AppTab.entries.indexOf(currentTab),
@@ -828,7 +1143,7 @@ private fun EclipseHomeShell(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
                             )
                         }
                     }
@@ -851,7 +1166,8 @@ private fun EclipseHomeShell(
                         ipAddress = ip,
                         ipPort = port,
                         ensureSensorEntry = ensureSensor,
-                        isPremium = walletState.isPremium
+                        isPremium = walletState.isFullPremium,
+                        walletState = walletState
                     )
                 }
             )
@@ -865,6 +1181,7 @@ private fun EclipseHomeShell(
                 device = toolsDevice,
                 readOnlyOffline = readOnlyOffline,
                 isPremium = walletState.isPremium,
+                isGeneratingCustomFunction = isGeneratingCustomFunction,
                 lanStatus = lanStatusByDeviceId[toolsDevice.id],
                 onTestLan = { smartHomeVm.testDeviceLan(toolsDevice) },
                 onApplyCustomFunction = { fn ->
@@ -878,6 +1195,14 @@ private fun EclipseHomeShell(
                         targetPowerOn = power,
                         targetNumericValue = num,
                         modeOrInput = mode,
+                        isPremium = walletState.isPremium
+                    )
+                },
+                onGenerateCustomFunctionWithUranium = { goalPrompt ->
+                    smartHomeVm.generateCustomDeviceFunctionWithUranium(
+                        device = toolsDevice,
+                        goalPrompt = goalPrompt,
+                        assistant = sharedAiAssistant,
                         isPremium = walletState.isPremium
                     )
                 },
@@ -916,6 +1241,7 @@ private fun EclipseHomeShell(
                 activityLogs = activityLogs,
                 linkedEcosystems = linkedEcosystems,
                 isGeneratingLogo = isGeneratingLogo,
+                onRedeemPremiumLite = accountVm::redeemPremiumLiteWithCoins,
                 onRedeemPremium = accountVm::redeemPremiumWithCoins,
                 onSelectThemeMode = accountVm::setThemeMode,
                 onSelectCustomPreset = accountVm::applyCustomThemePreset,
@@ -929,7 +1255,7 @@ private fun EclipseHomeShell(
                 },
                 onLoadAiThread = { thread ->
                     aiVm.loadSavedThread(thread)
-                    currentTab = AppTab.ASSISTANT
+                    currentTab = AppTab.AI
                 },
                 onRequireGoogleSignIn = {
                     activeStudioSection = null
