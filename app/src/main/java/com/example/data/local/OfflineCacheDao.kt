@@ -76,6 +76,9 @@ interface OfflineCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRoutine(item: CachedRoutineEntity)
 
+    @Query("DELETE FROM cached_routines WHERE id = :routineId AND userId = :userId")
+    suspend fun deleteRoutineById(routineId: String, userId: String)
+
     @Transaction
     suspend fun replaceRoutines(userId: String, items: List<CachedRoutineEntity>) {
         clearRoutines(userId)

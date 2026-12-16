@@ -587,6 +587,84 @@ class SmartHomeRepository(
         }
     }
 
+    suspend fun updateDeviceLocalConnection(
+        householdId: String,
+        device: SmartDevice,
+        ipAddress: String,
+        ipPort: Int,
+        lanProtocolId: String,
+        customOnUrl: String,
+        customOffUrl: String,
+        macAddress: String,
+        bluetoothAddress: String
+    ): Result<Unit> {
+        val cleanIp = ipAddress.trim().take(45)
+        val cleanPort = ipPort.coerceIn(0, 65535)
+        val cleanBle = bluetoothAddress.trim().take(64)
+        val nextTools = device.parsedTools.toMutableMap().apply {
+            this["lanProtocol"] = lanProtocolId.trim().ifBlank { "auto" }
+            if (customOnUrl.isNotBlank()) this["customOnUrl"] = customOnUrl.trim().take(240) else remove("customOnUrl")
+            if (customOffUrl.isNotBlank()) this["customOffUrl"] = customOffUrl.trim().take(240) else remove("customOffUrl")
+            if (macAddress.isNotBlank()) this["macAddress"] = macAddress.trim().take(32) else remove("macAddress")
+            if (cleanBle.isNotBlank()) this["bleAddress"] = cleanBle else remove("bleAddress")
+        }
+        val toolsJson = DeviceToolsHelper.encodeTools(nextTools)
+
+        if (isDeviceOnlyHousehold(householdId)) {
+            return try {
+                require(device.id.isNotBlank()) { "Device ID cannot be blank" }
+                cacheDao.upsertDevice(
+                    CachedDeviceEntity(
+                        id = device.id,
+                        householdId = GUEST_HOUSEHOLD_ID,
+                        userId = GUEST_USER_ID,
+                        name = device.name,
+                        room = device.room,
+                        deviceType = device.deviceType,
+                        powerOn = device.powerOn,
+                        numericValue = device.numericValue,
+                        unit = device.unit,
+                        statusText = device.statusText,
+                        bluetoothAddress = cleanBle.ifBlank { device.bluetoothAddress },
+                        connectionKind = if (cleanBle.isNotBlank()) "BLUETOOTH" else device.connectionKind,
+                        ipAddress = cleanIp,
+                        ipPort = cleanPort,
+                        toolsStateJson = toolsJson,
+                        customFunctionsJson = device.customFunctionsJson,
+                        cachedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+        val path = "households/$householdId/devices/${device.id}"
+        return try {
+            requireUserId()
+            require(device.id.isNotBlank()) { "Device ID cannot be blank" }
+            db.collection("households").document(householdId)
+                .collection("devices").document(device.id)
+                .update(
+                    mapOf(
+                        "ipAddress" to cleanIp,
+                        "ipPort" to cleanPort,
+                        "toolsStateJson" to toolsJson,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateDeviceCustomFunctions(
         householdId: String,
         device: SmartDevice,
@@ -1161,6 +1239,33 @@ class SmartHomeRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteRoutine(householdId: String, routineId: String): Result<Unit> {
+        if (routineId.isBlank()) return Result.success(Unit)
+        if (isDeviceOnlyHousehold(householdId)) {
+            return try {
+                cacheDao.deleteRoutineById(routineId, GUEST_USER_ID)
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+        val path = "households/$householdId/routines/$routineId"
+        return try {
+            requireUserId()
+            db.collection("households").document(householdId)
+                .collection("routines").document(routineId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

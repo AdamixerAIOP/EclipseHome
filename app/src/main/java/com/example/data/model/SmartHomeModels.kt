@@ -134,9 +134,21 @@ data class SmartDevice(
     val parsedTools: Map<String, String> get() = DeviceToolsHelper.parseTools(parsedType, toolsStateJson)
     val parsedCustomFunctions: List<CustomDeviceFunction> get() = DeviceToolsHelper.parseCustomFunctions(customFunctionsJson)
     val isFavorite: Boolean get() = parsedTools["favorite"] != "false"
-    val isBluetoothLinked: Boolean get() = connectionKind == "BLUETOOTH" && bluetoothAddress.isNotBlank()
-    val isIpLinked: Boolean get() = ipAddress.isNotBlank()
-    val endpointLabel: String get() = if (ipAddress.isNotBlank()) "$ipAddress:$ipPort" else ""
+    val effectiveBluetoothAddress: String
+        get() = bluetoothAddress.ifBlank { parsedTools["bleAddress"].orEmpty().trim() }
+    val isBluetoothLinked: Boolean get() = effectiveBluetoothAddress.isNotBlank()
+    val hasCustomWebhook: Boolean
+        get() = parsedTools["customOnUrl"].orEmpty().isNotBlank() || parsedTools["customOffUrl"].orEmpty().isNotBlank()
+    val isIpLinked: Boolean get() = ipAddress.isNotBlank() || hasCustomWebhook || parsedTools["lanProtocol"] == "wol"
+    val hasLocalEndpoint: Boolean
+        get() = isIpLinked || isBluetoothLinked || parsedType == DeviceType.SPEAKER
+    val endpointLabel: String
+        get() = when {
+            ipAddress.isNotBlank() -> "$ipAddress:$ipPort"
+            hasCustomWebhook -> "Custom HTTP Webhook"
+            parsedTools["lanProtocol"] == "wol" -> "WoL (${parsedTools["macAddress"].orEmpty()})"
+            else -> ""
+        }
 }
 
 object DeviceToolsHelper {

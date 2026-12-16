@@ -3,9 +3,16 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.BluetoothDeviceManager
 import com.example.core.CapturedLocation
 import com.example.core.ConnectivityObserver
 import com.example.core.LanDeviceClient
+import com.example.core.LanProtocol
+import com.example.core.LocalRoutineStore
+import com.example.core.PendingRoutineConfirmation
+import com.example.core.RoutineExecutionProgress
+import com.example.core.RoutineNotificationAndSpeechHelper
+import com.example.core.RoutineTriggerMatcher
 import com.example.data.ai.SmartHomeAiAssistant
 import com.example.data.local.CacheMetaEntity
 import com.example.data.model.AdminContact
@@ -20,18 +27,26 @@ import com.example.data.model.EmergencyAlert
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
 import com.example.data.model.Household
+import com.example.data.model.HouseholdAutomationState
+import com.example.data.model.HouseholdLocationMode
+import com.example.data.model.HouseholdSecurityMode
 import com.example.data.model.InvitationStatus
 import com.example.data.model.LostDeviceCommand
 import com.example.data.model.LostDeviceRecord
+import com.example.data.model.RoutineAction
+import com.example.data.model.RoutineKind
 import com.example.data.model.RuleOperator
 import com.example.data.model.SmartDevice
+import com.example.data.model.SmartRoutine
 import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UiState
 import com.example.data.model.WalletUiState
+import com.example.data.model.WeatherConditionType
 import com.example.data.remote.InviteAdminOutcome
 import com.example.data.remote.SmartHomeRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,6 +62,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,6 +92,18 @@ class SmartHomeViewModel(
 
     private val _lanStatusByDeviceId = MutableStateFlow<Map<String, String>>(emptyMap())
     val lanStatusByDeviceId: StateFlow<Map<String, String>> = _lanStatusByDeviceId.asStateFlow()
+
+    private val _localSmartRoutines = MutableStateFlow(LocalRoutineStore.loadRoutines(appContext, currentUserId))
+    private val _automationState = MutableStateFlow(LocalRoutineStore.loadAutomationState(appContext, currentUserId))
+    val automationState: StateFlow<HouseholdAutomationState> = _automationState.asStateFlow()
+
+    private val _routineProgress = MutableStateFlow<RoutineExecutionProgress?>(null)
+    val routineProgress: StateFlow<RoutineExecutionProgress?> = _routineProgress.asStateFlow()
+
+    private val _pendingRoutineConfirmation = MutableStateFlow<PendingRoutineConfirmation?>(null)
+    val pendingRoutineConfirmation: StateFlow<PendingRoutineConfirmation?> = _pendingRoutineConfirmation.asStateFlow()
+    private var pendingConfirmationDeferred: CompletableDeferred<Boolean>? = null
+    private val firedTimeSlotKeys = LinkedHashSet<String>()
 
     private val _isCheckingInviteAccount = MutableStateFlow(false)
     val isCheckingInviteAccount: StateFlow<Boolean> = _isCheckingInviteAccount.asStateFlow()
@@ -243,6 +271,16 @@ class SmartHomeViewModel(
             (live as? UiState.Success)?.data ?: cached
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val smartRoutines: StateFlow<List<SmartRoutine>> =
+        combine(_localSmartRoutines, effectiveRoutines, effectiveDevices) { localList, legacyList, devices ->
+            val localIds = localList.map { it.id }.toSet()
+            val localNames = localList.map { it.name.lowercase() }.toSet()
+            val convertedLegacy = legacyList
+                .filter { it.id !in localIds && it.name.lowercase() !in localNames }
+                .map { LocalRoutineStore.fromLegacyHomeRoutine(it, devices) }
+            (localList + convertedLegacy).sortedByDescending { it.updatedAtMillis }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), _localSmartRoutines.value)
+
     val effectiveRules: StateFlow<List<AutomationRule>> =
         combine(rulesState, cachedRules) { live, cached ->
             (live as? UiState.Success)?.data ?: cached
@@ -333,6 +371,13 @@ class SmartHomeViewModel(
                 }
             }
         }
+        // Scheduled Time & Daily Routine evaluator (checks local clock every 20s)
+        viewModelScope.launch {
+            while (true) {
+                evaluateScheduledRoutinesNow()
+                delay(20_000L)
+            }
+        }
     }
 
     fun bootstrapHousehold() {
@@ -386,22 +431,60 @@ class SmartHomeViewModel(
         return loaded
     }
 
-    private fun dispatchBluetoothStateIfLinked(device: SmartDevice, powerOn: Boolean) {
-        val ctx = appContext ?: return
-        if (device.isBluetoothLinked) {
-            com.example.core.BluetoothDeviceManager.sendBestEffortGattState(
-                ctx,
-                device.bluetoothAddress,
-                powerOn
-            )
+    private fun dispatchHardwareCommand(
+        device: SmartDevice,
+        powerOn: Boolean,
+        numericValue: Long,
+        tools: Map<String, String>
+    ) {
+        var dispatchedAny = false
+
+        // 1. Real Bluetooth (Multi-profile BLE GATT + Classic Audio/AVRCP)
+        val ctx = appContext
+        if (ctx != null && (device.isBluetoothLinked || device.parsedType == DeviceType.SPEAKER)) {
+            dispatchedAny = true
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Sending via Bluetooth…")
+            BluetoothDeviceManager.sendDeviceCommand(
+                context = ctx,
+                address = device.effectiveBluetoothAddress,
+                deviceType = device.parsedType,
+                powerOn = powerOn,
+                numericValue = numericValue,
+                tools = tools
+            ) { btResult ->
+                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to btResult.detail)
+            }
+        }
+
+        // 2. Real Local Wi-Fi / LAN (Shelly, Tasmota, WLED, WiZ UDP, Yeelight TCP, Roku/TV, WoL, Custom URL)
+        if (device.isIpLinked) {
+            dispatchedAny = true
+            viewModelScope.launch {
+                val proto = LanProtocol.fromId(tools["lanProtocol"])
+                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Sending ${proto.displayName}…")
+                val cmdRes = LanDeviceClient.sendDeviceCommand(
+                    ip = device.ipAddress,
+                    port = device.ipPort,
+                    deviceName = device.name,
+                    deviceType = device.parsedType,
+                    powerOn = powerOn,
+                    numericValue = numericValue,
+                    tools = tools
+                )
+                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to cmdRes.statusLabel)
+            }
+        }
+
+        if (!dispatchedAny) {
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value +
+                (device.id to "Local link needed — open Device Tools to set Wi-Fi IP or Bluetooth")
         }
     }
 
     fun toggleDevice(device: SmartDevice) {
         val newPower = !device.powerOn
         val patchVersion = applyOptimisticPatch(deviceId = device.id, powerOn = newPower)
-        dispatchBluetoothStateIfLinked(device, newPower)
-        dispatchLanCommandIfLinked(device, newPower, device.numericValue, device.parsedTools)
+        dispatchHardwareCommand(device, newPower, device.numericValue, device.parsedTools)
         viewModelScope.launch {
             try {
                 val hId = resolveActiveHousehold()?.id
@@ -413,6 +496,7 @@ class SmartHomeViewModel(
                 res.onFailure {
                     _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
                 }
+                evaluateDeviceStatusRoutines(device.id, newPower, device.numericValue)
             } finally {
                 clearOptimisticPatch(device.id, patchVersion)
             }
@@ -421,7 +505,7 @@ class SmartHomeViewModel(
 
     fun setDeviceNumericValue(device: SmartDevice, value: Long) {
         val patchVersion = applyOptimisticPatch(deviceId = device.id, numericValue = value)
-        dispatchLanCommandIfLinked(device, device.powerOn, value, device.parsedTools)
+        dispatchHardwareCommand(device, device.powerOn, value, device.parsedTools)
         viewModelScope.launch {
             try {
                 val hId = resolveActiveHousehold()?.id
@@ -433,6 +517,7 @@ class SmartHomeViewModel(
                 res.onFailure {
                     _feedbackMessage.value = it.localizedMessage ?: "Could not adjust ${device.name}"
                 }
+                evaluateDeviceStatusRoutines(device.id, device.powerOn, value)
             } finally {
                 clearOptimisticPatch(device.id, patchVersion)
             }
@@ -452,8 +537,7 @@ class SmartHomeViewModel(
             numericValue = numericValue,
             toolsStateJson = DeviceToolsHelper.encodeTools(mergedTools)
         )
-        dispatchBluetoothStateIfLinked(device, powerOn)
-        dispatchLanCommandIfLinked(device, powerOn, numericValue, mergedTools)
+        dispatchHardwareCommand(device, powerOn, numericValue, mergedTools)
         viewModelScope.launch {
             try {
                 val hId = resolveActiveHousehold()?.id
@@ -465,9 +549,52 @@ class SmartHomeViewModel(
                 res.onFailure {
                     _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
                 }
+                evaluateDeviceStatusRoutines(device.id, powerOn, numericValue)
             } finally {
                 clearOptimisticPatch(device.id, patchVersion)
             }
+        }
+    }
+
+    fun updateDeviceLocalConnection(
+        device: SmartDevice,
+        ipAddress: String,
+        ipPort: Int,
+        lanProtocolId: String,
+        customOnUrl: String,
+        customOffUrl: String,
+        macAddress: String,
+        bluetoothAddress: String
+    ) {
+        viewModelScope.launch {
+            val hId = resolveActiveHousehold()?.id ?: return@launch
+            val res = repository.updateDeviceLocalConnection(
+                householdId = hId,
+                device = device,
+                ipAddress = ipAddress,
+                ipPort = ipPort,
+                lanProtocolId = lanProtocolId,
+                customOnUrl = customOnUrl,
+                customOffUrl = customOffUrl,
+                macAddress = macAddress,
+                bluetoothAddress = bluetoothAddress
+            )
+            res.fold(
+                onSuccess = {
+                    val proto = LanProtocol.fromId(lanProtocolId)
+                    val target = when {
+                        ipAddress.isNotBlank() -> "${proto.displayName} ($ipAddress:$ipPort)"
+                        customOnUrl.isNotBlank() -> "Custom HTTP Webhook"
+                        bluetoothAddress.isNotBlank() -> "Bluetooth ($bluetoothAddress)"
+                        else -> "Updated"
+                    }
+                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Linked • $target OK")
+                    _feedbackMessage.value = "${device.name} connected locally via $target"
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Could not save local connection"
+                }
+            )
         }
     }
 
@@ -503,11 +630,18 @@ class SmartHomeViewModel(
     }
 
     fun testDeviceLan(device: SmartDevice) {
-        if (!device.isIpLinked) return
-        viewModelScope.launch {
-            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Probing ${device.endpointLabel}…")
-            val probe = LanDeviceClient.testReachability(device.ipAddress, device.ipPort)
-            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to probe.statusLabel)
+        if (device.isIpLinked) {
+            val proto = LanProtocol.fromId(device.parsedTools["lanProtocol"])
+            viewModelScope.launch {
+                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Probing ${device.endpointLabel}…")
+                val probe = LanDeviceClient.testReachability(device.ipAddress, device.ipPort, proto)
+                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to probe.statusLabel)
+            }
+        } else if (device.isBluetoothLinked || device.parsedType == DeviceType.SPEAKER) {
+            dispatchHardwareCommand(device, device.powerOn, device.numericValue, device.parsedTools)
+        } else {
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value +
+                (device.id to "Set a local Wi-Fi IP or Bluetooth MAC first")
         }
     }
 
@@ -517,20 +651,11 @@ class SmartHomeViewModel(
         numericValue: Long,
         tools: Map<String, String>
     ) {
-        if (!device.isIpLinked) return
-        viewModelScope.launch {
-            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Sending LAN HTTP…")
-            val cmdRes = LanDeviceClient.sendDeviceCommand(
-                ip = device.ipAddress,
-                port = device.ipPort,
-                deviceName = device.name,
-                deviceType = device.parsedType,
-                powerOn = powerOn,
-                numericValue = numericValue,
-                tools = tools
-            )
-            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to cmdRes.statusLabel)
-        }
+        dispatchHardwareCommand(device, powerOn, numericValue, tools)
+    }
+
+    private fun dispatchBluetoothStateIfLinked(device: SmartDevice, powerOn: Boolean) {
+        // Routed through unified dispatchHardwareCommand to avoid duplicate GATT connections.
     }
 
     private val _upgradePromptEvent = MutableStateFlow<String?>(null)
@@ -849,15 +974,364 @@ class SmartHomeViewModel(
         }
     }
 
-    fun runRoutine(routine: HomeRoutine) {
-        val hId = currentHousehold()?.id ?: return
-        viewModelScope.launch {
-            val res = repository.runRoutine(hId, routine, effectiveDevices.value)
-            _feedbackMessage.value = res.fold(
-                onSuccess = { count -> "Routine '${routine.name}' ran ($count devices updated)" },
-                onFailure = { it.localizedMessage ?: "Failed to run routine" }
-            )
+    fun saveSmartRoutine(
+        routine: SmartRoutine,
+        walletState: WalletUiState? = null
+    ) {
+        val existingIdx = _localSmartRoutines.value.indexOfFirst { it.id == routine.id }
+        val isNew = existingIdx < 0
+        val effectiveTier = walletState?.tier ?: EclipseTier.FREE
+        val routineCap = when (effectiveTier) {
+            EclipseTier.FREE -> com.example.data.model.EclipsePlanLimits.FREE_MAX_ROUTINES
+            EclipseTier.PREMIUM_LITE -> com.example.data.model.EclipsePlanLimits.LITE_MAX_ROUTINES
+            EclipseTier.PREMIUM_FULL -> Int.MAX_VALUE
         }
+        if (isNew && effectiveTier != EclipseTier.PREMIUM_FULL && smartRoutines.value.size >= routineCap) {
+            val tierLabel = if (effectiveTier == EclipseTier.PREMIUM_LITE) "Premium-Lite" else "Free"
+            val msg = "$tierLabel plan limit reached (up to $routineCap routines). Upgrade to Full Premium for unlimited routines."
+            _feedbackMessage.value = msg
+            _upgradePromptEvent.value = msg
+            return
+        }
+
+        val updatedList = _localSmartRoutines.value.toMutableList().apply {
+            if (existingIdx >= 0) this[existingIdx] = routine else add(0, routine)
+        }
+        _localSmartRoutines.value = updatedList
+        LocalRoutineStore.saveRoutines(appContext, currentUserId, updatedList)
+        _feedbackMessage.value = "Routine '${routine.name}' saved"
+
+        // Mirror device actions to household Firestore/Room routines when present
+        val household = currentHousehold()
+        val legacySpecs = routine.extractLegacyDeviceSpecs()
+        if (isNew && household != null && legacySpecs.isNotEmpty()) {
+            viewModelScope.launch {
+                val summary = routine.allExecutableActions.take(3).joinToString(" • ") { act ->
+                    when (act) {
+                        is RoutineAction.ControlDevice -> "${act.deviceName.take(12)} ${if (act.powerOn) "ON" else "OFF"}"
+                        is RoutineAction.Delay -> "Wait ${act.formattedDuration()}"
+                        is RoutineAction.NotifyMembers -> "Notify"
+                        is RoutineAction.SpeakOnSpeaker -> "Speak"
+                        is RoutineAction.ConfirmToRun -> "Confirm"
+                        is RoutineAction.ChangeLocationMode -> "Mode: ${act.mode.name}"
+                        is RoutineAction.RunAnotherRoutine -> "Run ${act.targetRoutineName.take(10)}"
+                        is RoutineAction.ChangeSecurityMode -> "Security: ${act.mode.name}"
+                    }
+                }.ifBlank { routine.name }
+                repository.createRoutine(
+                    householdId = household.id,
+                    memberUids = household.memberUids,
+                    name = routine.name,
+                    subtitle = if (routine.kind == RoutineKind.DAILY) "Daily routine" else "${routine.allExecutableActions.size} action(s)",
+                    actionsSummary = summary,
+                    actionSpecs = legacySpecs
+                )
+            }
+        }
+    }
+
+    fun toggleSmartRoutineEnabled(routineId: String, enabled: Boolean) {
+        val current = _localSmartRoutines.value
+        val existingIdx = current.indexOfFirst { it.id == routineId }
+        val next = if (existingIdx >= 0) {
+            current.toMutableList().apply {
+                this[existingIdx] = this[existingIdx].copy(enabled = enabled, updatedAtMillis = System.currentTimeMillis())
+            }
+        } else {
+            val fromMerged = smartRoutines.value.firstOrNull { it.id == routineId } ?: return
+            listOf(fromMerged.copy(enabled = enabled, updatedAtMillis = System.currentTimeMillis())) + current
+        }
+        _localSmartRoutines.value = next
+        LocalRoutineStore.saveRoutines(appContext, currentUserId, next)
+    }
+
+    fun deleteSmartRoutine(routineId: String) {
+        val target = smartRoutines.value.firstOrNull { it.id == routineId }
+        val next = _localSmartRoutines.value.filterNot { it.id == routineId }
+        _localSmartRoutines.value = next
+        LocalRoutineStore.saveRoutines(appContext, currentUserId, next)
+        val hId = currentHousehold()?.id
+        if (hId != null) {
+            viewModelScope.launch {
+                val matchingLegacy = effectiveRoutines.value.firstOrNull {
+                    it.id == routineId || (target != null && it.name.equals(target.name, ignoreCase = true))
+                }
+                if (matchingLegacy != null) {
+                    repository.deleteRoutine(hId, matchingLegacy.id)
+                }
+            }
+        }
+        _feedbackMessage.value = "Routine deleted"
+    }
+
+    fun setLocationMode(mode: HouseholdLocationMode) {
+        val prev = _automationState.value
+        if (prev.locationMode == mode) return
+        val next = prev.copy(locationMode = mode)
+        _automationState.value = next
+        LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+        _feedbackMessage.value = "Location mode set to ${mode.name}"
+        smartRoutines.value
+            .filter { RoutineTriggerMatcher.matchesLocationMode(it, mode) }
+            .forEach { runSmartRoutine(it) }
+    }
+
+    fun setSecurityMode(mode: HouseholdSecurityMode) {
+        val prev = _automationState.value
+        if (prev.securityMode == mode) return
+        val next = prev.copy(securityMode = mode)
+        _automationState.value = next
+        LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+        _feedbackMessage.value = "Home Monitor set to ${mode.name}"
+        smartRoutines.value
+            .filter { RoutineTriggerMatcher.matchesSecurityMode(it, mode) }
+            .forEach { runSmartRoutine(it) }
+    }
+
+    fun setWeatherCondition(weather: WeatherConditionType) {
+        val prev = _automationState.value
+        if (prev.weather == weather) return
+        val next = prev.copy(weather = weather)
+        _automationState.value = next
+        LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+        smartRoutines.value
+            .filter { RoutineTriggerMatcher.matchesWeather(it, weather) }
+            .forEach { runSmartRoutine(it) }
+    }
+
+    fun resolveRoutineConfirmation(approved: Boolean) {
+        pendingConfirmationDeferred?.complete(approved)
+        pendingConfirmationDeferred = null
+        _pendingRoutineConfirmation.value = null
+    }
+
+    private fun evaluateScheduledRoutinesNow() {
+        val cal = Calendar.getInstance()
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val calDow = cal.get(Calendar.DAY_OF_WEEK) // 1=Sun, 2=Mon .. 7=Sat
+        val isoDow = if (calDow == Calendar.SUNDAY) 7 else calDow - 1
+        val minuteStamp = "${cal.get(Calendar.YEAR)}-${cal.get(Calendar.DAY_OF_YEAR)}-$hour:$minute"
+
+        smartRoutines.value.forEach { routine ->
+            val matchedActions = RoutineTriggerMatcher.matchesTime(routine, hour, minute, isoDow)
+            if (!matchedActions.isNullOrEmpty()) {
+                val key = "${routine.id}@$minuteStamp"
+                if (firedTimeSlotKeys.add(key)) {
+                    if (firedTimeSlotKeys.size > 200) {
+                        firedTimeSlotKeys.remove(firedTimeSlotKeys.first())
+                    }
+                    runSmartRoutine(routine, explicitActions = matchedActions)
+                }
+            }
+        }
+    }
+
+    private fun evaluateDeviceStatusRoutines(
+        deviceId: String,
+        newPowerOn: Boolean,
+        newNumericValue: Long,
+        visitedRoutineIds: Set<String> = emptySet()
+    ) {
+        smartRoutines.value
+            .filter { it.id !in visitedRoutineIds && RoutineTriggerMatcher.matchesDeviceChange(it, deviceId, newPowerOn, newNumericValue) }
+            .forEach { routine ->
+                runSmartRoutine(routine, visitedIds = visitedRoutineIds + routine.id)
+            }
+    }
+
+    fun runSmartRoutine(
+        routine: SmartRoutine,
+        explicitActions: List<RoutineAction>? = null,
+        visitedIds: Set<String> = emptySet()
+    ) {
+        if (routine.id in visitedIds && visitedIds.size > 4) return
+        val actionsToRun = explicitActions ?: routine.allExecutableActions
+        if (actionsToRun.isEmpty()) {
+            _feedbackMessage.value = "Routine '${routine.name}' has no actions configured."
+            return
+        }
+
+        viewModelScope.launch {
+            val visited = visitedIds + routine.id
+            val total = actionsToRun.size
+            var executedCount = 0
+            try {
+                for ((idx, action) in actionsToRun.withIndex()) {
+                    val stepNum = idx + 1
+                    when (action) {
+                        is RoutineAction.ControlDevice -> {
+                            val dev = effectiveDevices.value.firstOrNull { it.id == action.deviceId }
+                            if (dev != null) {
+                                val targetVal = action.numericValue ?: dev.numericValue
+                                _routineProgress.value = RoutineExecutionProgress(
+                                    routineId = routine.id,
+                                    routineName = routine.name,
+                                    stepDescription = "${dev.name} → ${if (action.powerOn) "ON" else "OFF"}",
+                                    stepIndex = stepNum,
+                                    totalSteps = total
+                                )
+                                val patchVersion = applyOptimisticPatch(
+                                    deviceId = dev.id,
+                                    powerOn = action.powerOn,
+                                    numericValue = targetVal
+                                )
+                                dispatchHardwareCommand(dev, action.powerOn, targetVal, dev.parsedTools)
+                                try {
+                                    val hId = resolveActiveHousehold()?.id
+                                    if (hId != null) {
+                                        repository.updateDeviceState(hId, dev, action.powerOn, targetVal)
+                                    }
+                                } finally {
+                                    clearOptimisticPatch(dev.id, patchVersion)
+                                }
+                                executedCount++
+                            }
+                        }
+
+                        is RoutineAction.Delay -> {
+                            var remainingSec = action.totalSeconds
+                            while (remainingSec > 0L) {
+                                val h = remainingSec / 3600L
+                                val m = (remainingSec % 3600L) / 60L
+                                val s = remainingSec % 60L
+                                _routineProgress.value = RoutineExecutionProgress(
+                                    routineId = routine.id,
+                                    routineName = routine.name,
+                                    stepDescription = String.format(java.util.Locale.US, "Waiting %02d:%02d:%02d…", h, m, s),
+                                    stepIndex = stepNum,
+                                    totalSteps = total
+                                )
+                                delay(1_000L)
+                                remainingSec--
+                            }
+                            executedCount++
+                        }
+
+                        is RoutineAction.NotifyMembers -> {
+                            _routineProgress.value = RoutineExecutionProgress(
+                                routineId = routine.id,
+                                routineName = routine.name,
+                                stepDescription = "Sending notification…",
+                                stepIndex = stepNum,
+                                totalSteps = total
+                            )
+                            val recipients = if (action.targetMembers.isEmpty()) "All members" else action.targetMembers.joinToString(", ")
+                            val camNote = if (action.attachCameraName.isNotBlank()) " [Camera: ${action.attachCameraName}]" else ""
+                            appContext?.let { ctx ->
+                                RoutineNotificationAndSpeechHelper.postRoutineNotification(
+                                    context = ctx,
+                                    title = routine.name,
+                                    message = action.message + camNote,
+                                    recipientsSummary = recipients
+                                )
+                            }
+                            _feedbackMessage.value = "${routine.name}: ${action.message}"
+                            executedCount++
+                        }
+
+                        is RoutineAction.SpeakOnSpeaker -> {
+                            _routineProgress.value = RoutineExecutionProgress(
+                                routineId = routine.id,
+                                routineName = routine.name,
+                                stepDescription = "Speaking message…",
+                                stepIndex = stepNum,
+                                totalSteps = total
+                            )
+                            appContext?.let { ctx ->
+                                RoutineNotificationAndSpeechHelper.speakAnnouncement(ctx, action.message)
+                            }
+                            executedCount++
+                        }
+
+                        is RoutineAction.ConfirmToRun -> {
+                            _routineProgress.value = RoutineExecutionProgress(
+                                routineId = routine.id,
+                                routineName = routine.name,
+                                stepDescription = "Waiting for confirmation…",
+                                stepIndex = stepNum,
+                                totalSteps = total
+                            )
+                            val deferred = CompletableDeferred<Boolean>()
+                            pendingConfirmationDeferred?.cancel()
+                            pendingConfirmationDeferred = deferred
+                            _pendingRoutineConfirmation.value = PendingRoutineConfirmation(
+                                routineId = routine.id,
+                                routineName = routine.name,
+                                promptMessage = action.promptMessage.ifBlank {
+                                    "Run the remaining actions in '${routine.name}'?"
+                                }
+                            )
+                            val approved = try {
+                                deferred.await()
+                            } catch (_: CancellationException) {
+                                false
+                            }
+                            if (!approved) {
+                                _feedbackMessage.value = "Routine '${routine.name}' cancelled"
+                                return@launch
+                            }
+                            executedCount++
+                        }
+
+                        is RoutineAction.ChangeLocationMode -> {
+                            _routineProgress.value = RoutineExecutionProgress(
+                                routineId = routine.id,
+                                routineName = routine.name,
+                                stepDescription = "Mode → ${action.mode.name}",
+                                stepIndex = stepNum,
+                                totalSteps = total
+                            )
+                            val next = _automationState.value.copy(locationMode = action.mode)
+                            _automationState.value = next
+                            LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+                            executedCount++
+                        }
+
+                        is RoutineAction.ChangeSecurityMode -> {
+                            _routineProgress.value = RoutineExecutionProgress(
+                                routineId = routine.id,
+                                routineName = routine.name,
+                                stepDescription = "Home Monitor → ${action.mode.name}",
+                                stepIndex = stepNum,
+                                totalSteps = total
+                            )
+                            val next = _automationState.value.copy(securityMode = action.mode)
+                            _automationState.value = next
+                            LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+                            executedCount++
+                        }
+
+                        is RoutineAction.RunAnotherRoutine -> {
+                            val chained = smartRoutines.value.firstOrNull { it.id == action.targetRoutineId }
+                            if (chained != null && chained.id !in visited) {
+                                _routineProgress.value = RoutineExecutionProgress(
+                                    routineId = routine.id,
+                                    routineName = routine.name,
+                                    stepDescription = "Running '${chained.name}'…",
+                                    stepIndex = stepNum,
+                                    totalSteps = total
+                                )
+                                runSmartRoutine(chained, visitedIds = visited)
+                                executedCount++
+                            }
+                        }
+                    }
+                }
+                _feedbackMessage.value = "Routine '${routine.name}' completed ($executedCount step(s))"
+            } finally {
+                if (_routineProgress.value?.routineId == routine.id) {
+                    _routineProgress.value = null
+                }
+            }
+        }
+    }
+
+    fun runRoutine(routine: HomeRoutine) {
+        val matched = smartRoutines.value.firstOrNull {
+            it.id == routine.id || it.name.equals(routine.name, ignoreCase = true)
+        } ?: LocalRoutineStore.fromLegacyHomeRoutine(routine, effectiveDevices.value)
+        runSmartRoutine(matched)
     }
 
     fun updateSensorReading(sensor: HomeSensor, newReading: Double) {

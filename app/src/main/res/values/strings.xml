@@ -102,4 +102,113 @@
     <string name="app_icon_cancel_action">Cancel</string>
     <string name="app_icon_active_badge">Active</string>
     <string name="app_icon_unlock_cta">Unlock with Premium-Lite</string>
+
+    <!-- Local Wi-Fi / LAN & Bluetooth Control -->
+    <string name="local_control_header">LOCAL WI-FI / LAN &amp; BLUETOOTH CONTROL</string>
+    <string name="local_control_not_bound">No local IP or Bluetooth address set — tap Configure</string>
+    <string name="local_control_bt_audio_ready">Ready via Bluetooth Audio / Media</string>
+    <string name="local_control_configure">Configure</string>
+    <string name="action_hide">Hide</string>
+    <string name="local_control_test_button">Test Connection</string>
+    <string name="local_scan_wifi">Scan Wi-Fi</string>
+    <string name="local_scan_stop">Stop Scan</string>
+    <string name="local_pick_bluetooth">Paired BT</string>
+    <string name="local_discovered_wifi_label">DISCOVERED ON WI-FI (%1$d)</string>
+    <string name="local_no_bonded_bt">No paired Bluetooth devices found. Pair in Android Bluetooth settings first.</string>
+    <string name="local_protocol_label">LOCAL PROTOCOL</string>
+    <string name="local_custom_on_url">Turn ON URL (GET)</string>
+    <string name="local_custom_off_url">Turn OFF URL (GET)</string>
+    <string name="local_ip_label">Local IP Address</string>
+    <string name="local_port_label">Port</string>
+    <string name="local_mac_label">Device MAC Address (Wake-on-LAN)</string>
+    <string name="local_ble_mac_optional">Bluetooth MAC Address (Optional)</string>
+    <string name="local_save_link">Save Local Link</string>
+    <string name="local_test_short">Test</string>
+
+    <!-- SmartThings-Style Routines (English) -->
+    <string name="routines_title">Routines</string>
+    <string name="routines_subtitle">Build real If / Then automations and scheduled daily routines for your home.</string>
+    <string name="routines_create_title">Create routine</string>
+    <string name="routines_edit_title">Edit routine</string>
+    <string name="routines_name_label">Routine name</string>
+    <string name="routines_name_placeholder">e.g. Good Morning, Movie Night</string>
+    <string name="routines_section_if">If</string>
+    <string name="routines_section_then">Then</string>
+    <string name="routines_add_condition">Add condition</string>
+    <string name="routines_add_action">Add action</string>
+    <string name="routines_daily_title">Daily routine</string>
+    <string name="routines_daily_subtitle">Set your routine to run at specific times of the day. For example, run different actions at 08:00, 14:00, and 20:00.</string>
+    <string name="routines_daily_add_slot">Add time slot</string>
+    <string name="routines_btn_cancel">Cancel</string>
+    <string name="routines_btn_save">Save</string>
+    <string name="routines_btn_done">Done</string>
+    <string name="routines_btn_run">Run</string>
+    <string name="routines_btn_new">Create routine</string>
+    <string name="routines_manual_section">MANUALLY RUN ROUTINES</string>
+    <string name="routines_auto_section">AUTOMATIC &amp; DAILY ROUTINES</string>
+    <string name="routines_empty">No routines yet. Tap Create routine to build your first If / Then or Daily routine.</string>
+
+    <!-- If (Conditions) -->
+    <string name="cond_manual_title">Manually run</string>
+    <string name="cond_manual_example">Example: Tap the button to run this routine.</string>
+    <string name="cond_time_title">Time</string>
+    <string name="cond_time_example">Example: Every day at 08:00</string>
+    <string name="cond_device_title">Device status</string>
+    <string name="cond_device_example">Example: When a light or door turns on</string>
+    <string name="cond_member_location_title">Member location</string>
+    <string name="cond_member_location_example">Example: When I arrive home</string>
+    <string name="cond_location_mode_title">Location mode</string>
+    <string name="cond_location_mode_example">Example: When mode is set to Away</string>
+    <string name="cond_weather_title">Weather</string>
+    <string name="cond_weather_example">Example: When it rains</string>
+    <string name="cond_security_mode_title">Security mode</string>
+    <string name="cond_security_mode_example">Example: When Home Monitor is Armed (away)</string>
+
+    <!-- Then (Actions) -->
+    <string name="act_control_devices_title">Control devices</string>
+    <string name="act_control_devices_example">Example: Turn on the light</string>
+    <string name="act_delay_title">Delay</string>
+    <string name="act_delay_example">Example: Wait 3 minutes</string>
+    <string name="act_delay_subtitle">Set how long to wait before running the next action.</string>
+    <string name="act_delay_hours">Hours</string>
+    <string name="act_delay_minutes">Minutes</string>
+    <string name="act_delay_seconds">Seconds</string>
+    <string name="act_notify_title">Notify someone</string>
+    <string name="act_notify_example">Receive a notification each time this routine starts.</string>
+    <string name="act_notify_send_members">Send notification to members</string>
+    <string name="act_notify_speak_speaker">Read message aloud on speaker</string>
+    <string name="act_notify_confirm_run">Confirm before running actions</string>
+    <string name="act_notify_message_label">Message</string>
+    <string name="act_notify_message_hint">Enter a notification message</string>
+    <string name="act_notify_specific_members">Send to specific members</string>
+    <string name="act_notify_all_members">Send to all members</string>
+    <string name="act_notify_attach_camera">Attach camera snapshot</string>
+    <string name="act_notify_no_camera">No camera added to EclipseHome</string>
+    <string name="act_location_mode_title">Change this location\'s mode</string>
+    <string name="act_location_mode_example">Example: Switch to Away</string>
+    <string name="act_run_routines_title">Run routines</string>
+    <string name="act_run_routines_example">Example: Run the Good Morning scene</string>
+    <string name="act_security_mode_title">Change security mode</string>
+    <string name="act_security_mode_example">Example: Switch Home Monitor to Armed (away)</string>
+
+    <!-- Location, Security, Weather & Presence Labels -->
+    <string name="mode_location_present">Home</string>
+    <string name="mode_location_away">Away</string>
+    <string name="mode_location_urgent">Urgent</string>
+    <string name="mode_security_armed_away">Armed (away)</string>
+    <string name="mode_security_armed_stay">Armed (stay)</string>
+    <string name="mode_security_disarmed">Disarmed</string>
+    <string name="presence_arrive_home">Arrive home</string>
+    <string name="presence_leave_home">Leave home</string>
+    <string name="weather_clear">Clear / Sunny</string>
+    <string name="weather_rain">Rain</string>
+    <string name="weather_cloudy">Cloudy</string>
+    <string name="weather_storm">Storm</string>
+    <string name="weather_hot">Hot</string>
+    <string name="weather_cold">Cold</string>
+    <string name="routines_confirm_dialog_title">Confirm routine execution</string>
+    <string name="routines_confirm_dialog_run">Run actions</string>
+    <string name="routines_running_banner">Running %1$s (%2$d/%3$d): %4$s</string>
+    <string name="routines_status_location">Location mode</string>
+    <string name="routines_status_security">Home Monitor</string>
 </resources>

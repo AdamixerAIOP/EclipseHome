@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -15,13 +16,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -30,24 +37,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.RoutineExecutionProgress
 import com.example.data.model.AutomationRule
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
+import com.example.data.model.HouseholdAutomationState
+import com.example.data.model.HouseholdLocationMode
+import com.example.data.model.HouseholdSecurityMode
 import com.example.data.model.RoutineActionSpec
+import com.example.data.model.RoutineKind
 import com.example.data.model.RuleOperator
 import com.example.data.model.SmartDevice
+import com.example.data.model.SmartRoutine
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
-import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.WhitePure
@@ -55,19 +70,32 @@ import com.example.ui.theme.WhitePure
 @Composable
 fun AutomationsScreen(
     routines: List<HomeRoutine>,
+    smartRoutines: List<SmartRoutine> = emptyList(),
+    automationState: HouseholdAutomationState = HouseholdAutomationState(),
+    executionProgress: RoutineExecutionProgress? = null,
     rules: List<AutomationRule>,
     sensors: List<HomeSensor>,
     devices: List<SmartDevice>,
     readOnlyOffline: Boolean,
     onRunRoutine: (HomeRoutine) -> Unit,
     onCreateRoutine: (String, String, String, List<RoutineActionSpec>) -> Unit,
+    onOpenCreateRoutineBuilder: (SmartRoutine?) -> Unit = {},
+    onRunSmartRoutine: (SmartRoutine) -> Unit = {},
+    onToggleSmartRoutineEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteSmartRoutine: (String) -> Unit = {},
+    onSetLocationMode: (HouseholdLocationMode) -> Unit = {},
+    onSetSecurityMode: (HouseholdSecurityMode) -> Unit = {},
     onToggleRule: (AutomationRule) -> Unit,
     onCreateRule: (String, HomeSensor, RuleOperator, Double, SmartDevice, Boolean, Long) -> Unit,
     extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     var showCreateRuleDialog by remember { mutableStateOf(false) }
-    var showCreateRoutineDialog by remember { mutableStateOf(false) }
+    var showModePickerDialog by remember { mutableStateOf(false) }
+    var showSecurityPickerDialog by remember { mutableStateOf(false) }
+
+    val manualRoutines = remember(smartRoutines) { smartRoutines.filter { it.isManualTrigger } }
+    val automaticRoutines = remember(smartRoutines) { smartRoutines.filter { !it.isManualTrigger } }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -80,104 +108,201 @@ fun AutomationsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(
-                text = "Routines & Automations",
-                style = MaterialTheme.typography.headlineMedium,
-                color = InkPrimary
-            )
-            Text(
-                text = "Launch one-tap scenes or configure IF-THEN rules driven by live sensor thresholds.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkSecondary
-            )
-        }
-
-        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "ONE-TAP ROUTINES",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OrchidGlow
-                )
-                if (!readOnlyOffline && devices.isNotEmpty()) {
-                    TextButton(
-                        onClick = { showCreateRoutineDialog = true },
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.routines_title),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = stringResource(R.string.routines_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary
+                    )
+                }
+                if (!readOnlyOffline) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onOpenCreateRoutineBuilder(null) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VioletDeep,
+                            contentColor = WhitePure
+                        ),
                         modifier = Modifier.testTag("add_routine_button")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New Routine", tint = OrchidGlow)
+                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.routines_btn_new))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("New Routine", color = OrchidGlow)
+                        Text(stringResource(R.string.routines_btn_new))
                     }
                 }
             }
         }
 
-        if (routines.isEmpty()) {
+        // Live Home Location Mode & Home Monitor Security Mode chips
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GlassCard(
+                    highlighted = false,
+                    accentColor = RoutineSkyBlue,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.routines_status_location),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoutineSkyBlue
+                            )
+                            Text(
+                                text = locationModeLabel(automationState.locationMode),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = InkPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = { if (!readOnlyOffline) showModePickerDialog = true },
+                            modifier = Modifier.testTag("routines_location_mode_button")
+                        ) {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = stringResource(R.string.routines_status_location), tint = RoutineSkyBlue)
+                        }
+                    }
+                }
+
+                GlassCard(
+                    highlighted = false,
+                    accentColor = RoutineShieldIndigo,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.routines_status_security),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoutineShieldIndigo
+                            )
+                            Text(
+                                text = securityModeLabel(automationState.securityMode),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = InkPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = { if (!readOnlyOffline) showSecurityPickerDialog = true },
+                            modifier = Modifier.testTag("routines_security_mode_button")
+                        ) {
+                            Icon(Icons.Rounded.Security, contentDescription = stringResource(R.string.routines_status_security), tint = RoutineShieldIndigo)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live Execution Banner (shows active steps and real Delay countdowns)
+        if (executionProgress != null) {
+            item {
+                GlassCard(
+                    highlighted = true,
+                    accentColor = EmeraldSafe,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("routine_execution_banner")
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.routines_running_banner,
+                            executionProgress.routineName,
+                            executionProgress.stepIndex,
+                            executionProgress.totalSteps,
+                            executionProgress.stepDescription
+                        ),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = InkPrimary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            if (executionProgress.totalSteps > 0) {
+                                executionProgress.stepIndex.toFloat() / executionProgress.totalSteps.toFloat()
+                            } else 1f
+                        },
+                        color = EmeraldSafe,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        if (smartRoutines.isEmpty()) {
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (devices.isEmpty()) {
-                            "Link a Bluetooth device first to create one-tap routines."
-                        } else {
-                            "No routines configured yet. Tap 'New Routine' to bundle device actions."
-                        },
+                        text = stringResource(R.string.routines_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = InkSecondary
                     )
                 }
             }
-        } else {
-            items(routines, key = { "rt_${it.id}" }) { routine ->
-                GlassCard(
-                    highlighted = routine.pinned,
-                    accentColor = VioletPrimary,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = routine.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = InkPrimary
-                            )
-                            Text(
-                                text = routine.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkSecondary
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            StatusPill(
-                                text = routine.actionsSummary,
-                                accentColor = OrchidGlow
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Button(
-                            onClick = { onRunRoutine(routine) },
-                            enabled = !readOnlyOffline,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VioletDeep,
-                                contentColor = WhitePure
-                            ),
-                            modifier = Modifier.testTag("run_routine_${routine.id}")
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Run ${routine.name}")
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Run")
-                        }
-                    }
-                }
+        }
+
+        if (manualRoutines.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.routines_manual_section),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OrchidGlow
+                )
+            }
+            items(manualRoutines, key = { "man_${it.id}" }) { routine ->
+                SmartRoutineCard(
+                    routine = routine,
+                    readOnlyOffline = readOnlyOffline,
+                    showEnableToggle = false,
+                    onRun = { onRunSmartRoutine(routine) },
+                    onToggleEnabled = { onToggleSmartRoutineEnabled(routine.id, it) },
+                    onEdit = { onOpenCreateRoutineBuilder(routine) },
+                    onDelete = { onDeleteSmartRoutine(routine.id) }
+                )
             }
         }
 
+        if (automaticRoutines.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.routines_auto_section),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RoutineSkyBlue
+                )
+            }
+            items(automaticRoutines, key = { "auto_${it.id}" }) { routine ->
+                SmartRoutineCard(
+                    routine = routine,
+                    readOnlyOffline = readOnlyOffline,
+                    showEnableToggle = true,
+                    onRun = { onRunSmartRoutine(routine) },
+                    onToggleEnabled = { onToggleSmartRoutineEnabled(routine.id, it) },
+                    onEdit = { onOpenCreateRoutineBuilder(routine) },
+                    onDelete = { onDeleteSmartRoutine(routine.id) }
+                )
+            }
+        }
+
+        // Sensor Threshold Automation Rules
         item {
             Spacer(modifier = Modifier.height(6.dp))
             Row(
@@ -186,7 +311,7 @@ fun AutomationsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "AUTOMATION RULES",
+                    text = "SENSOR THRESHOLD RULES",
                     style = MaterialTheme.typography.labelSmall,
                     color = CyanTelemetry
                 )
@@ -208,9 +333,9 @@ fun AutomationsScreen(
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = if (sensors.isEmpty() || devices.isEmpty()) {
-                            "Link a sensor-capable Bluetooth device to create IF-THEN automation rules."
+                            "Link a sensor-capable device to add numeric sensor threshold rules."
                         } else {
-                            "No automation rules yet. Tap 'New Rule' to automate a device on sensor changes."
+                            "No sensor threshold rules yet. Tap 'New Rule' to trigger a device on sensor telemetry."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = InkSecondary
@@ -273,13 +398,62 @@ fun AutomationsScreen(
         item { Spacer(modifier = Modifier.height(24.dp)) }
     }
 
-    if (showCreateRoutineDialog && devices.isNotEmpty()) {
-        CreateRoutineDialog(
-            devices = devices,
-            onDismiss = { showCreateRoutineDialog = false },
-            onConfirm = { name, subtitle, summary, specs ->
-                onCreateRoutine(name, subtitle, summary, specs)
-                showCreateRoutineDialog = false
+    if (showModePickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showModePickerDialog = false },
+            containerColor = MatteSheetSurface,
+            titleContentColor = InkPrimary,
+            title = { Text(stringResource(R.string.act_location_mode_title)) },
+            text = {
+                Column {
+                    HouseholdLocationMode.entries.forEachIndexed { idx, mode ->
+                        RadioRowItem(
+                            label = locationModeLabel(mode),
+                            selected = automationState.locationMode == mode,
+                            showDivider = idx < HouseholdLocationMode.entries.lastIndex,
+                            testTag = "quick_loc_${mode.name}",
+                            onClick = {
+                                onSetLocationMode(mode)
+                                showModePickerDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModePickerDialog = false }) {
+                    Text(stringResource(R.string.routines_btn_cancel))
+                }
+            }
+        )
+    }
+
+    if (showSecurityPickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showSecurityPickerDialog = false },
+            containerColor = MatteSheetSurface,
+            titleContentColor = InkPrimary,
+            title = { Text(stringResource(R.string.act_security_mode_title)) },
+            text = {
+                Column {
+                    HouseholdSecurityMode.entries.forEachIndexed { idx, mode ->
+                        RadioRowItem(
+                            label = securityModeLabel(mode),
+                            selected = automationState.securityMode == mode,
+                            showDivider = idx < HouseholdSecurityMode.entries.lastIndex,
+                            testTag = "quick_sec_${mode.name}",
+                            onClick = {
+                                onSetSecurityMode(mode)
+                                showSecurityPickerDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSecurityPickerDialog = false }) {
+                    Text(stringResource(R.string.routines_btn_cancel))
+                }
             }
         )
     }
@@ -298,91 +472,124 @@ fun AutomationsScreen(
 }
 
 @Composable
-private fun CreateRoutineDialog(
-    devices: List<SmartDevice>,
-    onDismiss: () -> Unit,
-    onConfirm: (String, String, String, List<RoutineActionSpec>) -> Unit
+private fun SmartRoutineCard(
+    routine: SmartRoutine,
+    readOnlyOffline: Boolean,
+    showEnableToggle: Boolean,
+    onRun: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var targetPowerOn by remember { mutableStateOf(true) }
-    val selectedIds = remember { mutableStateListOf(devices.first().id) }
+    val triggerText = if (routine.kind == RoutineKind.DAILY) {
+        "${stringResource(R.string.routines_daily_title)} • ${routine.dailySlots.joinToString(", ") { it.formattedTime() }}"
+    } else {
+        routine.conditions.firstOrNull()?.let { describeCondition(it) }
+            ?: stringResource(R.string.cond_manual_title)
+    }
+    val actionSummary = routine.allExecutableActions.firstOrNull()?.let { first ->
+        val extra = routine.allExecutableActions.size - 1
+        if (extra > 0) "${describeAction(first)} (+$extra)" else describeAction(first)
+    } ?: routine.lastRunSummary
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MatteSheetSurface,
-        titleContentColor = InkPrimary,
-        textContentColor = InkSecondary,
-        title = { Text("Create Routine") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Routine Name (e.g. Movie Night)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Power State", color = InkPrimary)
-                    Switch(checked = targetPowerOn, onCheckedChange = { targetPowerOn = it })
-                }
-                Text("Include Devices", style = MaterialTheme.typography.labelSmall, color = OrchidGlow)
-                devices.take(6).forEach { dev ->
-                    val checked = dev.id in selectedIds
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { isChecked ->
-                                if (isChecked && !checked) selectedIds.add(dev.id)
-                                else if (!isChecked) selectedIds.remove(dev.id)
-                            }
+    GlassCard(
+        highlighted = routine.enabled,
+        accentColor = if (routine.kind == RoutineKind.DAILY) RoutineSkyBlue else VioletPrimary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("smart_routine_card_${routine.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (routine.kind == RoutineKind.DAILY) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = RoutineSkyBlue,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Text("${dev.name} (${dev.parsedType.label})", color = InkPrimary)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = routine.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = InkPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${stringResource(R.string.routines_section_if)}: $triggerText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSecondary
+                )
+                if (actionSummary.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    StatusPill(
+                        text = "${stringResource(R.string.routines_section_then)}: $actionSummary",
+                        accentColor = OrchidGlow
+                    )
+                }
+            }
+
+            if (showEnableToggle) {
+                Switch(
+                    checked = routine.enabled,
+                    onCheckedChange = { if (!readOnlyOffline) onToggleEnabled(it) },
+                    enabled = !readOnlyOffline,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = WhitePure,
+                        checkedTrackColor = EmeraldSafe,
+                        uncheckedThumbColor = MatteCardWhite,
+                        uncheckedTrackColor = SwitchTrackOff,
+                        uncheckedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.testTag("routine_enable_${routine.id}")
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row {
+                if (!readOnlyOffline) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_routine_${routine.id}")
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.routines_edit_title), tint = InkSecondary)
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_routine_${routine.id}")
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = InkSecondary)
                     }
                 }
             }
-        },
-        confirmButton = {
             Button(
-                onClick = {
-                    val chosen = devices.filter { it.id in selectedIds }
-                    if (chosen.isNotEmpty()) {
-                        val cleanName = name.trim().ifBlank { "Quick Scene" }
-                        val specs = chosen.map {
-                            RoutineActionSpec(
-                                deviceId = it.id,
-                                targetPowerOn = targetPowerOn,
-                                targetValue = if (targetPowerOn) it.numericValue.toInt() else 0
-                            )
-                        }
-                        val summary = chosen.joinToString(" • ") {
-                            "${it.name.take(12)} ${if (targetPowerOn) "ON" else "OFF"}"
-                        }
-                        onConfirm(cleanName, "${chosen.size} device action(s)", summary, specs)
-                    }
-                },
-                enabled = selectedIds.isNotEmpty(),
+                onClick = onRun,
+                enabled = !readOnlyOffline,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = VioletDeep,
                     contentColor = WhitePure
-                )
+                ),
+                modifier = Modifier.testTag("run_routine_${routine.id}")
             ) {
-                Text("Save Routine")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = InkSecondary)
+                Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.routines_btn_run))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(stringResource(R.string.routines_btn_run))
             }
         }
-    )
+    }
 }
 
 @Composable

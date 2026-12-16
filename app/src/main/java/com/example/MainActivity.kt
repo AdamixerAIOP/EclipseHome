@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +56,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -69,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -96,6 +100,7 @@ import com.example.data.model.AnimationStyleSetting
 import com.example.data.model.CustomThemePreset
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.LostDeviceCommand
+import com.example.data.model.SmartRoutine
 import com.example.data.model.ThemeModeSetting
 import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UiState
@@ -111,6 +116,7 @@ import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AutomationsScreen
 import com.example.ui.screens.BluetoothAddDeviceSheet
 import com.example.ui.screens.ConnectivityGateOverlay
+import com.example.ui.screens.CreateRoutineOverlay
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeviceToolsSheet
 import com.example.ui.screens.DevicesHubScreen
@@ -396,6 +402,10 @@ private fun EclipseHomeShell(
     val refusedInvitationPopup by smartHomeVm.refusedInvitationPopup.collectAsStateWithLifecycle()
     val isRespondingToInvite by smartHomeVm.isRespondingToInvite.collectAsStateWithLifecycle()
     val lostDevices by smartHomeVm.lostDevices.collectAsStateWithLifecycle()
+    val smartRoutines by smartHomeVm.smartRoutines.collectAsStateWithLifecycle()
+    val automationState by smartHomeVm.automationState.collectAsStateWithLifecycle()
+    val routineProgress by smartHomeVm.routineProgress.collectAsStateWithLifecycle()
+    val pendingRoutineConfirmation by smartHomeVm.pendingRoutineConfirmation.collectAsStateWithLifecycle()
 
     val walletState by accountVm.walletState.collectAsStateWithLifecycle()
     val preferences by accountVm.preferences.collectAsStateWithLifecycle()
@@ -417,6 +427,8 @@ private fun EclipseHomeShell(
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showVirtualHouseMap by remember { mutableStateOf(false) }
     var showLostDeviceFinder by remember { mutableStateOf(false) }
+    var showCreateRoutineBuilder by remember { mutableStateOf(false) }
+    var editingSmartRoutine by remember { mutableStateOf<SmartRoutine?>(null) }
     var showSosSheet by remember { mutableStateOf(false) }
     var addDeviceFromSensors by remember { mutableStateOf<Boolean?>(null) }
     var activeToolsDeviceId by remember { mutableStateOf<String?>(null) }
@@ -642,7 +654,7 @@ private fun EclipseHomeShell(
         }
     }
 
-    if (currentTab != AppTab.HOME && !showVirtualHouseMap && !showLostDeviceFinder) {
+    if (currentTab != AppTab.HOME && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder) {
         BackHandler { currentTab = AppTab.HOME }
     }
 
@@ -874,6 +886,9 @@ private fun EclipseHomeShell(
 
                                             AppTab.ROUTINES -> AutomationsScreen(
                                                 routines = routines,
+                                                smartRoutines = smartRoutines,
+                                                automationState = automationState,
+                                                executionProgress = routineProgress,
                                                 rules = rules,
                                                 sensors = sensors,
                                                 devices = devices,
@@ -882,6 +897,15 @@ private fun EclipseHomeShell(
                                                 onCreateRoutine = { name, subtitle, actionsSummary, specs ->
                                                     smartHomeVm.createRoutine(name, subtitle, actionsSummary, specs, walletState)
                                                 },
+                                                onOpenCreateRoutineBuilder = { toEdit ->
+                                                    editingSmartRoutine = toEdit
+                                                    showCreateRoutineBuilder = true
+                                                },
+                                                onRunSmartRoutine = { smartHomeVm.runSmartRoutine(it) },
+                                                onToggleSmartRoutineEnabled = smartHomeVm::toggleSmartRoutineEnabled,
+                                                onDeleteSmartRoutine = smartHomeVm::deleteSmartRoutine,
+                                                onSetLocationMode = smartHomeVm::setLocationMode,
+                                                onSetSecurityMode = smartHomeVm::setSecurityMode,
                                                 onToggleRule = smartHomeVm::toggleRule,
                                                 onCreateRule = { name, sensor, op, threshold, dev, pOn, targetVal ->
                                                     smartHomeVm.createRule(name, sensor, op, threshold, dev, pOn, targetVal, walletState)
@@ -1128,18 +1152,36 @@ private fun EclipseHomeShell(
                             )
                         }
 
+                        if (showCreateRoutineBuilder) {
+                            CreateRoutineOverlay(
+                                editingRoutine = editingSmartRoutine,
+                                devices = devices,
+                                admins = admins,
+                                existingRoutines = smartRoutines,
+                                onCancel = {
+                                    showCreateRoutineBuilder = false
+                                    editingSmartRoutine = null
+                                },
+                                onSave = { builtRoutine ->
+                                    smartHomeVm.saveSmartRoutine(builtRoutine, walletState)
+                                    showCreateRoutineBuilder = false
+                                    editingSmartRoutine = null
+                                }
+                            )
+                        }
+
                         SnackbarHost(
                             hostState = snackbarHostState,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(
-                                    bottom = if (useRail || isImeVisible || showVirtualHouseMap || showLostDeviceFinder) 16.dp else floatingBarClearance + 4.dp,
+                                    bottom = if (useRail || isImeVisible || showVirtualHouseMap || showLostDeviceFinder || showCreateRoutineBuilder) 16.dp else floatingBarClearance + 4.dp,
                                     start = 16.dp,
                                     end = 16.dp
                                 )
                         )
 
-                        if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder) {
+                        if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder) {
                             FloatingLiquidGlassNavBar(
                                 items = floatingNavItems,
                                 selectedIndex = AppTab.entries.indexOf(currentTab),
@@ -1188,6 +1230,18 @@ private fun EclipseHomeShell(
                 isGeneratingCustomFunction = isGeneratingCustomFunction,
                 lanStatus = lanStatusByDeviceId[toolsDevice.id],
                 onTestLan = { smartHomeVm.testDeviceLan(toolsDevice) },
+                onUpdateLocalConnection = { ip, port, protoId, onUrl, offUrl, mac, ble ->
+                    smartHomeVm.updateDeviceLocalConnection(
+                        device = toolsDevice,
+                        ipAddress = ip,
+                        ipPort = port,
+                        lanProtocolId = protoId,
+                        customOnUrl = onUrl,
+                        customOffUrl = offUrl,
+                        macAddress = mac,
+                        bluetoothAddress = ble
+                    )
+                },
                 onApplyCustomFunction = { fn ->
                     smartHomeVm.applyCustomDeviceFunction(toolsDevice, fn)
                 },
@@ -1218,6 +1272,34 @@ private fun EclipseHomeShell(
                 onUnlinkDevice = {
                     smartHomeVm.removeDevice(toolsDevice)
                     activeToolsDeviceId = null
+                }
+            )
+        }
+
+        val pendingConfirm = pendingRoutineConfirmation
+        if (pendingConfirm != null) {
+            AlertDialog(
+                onDismissRequest = { smartHomeVm.resolveRoutineConfirmation(false) },
+                containerColor = resolvedPalette.sheetSurface,
+                titleContentColor = resolvedPalette.inkPrimary,
+                textContentColor = resolvedPalette.inkSecondary,
+                title = { Text(stringResource(R.string.routines_confirm_dialog_title)) },
+                text = { Text(pendingConfirm.promptMessage) },
+                confirmButton = {
+                    Button(
+                        onClick = { smartHomeVm.resolveRoutineConfirmation(true) },
+                        modifier = Modifier.testTag("routine_confirm_run_btn")
+                    ) {
+                        Text(stringResource(R.string.routines_confirm_dialog_run))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { smartHomeVm.resolveRoutineConfirmation(false) },
+                        modifier = Modifier.testTag("routine_confirm_cancel_btn")
+                    ) {
+                        Text(stringResource(R.string.routines_btn_cancel))
+                    }
                 }
             )
         }

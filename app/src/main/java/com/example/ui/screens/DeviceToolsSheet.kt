@@ -112,6 +112,15 @@ fun DeviceToolsSheet(
     isGeneratingCustomFunction: Boolean = false,
     lanStatus: String? = null,
     onTestLan: () -> Unit = {},
+    onUpdateLocalConnection: (
+        ipAddress: String,
+        ipPort: Int,
+        lanProtocolId: String,
+        customOnUrl: String,
+        customOffUrl: String,
+        macAddress: String,
+        bluetoothAddress: String
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     onApplyCustomFunction: (CustomDeviceFunction) -> Unit = {},
     onAddCustomFunction: (String, String, Boolean, Long?, String) -> Unit = { _, _, _, _, _ -> },
     onGenerateCustomFunctionWithUranium: (String) -> Unit = {},
@@ -120,7 +129,6 @@ fun DeviceToolsSheet(
     onUpdateTools: (powerOn: Boolean, numericValue: Long, toolsMap: Map<String, String>) -> Unit,
     onUnlinkDevice: () -> Unit
 ) {
-    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val type = device.parsedType
     val tools = device.parsedTools
@@ -136,9 +144,6 @@ fun DeviceToolsSheet(
         if (readOnlyOffline) return
         val next = tools.toMutableMap().apply { putAll(updates) }
         onUpdateTools(powerOn, numericValue, next)
-        if (device.isBluetoothLinked) {
-            BluetoothDeviceManager.sendBestEffortGattState(context, device.bluetoothAddress, powerOn)
-        }
     }
 
     ModalBottomSheet(
@@ -212,54 +217,13 @@ fun DeviceToolsSheet(
                 accentColor = if (device.powerOn) CyanTelemetry else InkSecondary
             )
 
-            if (device.isIpLinked) {
-                GlassCard(
-                    highlighted = false,
-                    accentColor = CyanTelemetry,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tools_lan_endpoint_card")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.lan_endpoint_title),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyanTelemetry
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "http://${device.endpointLabel}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkPrimary,
-                                modifier = Modifier.testTag("tools_lan_endpoint_text")
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onTestLan,
-                            enabled = !readOnlyOffline,
-                            modifier = Modifier.testTag("tools_test_lan_button")
-                        ) {
-                            Text("Test LAN", color = OrchidGlow)
-                        }
-                    }
-                    if (!lanStatus.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        StatusPill(
-                            text = lanStatus,
-                            accentColor = when {
-                                lanStatus.startsWith("Reachable") || lanStatus.endsWith("OK") -> EmeraldSafe
-                                lanStatus.startsWith("Probing") || lanStatus.startsWith("Sending") -> CyanTelemetry
-                                else -> AmberWarning
-                            }
-                        )
-                    }
-                }
-            }
+            LocalConnectionPanel(
+                device = device,
+                readOnlyOffline = readOnlyOffline,
+                liveStatus = lanStatus,
+                onTestConnection = onTestLan,
+                onSaveConnection = onUpdateLocalConnection
+            )
 
             when (type) {
                 DeviceType.TV -> TvToolDeck(

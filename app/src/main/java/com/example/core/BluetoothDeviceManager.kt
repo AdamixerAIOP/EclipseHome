@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
@@ -16,8 +17,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.example.data.model.DeviceType
 import kotlinx.coroutines.CoroutineScope
@@ -37,10 +41,35 @@ data class DiscoveredBluetoothDevice(
     val detectionReason: String
 )
 
+data class BluetoothCommandResult(
+    val delivered: Boolean,
+    val channelLabel: String,
+    val detail: String
+)
+
 object BluetoothDeviceManager {
     private const val TAG = "EclipseBluetooth"
+
+    // Standard Automation IO (0x1815 / 0x2A56)
     private val AUTOMATION_IO_SERVICE = UUID.fromString("00001815-0000-1000-8000-00805f9b34fb")
     private val AUTOMATION_DIGITAL_CHAR = UUID.fromString("00002a56-0000-1000-8000-00805f9b34fb")
+
+    // Common BLE LED strips/bulbs: ELK-BLEDOM (0xFFF0 / 0xFFF3)
+    private val BLEDOM_SERVICE = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
+    private val BLEDOM_WRITE_CHAR = UUID.fromString("0000fff3-0000-1000-8000-00805f9b34fb")
+
+    // Triones / HappyLighting / MagicHome BLE (0xFFD5 / 0xFFD9 and 0xFFE5 / 0xFFE9)
+    private val TRIONES_SERVICE = UUID.fromString("0000ffd5-0000-1000-8000-00805f9b34fb")
+    private val TRIONES_WRITE_CHAR = UUID.fromString("0000ffd9-0000-1000-8000-00805f9b34fb")
+    private val MAGIC_HOME_SERVICE = UUID.fromString("0000ffe5-0000-1000-8000-00805f9b34fb")
+    private val MAGIC_HOME_CHAR = UUID.fromString("0000ffe9-0000-1000-8000-00805f9b34fb")
+
+    // Nordic UART Service (ESP32 / Arduino smart relays)
+    private val NORDIC_UART_SERVICE = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
+    private val NORDIC_UART_RX_CHAR = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e")
+
+    private val GENERIC_ACCESS_SERVICE = UUID.fromString("00001800-0000-1000-8000-00805f9b34fb")
+    private val GENERIC_ATTR_SERVICE = UUID.fromString("00001801-0000-1000-8000-00805f9b34fb")
 
     fun requiredPermissions(): Array<String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -195,7 +224,7 @@ object BluetoothDeviceManager {
                     ?.map { it.uuid.toString().lowercase(Locale.US) }
                     .orEmpty()
                 val joinedUuids = serviceUuids.joinToString(",")
-                val hasKnownSmartUuid = "1815" in joinedUuids || "181a" in joinedUuids || "184e" in joinedUuids || "1853" in joinedUuids
+                val hasKnownSmartUuid = "1815" in joinedUuids || "181a" in joinedUuids || "184e" in joinedUuids || "1853" in joinedUuids || "fff0" in joinedUuids
                 val displayName = advName.ifBlank {
                     if (hasKnownSmartUuid) "Smart BLE Device (${address.takeLast(5)})" else return
                 }
@@ -285,7 +314,6 @@ object BluetoothDeviceManager {
         val lower = name.lowercase(Locale.US)
         val joinedUuids = serviceUuids.joinToString(",")
 
-        // 1. Name heuristics (most accurate for consumer smart TVs, ACs, bulbs, locks)
         when {
             listOf("tv", "bravia", "oled", "qled", "webos", "tizen", "roku", "fire tv", "chromecast", "apple tv", "hisense", "tcl").any { it in lower } ->
                 return DeviceType.TV to "Detected as TV (Bluetooth name signature)"
@@ -305,7 +333,7 @@ object BluetoothDeviceManager {
             listOf("cam", "camera", "ring", "arlo", "blink", "eufy", "wyze", "reolink", "doorbell").any { it in lower } ->
                 return DeviceType.CAMERA to "Detected as Camera (device signature)"
 
-            listOf("light", "lamp", "bulb", "hue", "lifx", "nanoleaf", "govee", "yeelight", "wiz", "led").any { it in lower } ->
+            listOf("light", "lamp", "bulb", "hue", "lifx", "nanoleaf", "govee", "yeelight", "wiz", "led", "elk-bledom", "triones").any { it in lower } ->
                 return DeviceType.LIGHT to "Detected as Smart Light (device signature)"
 
             listOf("plug", "outlet", "socket", "kasa", "tapo", "meross", "shelly", "switch").any { it in lower } ->
@@ -314,18 +342,17 @@ object BluetoothDeviceManager {
             listOf("sensor", "temp", "humid", "aqi", "hygrometer", "thermometer", "meter", "motion").any { it in lower } ->
                 return DeviceType.SENSOR_HUB to "Detected as Sensor Hub (telemetry signature)"
 
-            listOf("speaker", "soundbar", "sonos", "bose", "jbl", "marshall", "echo", "homepod", "audio", "subwoofer").any { it in lower } ->
+            listOf("speaker", "soundbar", "sonos", "bose", "jbl", "marshall", "echo", "homepod", "audio", "subwoofer", "buds", "airpods", "headphone").any { it in lower } ->
                 return DeviceType.SPEAKER to "Detected as Speaker (audio signature)"
         }
 
-        // 2. BLE GATT Service UUID classification
         when {
             "181a" in joinedUuids -> return DeviceType.SENSOR_HUB to "Detected as Sensor Hub (GATT 0x181A)"
             "1815" in joinedUuids -> return DeviceType.PLUG to "Detected as Smart Switch/Plug (GATT 0x1815)"
+            "fff0" in joinedUuids -> return DeviceType.LIGHT to "Detected as Smart BLE LED (GATT 0xFFF0)"
             "184e" in joinedUuids || "1853" in joinedUuids -> return DeviceType.SPEAKER to "Detected as Audio Device (BLE Audio)"
         }
 
-        // 3. Bluetooth Classic Device Class inspection
         if (bluetoothDeviceClass != null) {
             when (bluetoothDeviceClass) {
                 BluetoothClass.Device.AUDIO_VIDEO_VIDEO_DISPLAY_AND_LOUDSPEAKER,
@@ -346,68 +373,152 @@ object BluetoothDeviceManager {
     }
 
     /**
-     * Best-effort BLE GATT Automation IO write when controlling a real paired/discovered BLE device.
-     * Waits for [BluetoothGattCallback.onCharacteristicWrite] (or a bounded 4s timeout) before
-     * disconnecting so the BLE packet finishes transmitting over the air.
+     * Legacy convenience wrapper kept for backwards compatibility.
      */
     @SuppressLint("MissingPermission")
     fun sendBestEffortGattState(context: Context, address: String, powerOn: Boolean) {
-        if (address.isBlank() || !hasScanPermissions(context)) return
-        val adapter = getAdapter(context) ?: return
-        if (!adapter.isEnabled) return
-        val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
-        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        sendDeviceCommand(
+            context = context,
+            address = address,
+            deviceType = DeviceType.PLUG,
+            powerOn = powerOn,
+            numericValue = if (powerOn) 100L else 0L,
+            tools = emptyMap(),
+            onResult = {}
+        )
+    }
 
+    /**
+     * Multi-profile real Bluetooth controller:
+     * 1. For Bluetooth speakers/audio devices: applies real system AudioManager volume, mute,
+     *    and AVRCP Play/Pause/Next/Prev media key events.
+     * 2. For BLE smart devices (lights, plugs, locks, fans, ESP32 relays): connects GATT and writes
+     *    protocol-accurate frames across Automation IO (0x1815), ELK-BLEDOM LED (0xFFF0),
+     *    Triones/MagicHome LED (0xFFD5/0xFFE5), Nordic UART, or first writable custom characteristic.
+     */
+    @SuppressLint("MissingPermission")
+    fun sendDeviceCommand(
+        context: Context,
+        address: String,
+        deviceType: DeviceType,
+        powerOn: Boolean,
+        numericValue: Long,
+        tools: Map<String, String>,
+        onResult: (BluetoothCommandResult) -> Unit
+    ) {
+        // Real Bluetooth Audio / AVRCP control for speakers & media playback
+        if (deviceType == DeviceType.SPEAKER) {
+            val audioResult = dispatchBluetoothAudioControl(context, powerOn, numericValue, tools)
+            if (audioResult.delivered) {
+                onResult(audioResult)
+                return
+            }
+        }
+
+        if (address.isBlank()) {
+            onResult(BluetoothCommandResult(false, "Bluetooth", "No Bluetooth address linked"))
+            return
+        }
+        if (!hasScanPermissions(context)) {
+            onResult(BluetoothCommandResult(false, "Bluetooth", "Grant Bluetooth permission to control"))
+            return
+        }
+        val adapter = getAdapter(context)
+        if (adapter == null || !adapter.isEnabled) {
+            onResult(BluetoothCommandResult(false, "Bluetooth", "Turn on Bluetooth to control device"))
+            return
+        }
+
+        val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull()
+        if (device == null) {
+            onResult(BluetoothCommandResult(false, "Bluetooth", "Invalid Bluetooth address ($address)"))
+            return
+        }
+
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         try {
             var closed = false
             var gattRef: BluetoothGatt? = null
-            val timeoutRunnable = Runnable {
+
+            fun finishGatt(gatt: BluetoothGatt?, result: BluetoothCommandResult) {
                 if (!closed) {
                     closed = true
-                    runCatching { gattRef?.disconnect() }
-                    runCatching { gattRef?.close() }
+                    mainHandler.removeCallbacksAndMessages(null)
+                    runCatching { gatt?.disconnect() }
+                    runCatching { gatt?.close() }
+                    onResult(result)
                 }
             }
-            mainHandler.postDelayed(timeoutRunnable, 4_500L)
+
+            mainHandler.postDelayed({
+                finishGatt(
+                    gattRef,
+                    BluetoothCommandResult(
+                        delivered = false,
+                        channelLabel = "BLE GATT",
+                        detail = "BLE timeout — device out of range or asleep"
+                    )
+                )
+            }, 5_000L)
 
             gattRef = device.connectGatt(context.applicationContext, false, object : BluetoothGattCallback() {
-                private fun finishGatt(gatt: BluetoothGatt) {
-                    if (!closed) {
-                        closed = true
-                        mainHandler.removeCallbacks(timeoutRunnable)
-                        runCatching { gatt.disconnect() }
-                        runCatching { gatt.close() }
-                    }
-                }
+                private var usedProfile = "BLE GATT"
 
                 override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
                         gatt.discoverServices()
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                        finishGatt(gatt)
+                        finishGatt(
+                            gatt,
+                            BluetoothCommandResult(
+                                delivered = false,
+                                channelLabel = "BLE GATT",
+                                detail = "BLE disconnected (status $status)"
+                            )
+                        )
                     }
                 }
 
                 override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
-                        finishGatt(gatt)
+                        finishGatt(
+                            gatt,
+                            BluetoothCommandResult(false, "BLE GATT", "BLE service discovery failed ($status)")
+                        )
                         return
                     }
-                    val service = gatt.getService(AUTOMATION_IO_SERVICE)
-                    val char = service?.getCharacteristic(AUTOMATION_DIGITAL_CHAR)
-                    if (char == null) {
-                        finishGatt(gatt)
+
+                    val target = resolveWritableTarget(gatt, powerOn, numericValue)
+                    if (target == null) {
+                        finishGatt(
+                            gatt,
+                            BluetoothCommandResult(
+                                delivered = false,
+                                channelLabel = "BLE GATT",
+                                detail = "Connected, no writable smart-control characteristic found"
+                            )
+                        )
                         return
                     }
-                    val payload = byteArrayOf(if (powerOn) 0x01 else 0x00)
+
+                    usedProfile = target.first
+                    val char = target.second
+                    val payload = target.third
+                    val writeType = if ((char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 &&
+                        (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) == 0
+                    ) {
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    } else {
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    }
+
                     val started = try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            gatt.writeCharacteristic(
-                                char,
-                                payload,
-                                android.bluetooth.BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                            ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+                            gatt.writeCharacteristic(char, payload, writeType) ==
+                                android.bluetooth.BluetoothStatusCodes.SUCCESS
                         } else {
+                            @Suppress("DEPRECATION")
+                            char.writeType = writeType
                             @Suppress("DEPRECATION")
                             char.value = payload
                             @Suppress("DEPRECATION")
@@ -416,22 +527,145 @@ object BluetoothDeviceManager {
                     } catch (_: Exception) {
                         false
                     }
+
                     if (!started) {
-                        finishGatt(gatt)
+                        finishGatt(
+                            gatt,
+                            BluetoothCommandResult(false, usedProfile, "BLE write rejected by device")
+                        )
+                    } else if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
+                        // Allow packet to leave radio buffer then confirm
+                        mainHandler.postDelayed({
+                            finishGatt(
+                                gatt,
+                                BluetoothCommandResult(
+                                    delivered = true,
+                                    channelLabel = usedProfile,
+                                    detail = "Delivered via $usedProfile OK"
+                                )
+                            )
+                        }, 250L)
                     }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onCharacteristicWrite(
                     gatt: BluetoothGatt,
-                    characteristic: android.bluetooth.BluetoothGattCharacteristic,
+                    characteristic: BluetoothGattCharacteristic,
                     status: Int
                 ) {
-                    finishGatt(gatt)
+                    val ok = status == BluetoothGatt.GATT_SUCCESS
+                    finishGatt(
+                        gatt,
+                        BluetoothCommandResult(
+                            delivered = ok,
+                            channelLabel = usedProfile,
+                            detail = if (ok) "Delivered via $usedProfile OK" else "BLE write error ($status)"
+                        )
+                    )
                 }
             })
         } catch (e: Exception) {
-            Log.d(TAG, "Best-effort GATT write skipped for $address: ${e.message}")
+            Log.d(TAG, "BLE control error for $address: ${e.message}")
+            onResult(BluetoothCommandResult(false, "BLE", e.localizedMessage ?: "BLE control failed"))
+        }
+    }
+
+    private fun resolveWritableTarget(
+        gatt: BluetoothGatt,
+        powerOn: Boolean,
+        numericValue: Long
+    ): Triple<String, BluetoothGattCharacteristic, ByteArray>? {
+        // 1. Standard Automation IO
+        gatt.getService(AUTOMATION_IO_SERVICE)?.getCharacteristic(AUTOMATION_DIGITAL_CHAR)?.let { ch ->
+            return Triple("BLE Automation IO", ch, byteArrayOf(if (powerOn) 0x01 else 0x00))
+        }
+
+        // 2. ELK-BLEDOM smart LED strips & bulbs
+        gatt.getService(BLEDOM_SERVICE)?.getCharacteristic(BLEDOM_WRITE_CHAR)?.let { ch ->
+            val payload = if (powerOn) {
+                byteArrayOf(0x7E, 0x00, 0x04, 0xF0.toByte(), 0x00, 0x01, 0xFF.toByte(), 0x00, 0xEF.toByte())
+            } else {
+                byteArrayOf(0x7E, 0x00, 0x04, 0x00, 0x00, 0x00, 0xFF.toByte(), 0x00, 0xEF.toByte())
+            }
+            return Triple("BLE Smart LED (BLEDOM)", ch, payload)
+        }
+
+        // 3. Triones / HappyLighting / MagicHome BLE bulbs
+        val trionesChar = gatt.getService(TRIONES_SERVICE)?.getCharacteristic(TRIONES_WRITE_CHAR)
+            ?: gatt.getService(MAGIC_HOME_SERVICE)?.getCharacteristic(MAGIC_HOME_CHAR)
+        if (trionesChar != null) {
+            val payload = if (powerOn) {
+                byteArrayOf(0xCC.toByte(), 0x23, 0x33)
+            } else {
+                byteArrayOf(0xCC.toByte(), 0x24, 0x33)
+            }
+            return Triple("BLE Smart LED (Triones)", trionesChar, payload)
+        }
+
+        // 4. Nordic UART (ESP32 / Arduino relays)
+        gatt.getService(NORDIC_UART_SERVICE)?.getCharacteristic(NORDIC_UART_RX_CHAR)?.let { ch ->
+            val cmd = if (powerOn) "ON:$numericValue\n" else "OFF:0\n"
+            return Triple("BLE Nordic UART", ch, cmd.toByteArray(Charsets.UTF_8))
+        }
+
+        // 5. Generic custom writable GATT characteristic fallback
+        for (service in gatt.services.orEmpty()) {
+            if (service.uuid == GENERIC_ACCESS_SERVICE || service.uuid == GENERIC_ATTR_SERVICE) continue
+            for (ch in service.characteristics.orEmpty()) {
+                val props = ch.properties
+                val writable = (props and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
+                    (props and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                if (writable) {
+                    return Triple("BLE Custom GATT", ch, byteArrayOf(if (powerOn) 0x01 else 0x00))
+                }
+            }
+        }
+        return null
+    }
+
+    private fun dispatchBluetoothAudioControl(
+        context: Context,
+        powerOn: Boolean,
+        numericValue: Long,
+        tools: Map<String, String>
+    ): BluetoothCommandResult {
+        return try {
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return BluetoothCommandResult(false, "Audio", "AudioManager unavailable")
+
+            val muted = tools["muted"] == "true" || !powerOn
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val targetVol = if (muted) {
+                0
+            } else {
+                ((numericValue.coerceIn(0L, 100L) * maxVol) / 100L).toInt().coerceIn(0, maxVol)
+            }
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+
+            val mediaKey = when (tools["lastTrackAction"]) {
+                "NEXT" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                "PREV" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                else -> when (tools["playback"]) {
+                    "Playing" -> if (powerOn) KeyEvent.KEYCODE_MEDIA_PLAY else KeyEvent.KEYCODE_MEDIA_PAUSE
+                    "Paused" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                    else -> null
+                }
+            }
+            if (mediaKey != null) {
+                val now = SystemClock.uptimeMillis()
+                audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, mediaKey, 0))
+                audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, mediaKey, 0))
+            }
+
+            val volPct = if (muted) 0 else numericValue.coerceIn(0L, 100L)
+            BluetoothCommandResult(
+                delivered = true,
+                channelLabel = "Bluetooth Audio / AVRCP",
+                detail = "Delivered via Bluetooth Audio (Vol $volPct%) OK"
+            )
+        } catch (e: Exception) {
+            BluetoothCommandResult(false, "Bluetooth Audio", e.localizedMessage ?: "Audio control error")
         }
     }
 }
