@@ -28,6 +28,8 @@ import com.example.data.remote.EclipseCloudRepository
 import com.example.data.remote.SmartHomeRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -84,7 +86,16 @@ class EclipseAccountViewModel(
         )
         lastSyncedStreakDays = loaded.streakDays
 
-        viewModelScope.launch {
+        // Heal any stale duplicate launcher alias from older builds and keep UI synced with OS state
+        val activeAliasPreset = LauncherIconManager.reconcileSingleActiveAlias(
+            appContext,
+            LauncherLogoPreset.fromId(_preferences.value.launcherLogoPreset)
+        )
+        if (_preferences.value.launcherLogoPreset != activeAliasPreset.id) {
+            _preferences.value = _preferences.value.copy(launcherLogoPreset = activeAliasPreset.id)
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
             if (currentUserId == SmartHomeRepository.GUEST_USER_ID) {
                 _cloudSyncState.value = CloudSyncUiState(
                     isSyncing = false,
@@ -95,10 +106,14 @@ class EclipseAccountViewModel(
                     isSyncing = true,
                     statusLabel = "Syncing with Google Cloud…"
                 )
-                val wRes = cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified)
-                val tRes = cloudRepository.syncAiThreadsFromCloud(currentUserId)
-                val aRes = cloudRepository.syncActivityLogsFromCloud(currentUserId)
-                val err = wRes.exceptionOrNull() ?: tRes.exceptionOrNull() ?: aRes.exceptionOrNull()
+                val err = coroutineScope {
+                    val wDef = async { cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified) }
+                    val tDef = async { cloudRepository.syncAiThreadsFromCloud(currentUserId) }
+                    val aDef = async { cloudRepository.syncActivityLogsFromCloud(currentUserId) }
+                    wDef.await().exceptionOrNull()
+                        ?: tDef.await().exceptionOrNull()
+                        ?: aDef.await().exceptionOrNull()
+                }
                 val now = System.currentTimeMillis()
                 _cloudSyncState.value = if (err == null) {
                     CloudSyncUiState(
@@ -128,27 +143,29 @@ class EclipseAccountViewModel(
 
         viewModelScope.launch {
             linkedEcosystems.collect { list ->
-                reconcileInstalledEcosystems(list)
+                if (list.any { it.linked }) {
+                    reconcileInstalledEcosystems(list)
+                }
             }
         }
     }
 
     fun reconcileInstalledEcosystems(list: List<LinkedEcosystemDoc> = linkedEcosystems.value) {
         if (!walletState.value.isPremium || currentUserId == SmartHomeRepository.GUEST_USER_ID) return
-        list.forEach { doc ->
-            if (doc.linked) {
+        val linkedDocs = list.filter { it.linked }
+        if (linkedDocs.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            linkedDocs.forEach { doc ->
                 val eco = TrustedEcosystem.fromRaw(doc.provider) ?: return@forEach
                 if (!TrustedAppChecker.isInstalled(appContext, eco)) {
-                    viewModelScope.launch {
-                        cloudRepository.setTrustedEcosystemLink(
-                            userId = currentUserId,
-                            isPremium = true,
-                            providerInput = eco.providerId,
-                            linked = false,
-                            accountLabel = doc.accountLabel.ifBlank { eco.displayName },
-                            syncedDeviceCount = 0
-                        )
-                    }
+                    cloudRepository.setTrustedEcosystemLink(
+                        userId = currentUserId,
+                        isPremium = true,
+                        providerInput = eco.providerId,
+                        linked = false,
+                        accountLabel = doc.accountLabel.ifBlank { eco.displayName },
+                        syncedDeviceCount = 0
+                    )
                 }
             }
         }
@@ -164,17 +181,22 @@ class EclipseAccountViewModel(
             return
         }
         if (_cloudSyncState.value.isSyncing) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _cloudSyncState.value = _cloudSyncState.value.copy(
                 isSyncing = true,
                 statusLabel = "Syncing preferences, wallet & AI history…",
                 lastError = null
             )
-            val pRes = cloudRepository.savePreferences(currentUserId, _preferences.value)
-            val wRes = cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified)
-            val tRes = cloudRepository.syncAiThreadsFromCloud(currentUserId)
-            val aRes = cloudRepository.syncActivityLogsFromCloud(currentUserId)
-            val err = pRes.exceptionOrNull() ?: wRes.exceptionOrNull() ?: tRes.exceptionOrNull() ?: aRes.exceptionOrNull()
+            val err = coroutineScope {
+                val pDef = async { cloudRepository.savePreferences(currentUserId, _preferences.value) }
+                val wDef = async { cloudRepository.syncWalletWithCloud(currentUserId, currentUserEmail, currentEmailVerified) }
+                val tDef = async { cloudRepository.syncAiThreadsFromCloud(currentUserId) }
+                val aDef = async { cloudRepository.syncActivityLogsFromCloud(currentUserId) }
+                pDef.await().exceptionOrNull()
+                    ?: wDef.await().exceptionOrNull()
+                    ?: tDef.await().exceptionOrNull()
+                    ?: aDef.await().exceptionOrNull()
+            }
             val now = System.currentTimeMillis()
             if (err == null) {
                 _cloudSyncState.value = CloudSyncUiState(
@@ -213,6 +235,7 @@ class EclipseAccountViewModel(
     }
 
     fun onAppForeground() {
+        TrustedAppChecker.invalidateCache()
         val updated = walletStore.onForegroundSessionStart()
         syncStreakAwardIfChanged(updated)
         reconcileInstalledEcosystems()
@@ -259,7 +282,7 @@ class EclipseAccountViewModel(
             res.fold(
                 onSuccess = {
                     cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
-                    _feedbackMessage.value = "EclipseHome Premium-Lite unlocked! Enjoy AI 5 (100k), 3.5 Light (1M), 25-item caps & 3D Map."
+                    _feedbackMessage.value = "EclipseHome Premium-Lite unlocked! Enjoy AI 3.5 Light (1M), 25k/hr pool, 25-item caps & 3D Map."
                 },
                 onFailure = { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "Need ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST} coins or a ${EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS}-day streak."
@@ -342,13 +365,17 @@ class EclipseAccountViewModel(
     }
 
     fun setLauncherLogoPreset(preset: LauncherLogoPreset) {
-        if (!walletState.value.isFullPremium && preset != LauncherLogoPreset.DEFAULT_ECLIPSE) {
-            _feedbackMessage.value = "Launcher Icon Presets require Full EclipseHome Premium."
+        if (!walletState.value.hasPremiumLiteOrFull && preset != LauncherLogoPreset.DEFAULT_ECLIPSE) {
+            _feedbackMessage.value = "App Icon presets require EclipseHome Premium-Lite or Full Premium."
             return
         }
-        LauncherIconManager.applyLauncherPreset(appContext, preset)
+        val changed = LauncherIconManager.applyLauncherPreset(appContext, preset)
         updatePreferences(_preferences.value.copy(launcherLogoPreset = preset.id))
-        _feedbackMessage.value = "App icon preset set to ${preset.label}"
+        _feedbackMessage.value = if (changed) {
+            "App icon changed to ${preset.label}"
+        } else {
+            "${preset.label} is already your active app icon"
+        }
     }
 
     fun applyCustomLogoBitmap(bitmap: Bitmap) {

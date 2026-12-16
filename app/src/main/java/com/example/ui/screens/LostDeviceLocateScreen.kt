@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -25,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,14 +84,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.core.CapturedLocation
 import com.example.core.EclipseDeviceAdminReceiver
 import com.example.core.EmergencyLocationHelper
+import com.example.core.LocationPermissionLevel
 import com.example.core.LostDeviceAlarmController
 import com.example.data.model.LostDeviceCommand
 import com.example.data.model.LostDeviceRecord
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.rememberLocationPermissionFlow
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.EclipseTheme
@@ -143,7 +147,6 @@ fun LostDeviceLocateScreen(
     val localRinging by LostDeviceAlarmController.isRinging.collectAsStateWithLifecycle()
 
     var adminRefreshTick by remember { mutableIntStateOf(0) }
-    var hasLocationPerm by remember { mutableStateOf(EmergencyLocationHelper.hasLocationPermission(context)) }
     var isLocating by remember { mutableStateOf(false) }
     var selectedDeviceId by remember { mutableStateOf<String?>(localDeviceId) }
     var lostModeTargetDevice by remember { mutableStateOf<LostDeviceRecord?>(null) }
@@ -159,11 +162,27 @@ fun LostDeviceLocateScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 adminRefreshTick++
-                hasLocationPerm = EmergencyLocationHelper.hasLocationPermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val locationFlow = rememberLocationPermissionFlow { updatedLevel ->
+        if (updatedLevel != LocationPermissionLevel.DENIED && !readOnlyOffline && !isDeviceOnlyMode) {
+            scope.launch {
+                isLocating = true
+                val loc = EmergencyLocationHelper.fetchCurrentLocation(context)
+                onSyncLocalDevice(
+                    loc,
+                    readBatteryPercent(context),
+                    EclipseDeviceAdminReceiver.isAdminActive(context),
+                    false,
+                    ""
+                )
+                isLocating = false
+            }
+        }
     }
 
     val deviceAdminLauncher = rememberLauncherForActivityResult(
@@ -179,26 +198,6 @@ fun LostDeviceLocateScreen(
                 false,
                 ""
             )
-        }
-    }
-
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        hasLocationPerm = grants.values.any { it } || EmergencyLocationHelper.hasLocationPermission(context)
-        if (hasLocationPerm && !readOnlyOffline && !isDeviceOnlyMode) {
-            scope.launch {
-                isLocating = true
-                val loc = EmergencyLocationHelper.fetchCurrentLocation(context)
-                onSyncLocalDevice(
-                    loc,
-                    readBatteryPercent(context),
-                    EclipseDeviceAdminReceiver.isAdminActive(context),
-                    false,
-                    ""
-                )
-                isLocating = false
-            }
         }
     }
 
@@ -267,13 +266,8 @@ fun LostDeviceLocateScreen(
             }
             IconButton(
                 onClick = {
-                    if (!hasLocationPerm) {
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
+                    if (!locationFlow.hasForegroundPermission) {
+                        locationFlow.requestForegroundLocation()
                     } else if (!readOnlyOffline && !isDeviceOnlyMode) {
                         scope.launch {
                             isLocating = true
@@ -306,9 +300,19 @@ fun LostDeviceLocateScreen(
         ) {
             // Device Admin & GPS Enrollment Card
             item {
+                val gpsStatusAccent = when (locationFlow.level) {
+                    LocationPermissionLevel.ALWAYS_ALLOWED -> EmeraldSafe
+                    LocationPermissionLevel.FOREGROUND_ONLY -> AmberWarning
+                    LocationPermissionLevel.DENIED -> CrimsonSos
+                }
+                val gpsStatusLabel = when (locationFlow.level) {
+                    LocationPermissionLevel.ALWAYS_ALLOWED -> stringResource(R.string.location_status_always)
+                    LocationPermissionLevel.FOREGROUND_ONLY -> stringResource(R.string.location_status_while_using)
+                    LocationPermissionLevel.DENIED -> stringResource(R.string.location_status_denied)
+                }
                 GlassCard(
-                    highlighted = !isDeviceAdminActive || !hasLocationPerm,
-                    accentColor = if (isDeviceAdminActive) EmeraldSafe else AmberWarning,
+                    highlighted = !isDeviceAdminActive || !locationFlow.hasAlwaysAllowPermission,
+                    accentColor = if (isDeviceAdminActive && locationFlow.hasAlwaysAllowPermission) EmeraldSafe else AmberWarning,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -360,22 +364,75 @@ fun LostDeviceLocateScreen(
                         }
                     }
 
-                    if (!hasLocationPerm) {
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Rounded.GpsFixed,
+                                contentDescription = "Background GPS status",
+                                tint = gpsStatusAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Background GPS Tracking",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.inkPrimary
+                                )
+                                Text(
+                                    text = when (locationFlow.level) {
+                                        LocationPermissionLevel.ALWAYS_ALLOWED ->
+                                            "\"${locationFlow.backgroundOptionLabel}\" active for lost device tracking"
+                                        LocationPermissionLevel.FOREGROUND_ONLY ->
+                                            "Upgrade to \"${locationFlow.backgroundOptionLabel}\" so this phone can be located even when closed"
+                                        LocationPermissionLevel.DENIED ->
+                                            "Grant GPS permission for live lost device location"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.inkSecondary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(text = gpsStatusLabel, accentColor = gpsStatusAccent)
+                    }
+
+                    if (!locationFlow.hasForegroundPermission) {
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = {
-                                locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("grant_locate_gps_button")
+                            onClick = { locationFlow.requestAlwaysAllowLocation() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("grant_locate_gps_button")
                         ) {
                             Icon(Icons.Rounded.GpsFixed, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Grant GPS Location for Live Tracking")
+                        }
+                    } else if (!locationFlow.hasAlwaysAllowPermission) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { locationFlow.requestAlwaysAllowLocation() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.geminiBlueAction,
+                                contentColor = WhitePure
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("lost_device_always_allow_button")
+                        ) {
+                            Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Enable \"${locationFlow.backgroundOptionLabel}\"")
                         }
                     }
                 }

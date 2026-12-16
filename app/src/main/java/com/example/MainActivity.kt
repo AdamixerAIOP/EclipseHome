@@ -335,7 +335,8 @@ private fun EclipseHomeShell(
                     currentUserId = currentUserId,
                     currentUserEmail = currentUserEmail,
                     currentUserName = currentUserName,
-                    isDeviceOnlyMode = isDeviceOnlyMode
+                    isDeviceOnlyMode = isDeviceOnlyMode,
+                    appContext = context.applicationContext
                 )
             }
         }
@@ -423,7 +424,7 @@ private fun EclipseHomeShell(
     var activeStudioSection by remember { mutableStateOf<StudioSheetSection?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val smartThingsInstalled = remember(linkedEcosystems, currentTab, showVirtualHouseMap) {
+    val smartThingsInstalled = remember(linkedEcosystems) {
         TrustedAppChecker.isInstalled(context, TrustedEcosystem.SMARTTHINGS)
     }
     val smartThingsLinked = remember(linkedEcosystems, smartThingsInstalled) {
@@ -522,6 +523,13 @@ private fun EclipseHomeShell(
             if (selectedAiModel != preferred) {
                 aiVm.selectModel(preferred)
             }
+        } else if (!walletState.canAccessModel(selectedAiModel)) {
+            val fallback = if (walletState.hasPremiumLiteOrFull) {
+                EclipseAiModel.LIGHT_3_5
+            } else {
+                EclipseAiModel.CARBON
+            }
+            aiVm.selectModel(fallback)
         }
     }
 
@@ -759,16 +767,12 @@ private fun EclipseHomeShell(
                                         }
                                     }
                                 } else {
-                                    val animMs = (260 * resolvedPalette.animationScale).toInt().coerceIn(80, 420)
+                                    val animMs = (120 * resolvedPalette.animationScale).toInt().coerceIn(50, 180)
+                                    val exitMs = (animMs * 0.7f).toInt().coerceAtLeast(45)
                                     AnimatedContent(
                                         targetState = currentTab,
                                         transitionSpec = {
-                                            val forward = targetState.ordinal >= initialState.ordinal
-                                            (fadeIn(tween(animMs)) + slideInHorizontally(tween(animMs)) {
-                                                if (forward) it / 8 else -it / 8
-                                            }) togetherWith (fadeOut(tween(animMs / 2)) + slideOutHorizontally(tween(animMs)) {
-                                                if (forward) -it / 10 else it / 10
-                                            })
+                                            fadeIn(tween(animMs)) togetherWith fadeOut(tween(exitMs))
                                         },
                                         label = "tab_transition",
                                         modifier = Modifier.weight(1f)

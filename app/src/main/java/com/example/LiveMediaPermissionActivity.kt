@@ -5,20 +5,29 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.example.core.EclipseLiveCoordinator
 import com.example.core.EclipseLiveScreenService
 import com.example.core.LiveOverlayMode
 import com.example.core.configureAppCheck
+import kotlin.math.max
 
 /**
  * Transparent trampoline Activity used by the cross-app AI Live overlay when
- * runtime Camera, Microphone, or MediaProjection Screen Share consent is needed.
+ * runtime Camera, Microphone, Android Photo Picker, or MediaProjection Screen Share
+ * consent is needed.
+ *
+ * Automatically hides floating overlay windows while Android system dialogs are open
+ * so Android 12-16 tapjacking protection never blocks taps on "Start now" or "Allow".
  */
 class LiveMediaPermissionActivity : ComponentActivity() {
 
@@ -38,9 +47,25 @@ class LiveMediaPermissionActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            EclipseLiveCoordinator.setMicListening(true)
+            EclipseLiveCoordinator.setMicMuted(false)
+            EclipseLiveCoordinator.setLivePaused(false)
         } else {
-            EclipseLiveCoordinator.setStatusBanner("Microphone permission is required for voice.")
+            EclipseLiveCoordinator.setMicMuted(true)
+            EclipseLiveCoordinator.setStatusBanner("Microphone permission is required for live voice.")
+        }
+        finishWithoutAnim()
+    }
+
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val bitmap = decodeDownscaledBitmap(uri, maxDimensionPx = 1024)
+            if (bitmap != null) {
+                EclipseLiveCoordinator.setAttachedPhoto(bitmap)
+            } else {
+                EclipseLiveCoordinator.setStatusBanner("Could not read selected photo.")
+            }
         }
         finishWithoutAnim()
     }
@@ -50,7 +75,7 @@ class LiveMediaPermissionActivity : ComponentActivity() {
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK && res.data != null) {
             EclipseLiveScreenService.start(this, res.resultCode, res.data!!)
-            EclipseLiveCoordinator.setStatusBanner("Live screen sharing active.")
+            EclipseLiveCoordinator.setStatusBanner("Screen sharing live")
             val showMode = intent?.getStringExtra(EXTRA_POST_SHARE_MODE)
             if (showMode == LiveOverlayMode.REDUCED_ORB.name && EclipseLiveCoordinator.canDrawOverlays(this)) {
                 EclipseLiveCoordinator.collapseToReducedOrb(this)
@@ -72,6 +97,8 @@ class LiveMediaPermissionActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        // Hide floating overlay windows before launching any system dialog so taps are never blocked
+        EclipseLiveCoordinator.setTemporarilyHiddenForDialog(true)
         requestedAction = intent?.getStringExtra(EXTRA_ACTION) ?: ACTION_REQUEST_SCREEN_SHARE
 
         when (requestedAction) {
@@ -86,11 +113,18 @@ class LiveMediaPermissionActivity : ComponentActivity() {
 
             ACTION_REQUEST_MIC -> {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    EclipseLiveCoordinator.setMicListening(true)
+                    EclipseLiveCoordinator.setMicMuted(false)
+                    EclipseLiveCoordinator.setLivePaused(false)
                     finishWithoutAnim()
                 } else {
                     micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
+            }
+
+            ACTION_PICK_PHOTO -> {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             }
 
             ACTION_REQUEST_SCREEN_SHARE -> {
@@ -107,12 +141,51 @@ class LiveMediaPermissionActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        EclipseLiveCoordinator.setTemporarilyHiddenForDialog(false)
+        super.onDestroy()
+    }
+
     private fun launchScreenCapturePrompt() {
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projectionLauncher.launch(mgr.createScreenCaptureIntent())
     }
 
+    private fun decodeDownscaledBitmap(uri: Uri, maxDimensionPx: Int): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            val srcMax = max(bounds.outWidth, bounds.outHeight)
+            var sampleSize = 1
+            while (srcMax / (sampleSize * 2) >= maxDimensionPx) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val longest = max(decoded.width, decoded.height)
+            if (longest <= maxDimensionPx) {
+                decoded
+            } else {
+                val scale = maxDimensionPx.toFloat() / longest.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            }
+        }.getOrNull()
+    }
+
     private fun finishWithoutAnim() {
+        EclipseLiveCoordinator.setTemporarilyHiddenForDialog(false)
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
@@ -123,6 +196,7 @@ class LiveMediaPermissionActivity : ComponentActivity() {
         const val EXTRA_POST_SHARE_MODE = "extra_post_share_mode"
         const val ACTION_REQUEST_CAMERA = "camera"
         const val ACTION_REQUEST_MIC = "mic"
+        const val ACTION_PICK_PHOTO = "pick_photo"
         const val ACTION_REQUEST_SCREEN_SHARE = "screen_share"
 
         fun launch(

@@ -19,6 +19,7 @@ import kotlinx.serialization.json.Json
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.Locale
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
@@ -34,6 +35,15 @@ class EncryptedWalletStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
+    private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "eclipse-wallet-io").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var cachedAesKey: SecretKey? = null
+
+    @Volatile
+    private var cachedHmacKey: SecretKey? = null
 
     private val _walletState = MutableStateFlow(WalletUiState())
     val walletState: StateFlow<WalletUiState> = _walletState.asStateFlow()
@@ -54,22 +64,25 @@ class EncryptedWalletStore(context: Context) {
         activeEmail = email.trim().lowercase(Locale.ROOT)
         activeEmailVerified = emailVerified
 
-        var payload = readDecryptedPayloadLocked(userId)
-        val integrityOk = payload != null
-        if (payload == null) {
-            payload = EncryptedWalletPayload(
+        val initialRead = readDecryptedPayloadLocked(userId)
+        val integrityOk = initialRead != null
+        var payload = if (initialRead == null) {
+            EncryptedWalletPayload(
                 userId = userId,
                 normalizedEmail = activeEmail,
                 todayEpochDay = effectiveEpochDayLocked(null),
                 lastTokenRefillEpochMs = safeNowMsLocked(null)
             )
         } else {
-            payload = payload.copy(normalizedEmail = activeEmail)
+            initialRead.copy(normalizedEmail = activeEmail)
         }
 
         payload = applyEntitlementAndHourlyResetLocked(payload)
+        val changed = initialRead == null || payload != initialRead
         cachedPayload = payload
-        persistEncryptedLocked(payload)
+        if (changed) {
+            persistEncryptedLocked(payload)
+        }
         emitStateLocked(payload, integrityOk)
     }
 
@@ -85,12 +98,16 @@ class EncryptedWalletStore(context: Context) {
             lastSessionOpenElapsedMs = nowElapsed
         }
 
-        var payload = rollDayIfNeededLocked(cachedPayload)
+        val before = cachedPayload
+        var payload = rollDayIfNeededLocked(before)
         payload = applyTokenRefillIfDueLocked(payload)
         if (countOpen) {
             payload = payload.copy(todayOpenCount = (payload.todayOpenCount + 1).coerceAtMost(500))
         }
         payload = evaluateDailyStreakLocked(payload)
+        if (payload == before) {
+            return _walletState.value
+        }
         cachedPayload = payload
         persistEncryptedLocked(payload)
         emitStateLocked(payload, true)
@@ -106,7 +123,8 @@ class EncryptedWalletStore(context: Context) {
         }
         lastForegroundTickElapsedMs = nowElapsed
 
-        var payload = rollDayIfNeededLocked(cachedPayload)
+        val before = cachedPayload
+        var payload = rollDayIfNeededLocked(before)
         payload = applyTokenRefillIfDueLocked(payload)
         if (deltaSec > 0L) {
             payload = payload.copy(
@@ -115,6 +133,17 @@ class EncryptedWalletStore(context: Context) {
         }
         payload = evaluateDailyStreakLocked(payload)
         cachedPayload = payload
+
+        // Avoid emitting root UI recompositions and running crypto disk writes every 5 seconds
+        // unless a meaningful milestone (streak completion, coin award, day rollover, or refill) occurred.
+        val milestoneChanged = payload.todayStreakRewarded != before.todayStreakRewarded ||
+            payload.streakDays != before.streakDays ||
+            payload.coins != before.coins ||
+            payload.todayEpochDay != before.todayEpochDay ||
+            payload.freeTokensRemaining != before.freeTokensRemaining
+        if (!milestoneChanged) {
+            return _walletState.value
+        }
         persistEncryptedLocked(payload)
         emitStateLocked(payload, true)
     }
@@ -164,6 +193,14 @@ class EncryptedWalletStore(context: Context) {
             return Result.success(emitStateLocked(payload, true))
         }
 
+        if (model.minimumTier == EclipseTier.PREMIUM_FULL && !payload.isFullPremium) {
+            return Result.failure(
+                IllegalStateException(
+                    "${model.displayName} is exclusive to Full EclipseHome Premium (500 coins, or 250 coins to upgrade from Premium-Lite)."
+                )
+            )
+        }
+
         if (model.minimumTier == EclipseTier.PREMIUM_LITE && !payload.hasPremiumLiteAccess) {
             return Result.failure(
                 IllegalStateException(
@@ -176,12 +213,11 @@ class EncryptedWalletStore(context: Context) {
         val modelRem = remainingModelCurrencyLocked(payload, model)
         val poolCap = sharedPoolCapFor(payload)
 
-        if (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) {
+        if (model == EclipseAiModel.LIGHT_3_5) {
             if (modelRem < cost.toLong()) {
-                val capLabel = if (model == EclipseAiModel.URANIUM) "100,000" else "1,000,000"
                 return Result.failure(
                     IllegalStateException(
-                        "${model.displayName} stopped: Premium-Lite limit of $capLabel tokens reached. Upgrade to Full Premium for unlimited access."
+                        "${model.displayName} stopped: Premium-Lite limit of 1,000,000 tokens reached. Upgrade to Full Premium for unlimited access."
                     )
                 )
             }
@@ -229,7 +265,7 @@ class EncryptedWalletStore(context: Context) {
         if (tokenCost <= 0 || cachedPayload.isFullPremium || model == EclipseAiModel.CARBON) {
             return _walletState.value
         }
-        if (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) {
+        if (model == EclipseAiModel.LIGHT_3_5) {
             val updated = withAddedModelUsageLocked(cachedPayload, model, -tokenCost.toLong())
             cachedPayload = updated
             persistEncryptedLocked(updated)
@@ -274,7 +310,7 @@ class EncryptedWalletStore(context: Context) {
     private fun remainingModelCurrencyLocked(payload: EncryptedWalletPayload, model: EclipseAiModel): Long {
         if (payload.isFullPremium) return Long.MAX_VALUE
         val cap = when (model) {
-            EclipseAiModel.URANIUM -> if (payload.hasPremiumLiteAccess) EclipsePlanLimits.LITE_URANIUM_TOKEN_CAP else 0L
+            EclipseAiModel.URANIUM -> 0L
             EclipseAiModel.LIGHT_3_5 -> if (payload.hasPremiumLiteAccess) EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP else 0L
             else -> model.maxCurrencyTokens ?: return Long.MAX_VALUE
         }
@@ -550,29 +586,32 @@ class EncryptedWalletStore(context: Context) {
     }
 
     private fun persistEncryptedLocked(payload: EncryptedWalletPayload) {
-        try {
-            val serialized = json.encodeToString(payload)
-            val aad = payload.userId.toByteArray(StandardCharsets.UTF_8)
+        val snapshot = payload.copy()
+        persistExecutor.execute {
+            try {
+                val serialized = json.encodeToString(snapshot)
+                val aad = snapshot.userId.toByteArray(StandardCharsets.UTF_8)
 
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
-            cipher.updateAAD(aad)
-            val ciphertext = cipher.doFinal(serialized.toByteArray(StandardCharsets.UTF_8))
-            val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
-            val cipherB64 = Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-            val combined = "$ivB64:$cipherB64"
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
+                cipher.updateAAD(aad)
+                val ciphertext = cipher.doFinal(serialized.toByteArray(StandardCharsets.UTF_8))
+                val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+                val cipherB64 = Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+                val combined = "$ivB64:$cipherB64"
 
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(getOrCreateHmacKey())
-            val digest = mac.doFinal("${userKeyPrefix(payload.userId)}|$combined".toByteArray(StandardCharsets.UTF_8))
-            val macB64 = Base64.encodeToString(digest, Base64.NO_WRAP)
+                val mac = Mac.getInstance("HmacSHA256")
+                mac.init(getOrCreateHmacKey())
+                val digest = mac.doFinal("${userKeyPrefix(snapshot.userId)}|$combined".toByteArray(StandardCharsets.UTF_8))
+                val macB64 = Base64.encodeToString(digest, Base64.NO_WRAP)
 
-            prefs.edit()
-                .putString(dataKey(payload.userId), combined)
-                .putString(macKey(payload.userId), macB64)
-                .apply()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to encrypt wallet state", e)
+                prefs.edit()
+                    .putString(dataKey(snapshot.userId), combined)
+                    .putString(macKey(snapshot.userId), macB64)
+                    .apply()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to encrypt wallet state", e)
+            }
         }
     }
 
@@ -612,35 +651,53 @@ class EncryptedWalletStore(context: Context) {
     }
 
     private fun getOrCreateAesKey(): SecretKey {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = ks.getKey(AES_KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                AES_KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        cachedAesKey?.let { return it }
+        synchronized(this) {
+            cachedAesKey?.let { return it }
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = ks.getKey(AES_KEY_ALIAS, null) as? SecretKey
+            if (existing != null) {
+                cachedAesKey = existing
+                return existing
+            }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    AES_KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
             )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        )
-        return generator.generateKey()
+            val created = generator.generateKey()
+            cachedAesKey = created
+            return created
+        }
     }
 
     private fun getOrCreateHmacKey(): SecretKey {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = ks.getKey(HMAC_KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, ANDROID_KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                HMAC_KEY_ALIAS,
-                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
-            ).build()
-        )
-        return generator.generateKey()
+        cachedHmacKey?.let { return it }
+        synchronized(this) {
+            cachedHmacKey?.let { return it }
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = ks.getKey(HMAC_KEY_ALIAS, null) as? SecretKey
+            if (existing != null) {
+                cachedHmacKey = existing
+                return existing
+            }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, ANDROID_KEYSTORE)
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    HMAC_KEY_ALIAS,
+                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+                ).build()
+            )
+            val created = generator.generateKey()
+            cachedHmacKey = created
+            return created
+        }
     }
 
     private fun userKeyPrefix(userId: String) = "v1:$userId"

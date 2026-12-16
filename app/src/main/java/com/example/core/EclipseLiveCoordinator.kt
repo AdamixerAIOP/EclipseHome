@@ -9,6 +9,7 @@ import android.provider.Settings
 import com.example.R
 import com.example.data.ai.SmartHomeAiAssistant
 import com.example.data.local.EclipseCacheDatabase
+import com.example.data.model.AttachedAiFile
 import com.example.data.model.EclipseAiModel
 import com.example.data.remote.SmartHomeRepository
 import com.example.ui.viewmodel.AiChatMessage
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 
 enum class LiveOverlayMode {
     HIDDEN,
@@ -33,8 +35,8 @@ enum class LiveOverlayMode {
 }
 
 /**
- * Shared singleton coordinator synchronizing AI Live state between in-app UI,
- * Home Assist (Photo 2), Full AI Live Overlay (Photo 1), and Reduced Orb Overlay (Photo 3).
+ * Shared singleton coordinator synchronizing floating AI Live state between in-app UI,
+ * Home Assist, floating Live Overlay, and permission/photo trampoline activities.
  */
 object EclipseLiveCoordinator {
 
@@ -55,11 +57,32 @@ object EclipseLiveCoordinator {
     private val _micListening = MutableStateFlow(false)
     val micListening: StateFlow<Boolean> = _micListening.asStateFlow()
 
+    private val _livePaused = MutableStateFlow(false)
+    val livePaused: StateFlow<Boolean> = _livePaused.asStateFlow()
+
+    private val _micMuted = MutableStateFlow(false)
+    val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
+
+    private val _aiSpeaking = MutableStateFlow(false)
+    val aiSpeaking: StateFlow<Boolean> = _aiSpeaking.asStateFlow()
+
     private val _captionsVisible = MutableStateFlow(false)
     val captionsVisible: StateFlow<Boolean> = _captionsVisible.asStateFlow()
 
     private val _speakerMuted = MutableStateFlow(false)
     val speakerMuted: StateFlow<Boolean> = _speakerMuted.asStateFlow()
+
+    private val _plusMenuExpanded = MutableStateFlow(false)
+    val plusMenuExpanded: StateFlow<Boolean> = _plusMenuExpanded.asStateFlow()
+
+    private val _typePromptVisible = MutableStateFlow(false)
+    val typePromptVisible: StateFlow<Boolean> = _typePromptVisible.asStateFlow()
+
+    private val _attachedPhoto = MutableStateFlow<Bitmap?>(null)
+    val attachedPhoto: StateFlow<Bitmap?> = _attachedPhoto.asStateFlow()
+
+    private val _temporarilyHiddenForDialog = MutableStateFlow(false)
+    val temporarilyHiddenForDialog: StateFlow<Boolean> = _temporarilyHiddenForDialog.asStateFlow()
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -92,6 +115,8 @@ object EclipseLiveCoordinator {
     }
 
     fun showFullOverlay(context: Context) {
+        _livePaused.value = false
+        _temporarilyHiddenForDialog.value = false
         _overlayMode.value = LiveOverlayMode.FULL_LIVE
         if (canDrawOverlays(context)) {
             EclipseLiveOverlayService.show(context, LiveOverlayMode.FULL_LIVE)
@@ -100,11 +125,13 @@ object EclipseLiveCoordinator {
 
     fun collapseToReducedOrb(context: Context) {
         if (canDrawOverlays(context)) {
+            _plusMenuExpanded.value = false
+            _typePromptVisible.value = false
             _overlayMode.value = LiveOverlayMode.REDUCED_ORB
             EclipseLiveOverlayService.show(context, LiveOverlayMode.REDUCED_ORB)
         } else {
             openOverlayPermissionSettings(context)
-            _statusBanner.value = "Enable 'Display over other apps' to float the reduced orb over apps."
+            _statusBanner.value = "Enable 'Display over other apps' to float AI Live over apps."
         }
     }
 
@@ -112,6 +139,14 @@ object EclipseLiveCoordinator {
         _overlayMode.value = LiveOverlayMode.HIDDEN
         _cameraEnabled.value = false
         _micListening.value = false
+        _livePaused.value = false
+        _micMuted.value = false
+        _aiSpeaking.value = false
+        _plusMenuExpanded.value = false
+        _typePromptVisible.value = false
+        _attachedPhoto.value = null
+        _temporarilyHiddenForDialog.value = false
+        _statusBanner.value = null
         if (EclipseLiveScreenService.isScreenShareActive.value) {
             EclipseLiveScreenService.stop(context)
         }
@@ -120,10 +155,51 @@ object EclipseLiveCoordinator {
 
     fun setCameraEnabled(enabled: Boolean) {
         _cameraEnabled.value = enabled
+        if (enabled) {
+            _plusMenuExpanded.value = false
+        }
     }
 
     fun setMicListening(listening: Boolean) {
         _micListening.value = listening
+    }
+
+    fun toggleLivePaused() {
+        val nextPaused = !_livePaused.value
+        _livePaused.value = nextPaused
+        if (nextPaused) {
+            _micListening.value = false
+            _statusBanner.value = "Paused — tap the glowing pill to resume"
+        } else {
+            if (_micMuted.value) _micMuted.value = false
+            _statusBanner.value = null
+        }
+    }
+
+    fun setLivePaused(paused: Boolean) {
+        _livePaused.value = paused
+        if (paused) _micListening.value = false
+    }
+
+    fun toggleMicMuted() {
+        val nextMuted = !_micMuted.value
+        _micMuted.value = nextMuted
+        if (nextMuted) {
+            _micListening.value = false
+            _statusBanner.value = "Microphone muted"
+        } else {
+            _livePaused.value = false
+            _statusBanner.value = null
+        }
+    }
+
+    fun setMicMuted(muted: Boolean) {
+        _micMuted.value = muted
+        if (muted) _micListening.value = false
+    }
+
+    fun setAiSpeaking(speaking: Boolean) {
+        _aiSpeaking.value = speaking
     }
 
     fun toggleCaptions() {
@@ -132,6 +208,36 @@ object EclipseLiveCoordinator {
 
     fun toggleSpeakerMuted() {
         _speakerMuted.value = !_speakerMuted.value
+        if (_speakerMuted.value) {
+            _aiSpeaking.value = false
+        }
+    }
+
+    fun togglePlusMenu() {
+        val next = !_plusMenuExpanded.value
+        _plusMenuExpanded.value = next
+        if (next) _typePromptVisible.value = false
+    }
+
+    fun setPlusMenuExpanded(expanded: Boolean) {
+        _plusMenuExpanded.value = expanded
+    }
+
+    fun setTypePromptVisible(visible: Boolean) {
+        _typePromptVisible.value = visible
+        if (visible) _plusMenuExpanded.value = false
+    }
+
+    fun setAttachedPhoto(bitmap: Bitmap?) {
+        _attachedPhoto.value = bitmap
+        if (bitmap != null) {
+            _plusMenuExpanded.value = false
+            _statusBanner.value = "Photo attached — ask about it or tap Type prompt"
+        }
+    }
+
+    fun setTemporarilyHiddenForDialog(hidden: Boolean) {
+        _temporarilyHiddenForDialog.value = hidden
     }
 
     fun setStatusBanner(msg: String?) {
@@ -141,6 +247,7 @@ object EclipseLiveCoordinator {
     fun clearLiveSession() {
         _liveMessages.value = emptyList()
         _inputState.value = AiInputState.Idle
+        _attachedPhoto.value = null
         _statusBanner.value = null
     }
 
@@ -149,10 +256,12 @@ object EclipseLiveCoordinator {
         prompt: String,
         cameraBitmap: Bitmap?,
         screenBitmap: Bitmap?,
+        photoBitmap: Bitmap? = _attachedPhoto.value,
         onReplyReady: (String) -> Unit = {}
     ) {
         val clean = prompt.trim().ifBlank {
             when {
+                photoBitmap != null -> "Analyze this attached photo and help me."
                 cameraBitmap != null && screenBitmap != null -> "Analyze what you see on my live camera and screen."
                 cameraBitmap != null -> "Describe what you see through my live camera."
                 screenBitmap != null -> "Analyze what is currently visible on my shared screen."
@@ -162,11 +271,34 @@ object EclipseLiveCoordinator {
         if (_inputState.value is AiInputState.Thinking || _inputState.value is AiInputState.Streaming) return
 
         val appCtx = context.applicationContext
+        configureAppCheck(appCtx, null)
         val auth = Firebase.auth
         val user = auth.currentUser
         val uid = user?.uid ?: SmartHomeRepository.GUEST_USER_ID
         val email = user?.email.orEmpty()
         val displayName = user?.displayName ?: _userFirstName.value
+
+        val photoAttachment: List<AttachedAiFile> = photoBitmap?.let { bmp ->
+            val bytes = ByteArrayOutputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                out.toByteArray()
+            }
+            listOf(
+                AttachedAiFile(
+                    id = "live_photo_${System.currentTimeMillis()}",
+                    displayName = "Live Photo.jpg",
+                    mimeType = "image/jpeg",
+                    sizeBytes = bytes.size.toLong(),
+                    previewLabel = "Live Photo",
+                    imageBytes = bytes
+                )
+            )
+        }.orEmpty()
+
+        // Clear one-shot attached photo once queued into this turn
+        if (photoBitmap != null && photoBitmap === _attachedPhoto.value) {
+            _attachedPhoto.value = null
+        }
 
         _liveMessages.value = _liveMessages.value + AiChatMessage(
             id = "live_u_${System.currentTimeMillis()}",
@@ -174,6 +306,7 @@ object EclipseLiveCoordinator {
             text = clean,
             modelId = EclipseAiModel.URANIUM.id,
             attachmentLabels = listOfNotNull(
+                if (photoBitmap != null) "Photo" else null,
                 if (cameraBitmap != null) "Camera" else null,
                 if (screenBitmap != null) "Screen" else null
             )
@@ -203,6 +336,7 @@ object EclipseLiveCoordinator {
                     userMessage = clean,
                     creationMode = null,
                     disabledSkills = _disabledSkills.value,
+                    attachments = photoAttachment,
                     liveCameraBitmap = cameraBitmap,
                     liveScreenBitmap = screenBitmap,
                     household = household,

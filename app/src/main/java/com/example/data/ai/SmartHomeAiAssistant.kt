@@ -286,19 +286,20 @@ class SmartHomeAiAssistant(
         }
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
+    internal fun isFailoverEligible(e: Exception): Boolean {
+        val message = e.message.orEmpty().lowercase()
+        if ("app check" in message || "appcheck" in message) {
+            return false
+        }
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
         if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
+            if ("401" in message) return false
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+                MODEL_FAILOVER_PHRASES.any { phrase -> phrase in message }
         }
-        return false
+        return MODEL_FAILOVER_PHRASES.any { phrase -> phrase in message }
     }
 
     private suspend fun <T> runWithFailover(
@@ -308,6 +309,7 @@ class SmartHomeAiAssistant(
         disabledSkills: Set<String> = emptySet(),
         block: suspend (GenerativeModel, Boolean) -> T
     ): Pair<T, Boolean> {
+        com.example.core.configureAppCheck(context, null)
         val primaryName = if (preferLiteOnly) "gemini-3.5-flash-lite" else aiModel.backendModelName
         val primaryLevel: ThinkingLevel = if (primaryName == "gemini-3.5-flash-lite") {
             ThinkingLevel.MINIMAL
@@ -329,8 +331,8 @@ class SmartHomeAiAssistant(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e) || preferLiteOnly) throw e
-            Log.w(TAG, "${aiModel.displayName} ($primaryName) transient error; failing over", e)
+            if (!isFailoverEligible(e) || preferLiteOnly) throw e
+            Log.w(TAG, "${aiModel.displayName} ($primaryName) error; failing over: ${e.message}", e)
         }
 
         // Secondary fallback for Gemini 4 Argon -> Gemini 4 Hydrogen
@@ -350,8 +352,8 @@ class SmartHomeAiAssistant(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!isTransientAiFailure(e)) throw e
-                Log.w(TAG, "Gemini 4 Hydrogen intermediate fallback transient error", e)
+                if (!isFailoverEligible(e)) throw e
+                Log.w(TAG, "Gemini 4 Hydrogen intermediate fallback error; failing over to 3.5-flash-lite", e)
             }
         }
 
@@ -406,19 +408,40 @@ class SmartHomeAiAssistant(
                 modelName = "gemini-4-argon",
                 generationConfig = blueprintConfig
             )
+            val blueprintPrompt = "Create a structured video editor blueprint for mobile video editing in CapCut or InShot: $prompt"
             val jsonText = try {
                 withTimeout(PRIMARY_TIMEOUT_MS) {
-                    primary.generateContent("Create a structured video editor blueprint for mobile video editing in CapCut or InShot: $prompt").text.orEmpty().trim()
+                    primary.generateContent(blueprintPrompt).text.orEmpty().trim()
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                val fallback = Firebase.ai.generativeModel(
-                    modelName = "gemini-4-hydrogen",
-                    generationConfig = blueprintConfig
-                )
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    fallback.generateContent("Create a structured video editor blueprint for mobile video editing in CapCut or InShot: $prompt").text.orEmpty().trim()
+            } catch (_: Exception) {
+                try {
+                    val secondary = Firebase.ai.generativeModel(
+                        modelName = "gemini-4-hydrogen",
+                        generationConfig = blueprintConfig
+                    )
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        secondary.generateContent(blueprintPrompt).text.orEmpty().trim()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    val liteConfig = generationConfig {
+                        responseMimeType = "application/json"
+                        responseSchema = blueprintSchema
+                        maxOutputTokens = 4096
+                        thinkingConfig = thinkingConfig {
+                            thinkingLevel = ThinkingLevel.MINIMAL
+                        }
+                    }
+                    val liteFallback = Firebase.ai.generativeModel(
+                        modelName = "gemini-3.5-flash-lite",
+                        generationConfig = liteConfig
+                    )
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        liteFallback.generateContent(blueprintPrompt).text.orEmpty().trim()
+                    }
                 }
             }
             jsonParser.decodeFromString<com.example.data.model.VideoEditorBlueprint>(extractJsonObject(jsonText))
@@ -684,6 +707,7 @@ class SmartHomeAiAssistant(
                     if (isFallback) onStreamingText("")
                     val roundText = StringBuilder()
                     val roundCalls = mutableListOf<FunctionCallPart>()
+                    val rawModelParts = mutableListOf<com.google.firebase.ai.type.Part>()
                     val chat = model.startChat(history = turnHistory.toList())
                     chat.sendMessageStream(nextMessageContent).collect { chunk ->
                         val chunkText = chunk.text.orEmpty()
@@ -691,15 +715,19 @@ class SmartHomeAiAssistant(
                             roundText.append(chunkText)
                             onStreamingText(roundText.toString())
                         }
+                        val candidateParts = chunk.candidates.firstOrNull()?.content?.parts.orEmpty()
+                        if (candidateParts.isNotEmpty()) {
+                            rawModelParts += candidateParts
+                        }
                         if (chunk.functionCalls.isNotEmpty()) {
                             roundCalls += chunk.functionCalls
                         }
                     }
-                    roundText.toString() to roundCalls.toList()
+                    Triple(roundText.toString(), roundCalls.toList(), rawModelParts.toList())
                 }
 
                 if (usedLite) useLiteForRemaining = true
-                val (roundText, roundCalls) = roundResult
+                val (roundText, roundCalls, rawModelParts) = roundResult
 
                 if (roundCalls.isEmpty()) {
                     finalReply = roundText
@@ -726,8 +754,13 @@ class SmartHomeAiAssistant(
                 }
 
                 turnHistory += nextMessageContent
-                turnHistory += content("model") {
-                    roundCalls.forEach { part(it) }
+                // Preserve exact native model parts (including Gemini 3.5/4 thought signatures)
+                turnHistory += if (rawModelParts.isNotEmpty()) {
+                    Content(role = "model", parts = rawModelParts)
+                } else {
+                    content("model") {
+                        roundCalls.forEach { part(it) }
+                    }
                 }
                 nextMessageContent = content("user") {
                     responseParts.forEach { part(it) }
@@ -751,8 +784,8 @@ class SmartHomeAiAssistant(
                 }
             }
 
-            val videoBlueprint = if (aiModel == EclipseAiModel.LIGHT_3_5) {
-                onStreamingText("Planning CapCut / InShot video blueprint with Gemini 4 Argon…")
+            val videoBlueprint = if (aiModel == EclipseAiModel.LIGHT_3_5 && shouldSynthesizeVideoBlueprint(userMessage)) {
+                onStreamingText("Planning CapCut / InShot video blueprint…")
                 synthesizeVideoBlueprint(userMessage).getOrNull()
             } else null
 
@@ -1053,15 +1086,27 @@ class SmartHomeAiAssistant(
         return if (start >= 0 && end > start) raw.substring(start, end + 1) else raw.trim()
     }
 
-    private companion object {
-        const val TAG = "SmartHomeAiAssistant"
-        const val PRIMARY_TIMEOUT_MS = 25_000L
-        const val FALLBACK_TIMEOUT_MS = 35_000L
-        val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-        val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-        val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    companion object {
+        private const val TAG = "SmartHomeAiAssistant"
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:404|429|500|502|503|504)\\b")
+        private val MODEL_FAILOVER_PHRASES = listOf(
             "unavailable", "overloaded", "high demand", "resource exhausted",
-            "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+            "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded",
+            "not found", "is not supported", "billing", "blaze", "pay-as-you-go", "failed_precondition",
+            "permission_denied", "thought_signature"
         )
+        private val VIDEO_BLUEPRINT_KEYWORDS = listOf(
+            "capcut", "inshot", "video edit", "edit a video", "edit video", "montage",
+            "tiktok", "reel", "reels", "youtube shorts", "shorts", "timeline",
+            "b-roll", "keyframe", "transition", "storyboard", "video script", "video blueprint",
+            "9:16", "16:9", "60fps", "color grade", "cut clip"
+        )
+
+        internal fun shouldSynthesizeVideoBlueprint(prompt: String): Boolean {
+            val lower = prompt.lowercase()
+            return VIDEO_BLUEPRINT_KEYWORDS.any { it in lower }
+        }
     }
 }

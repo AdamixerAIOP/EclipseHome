@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stars
@@ -79,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,8 +90,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AssistActivity
+import com.example.R
 import com.example.core.EclipseAccessibilityService
 import com.example.core.EclipseLiveCoordinator
+import com.example.core.LocationPermissionLevel
 import com.example.core.TrustedAppChecker
 import com.example.data.model.AiSkill
 import com.example.data.model.AnimationStyleSetting
@@ -103,9 +108,11 @@ import com.example.data.model.ThemeModeSetting
 import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UserPreferencesDoc
 import com.example.data.model.WalletUiState
+import com.example.ui.components.AppIconPresetGrid
 import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.rememberLocationPermissionFlow
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.EclipseTheme
@@ -154,6 +161,7 @@ fun SettingsScreen(
 
     val accConnected by EclipseAccessibilityService.isConnected.collectAsStateWithLifecycle()
     val overlayActive by EclipseAccessibilityService.overlayEnabled.collectAsStateWithLifecycle()
+    val locationFlow = rememberLocationPermissionFlow()
     val lifecycleOwner = LocalLifecycleOwner.current
     var installCheckTick by remember { mutableIntStateOf(0) }
     DisposableEffect(lifecycleOwner) {
@@ -326,6 +334,111 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Sync All with Google Cloud")
                         }
+                    }
+                }
+            }
+        }
+
+        // 1A. Location Access ("Always Allow") Card
+        item {
+            val locStatusText = when (locationFlow.level) {
+                LocationPermissionLevel.ALWAYS_ALLOWED -> stringResource(R.string.location_status_always)
+                LocationPermissionLevel.FOREGROUND_ONLY -> stringResource(R.string.location_status_while_using)
+                LocationPermissionLevel.DENIED -> stringResource(R.string.location_status_denied)
+            }
+            val locAccent = when (locationFlow.level) {
+                LocationPermissionLevel.ALWAYS_ALLOWED -> EmeraldSafe
+                LocationPermissionLevel.FOREGROUND_ONLY -> AmberWarning
+                LocationPermissionLevel.DENIED -> CrimsonSos
+            }
+            GlassCard(
+                highlighted = locationFlow.level != LocationPermissionLevel.ALWAYS_ALLOWED,
+                accentColor = locAccent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_location_always_allow_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "Location Access",
+                            tint = locAccent
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "LOCATION ACCESS (ALWAYS ALLOW)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = locAccent
+                        )
+                    }
+                    StatusPill(text = locStatusText, accentColor = locAccent)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = when (locationFlow.level) {
+                        LocationPermissionLevel.ALWAYS_ALLOWED ->
+                            "\"${locationFlow.backgroundOptionLabel}\" is active for Locate Lost Devices, Emergency SOS, and Home Automations."
+                        LocationPermissionLevel.FOREGROUND_ONLY ->
+                            "Currently limited to while using EclipseHome. Upgrade to \"${locationFlow.backgroundOptionLabel}\" so Lost Device tracking, Emergency SOS, and Home Automations stay active in the background."
+                        LocationPermissionLevel.DENIED ->
+                            "Grant location access and enable \"${locationFlow.backgroundOptionLabel}\" to power Locate Lost Devices, Emergency SOS, and Arrive/Leave Home Automations."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkSecondary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (locationFlow.hasAlwaysAllowPermission) {
+                    OutlinedButton(
+                        onClick = { locationFlow.openSystemSettings() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_location_always_allow_button")
+                    ) {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Manage Location Settings", color = palette.glow)
+                    }
+                } else {
+                    Button(
+                        onClick = { locationFlow.requestAlwaysAllowLocation() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.geminiBlueAction,
+                            contentColor = WhitePure
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_location_always_allow_button")
+                    ) {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (locationFlow.hasForegroundPermission) {
+                                "Upgrade to \"${locationFlow.backgroundOptionLabel}\""
+                            } else {
+                                "Enable \"${locationFlow.backgroundOptionLabel}\" Location"
+                            }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        onClick = { locationFlow.openSystemSettings() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_open_location_settings_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.location_open_app_settings),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkSecondary
+                        )
                     }
                 }
             }
@@ -569,26 +682,20 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                AppIconPresetGrid(
+                    currentPreset = currentLogoPreset,
+                    canUsePresets = hasLiteOrFull,
+                    onSelectPreset = onSelectLauncherPreset,
+                    onRequireUpgrade = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 if (!hasLiteOrFull) {
                     OutlinedButton(onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) }) {
                         Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Unlock Custom App Badge (Lite+)")
+                        Text("Unlock App Icons & Custom Badge (Lite+)")
                     }
                 } else {
-                    if (isPremium) {
-                        Text("Launcher Icon Presets", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(LauncherLogoPreset.entries) { preset ->
-                                FilterChip(
-                                    selected = currentLogoPreset == preset,
-                                    onClick = { onSelectLauncherPreset(preset) },
-                                    label = { Text(preset.label) }
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {

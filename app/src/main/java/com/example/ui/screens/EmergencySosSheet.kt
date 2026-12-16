@@ -1,19 +1,18 @@
 package com.example.ui.screens
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Sos
@@ -37,16 +36,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.CapturedLocation
 import com.example.core.EmergencyLocationHelper
+import com.example.core.LocationPermissionLevel
 import com.example.data.model.AdminContact
 import com.example.data.model.DeliveryChannel
-import androidx.compose.ui.graphics.Color
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.rememberLocationPermissionFlow
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.CrimsonSosDeep
@@ -71,27 +74,21 @@ fun EmergencySosSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var hasPermission by remember {
-        mutableStateOf(EmergencyLocationHelper.hasLocationPermission(context))
-    }
     var isLocating by remember { mutableStateOf(false) }
     var capturedLocation by remember { mutableStateOf<CapturedLocation?>(null) }
     var customNote by remember { mutableStateOf("Need immediate assistance!") }
     var statusNote by remember { mutableStateOf<String?>(null) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        hasPermission = granted
-        if (granted) {
+    val locationFlow = rememberLocationPermissionFlow { updatedLevel ->
+        if (updatedLevel != LocationPermissionLevel.DENIED) {
             scope.launch {
                 isLocating = true
                 capturedLocation = EmergencyLocationHelper.fetchCurrentLocation(context)
                 isLocating = false
                 if (capturedLocation == null) {
                     statusNote = "GPS fix unavailable right now; SOS will still notify admins."
+                } else {
+                    statusNote = null
                 }
             }
         } else {
@@ -99,8 +96,8 @@ fun EmergencySosSheet(
         }
     }
 
-    LaunchedEffect(hasPermission) {
-        if (hasPermission && capturedLocation == null) {
+    LaunchedEffect(locationFlow.hasForegroundPermission) {
+        if (locationFlow.hasForegroundPermission && capturedLocation == null) {
             isLocating = true
             capturedLocation = EmergencyLocationHelper.fetchCurrentLocation(context)
             isLocating = false
@@ -149,6 +146,17 @@ fun EmergencySosSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            val locBadgeAccent = when (locationFlow.level) {
+                LocationPermissionLevel.ALWAYS_ALLOWED -> EmeraldSafe
+                LocationPermissionLevel.FOREGROUND_ONLY -> AmberWarning
+                LocationPermissionLevel.DENIED -> CrimsonSos
+            }
+            val locBadgeLabel = when (locationFlow.level) {
+                LocationPermissionLevel.ALWAYS_ALLOWED -> stringResource(R.string.location_status_always)
+                LocationPermissionLevel.FOREGROUND_ONLY -> stringResource(R.string.location_status_while_using)
+                LocationPermissionLevel.DENIED -> stringResource(R.string.location_status_denied)
+            }
+
             GlassCard(
                 highlighted = true,
                 accentColor = if (capturedLocation != null) CyanTelemetry else AmberWarning,
@@ -177,7 +185,7 @@ fun EmergencySosSheet(
                                         val loc = capturedLocation!!
                                         "${String.format(Locale.US, "%.5f, %.5f", loc.latitude, loc.longitude)} (±${loc.accuracyMeters.toInt()}m)"
                                     }
-                                    !hasPermission -> "Location permission not granted"
+                                    !locationFlow.hasForegroundPermission -> "Location permission not granted"
                                     else -> "GPS fix pending"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
@@ -196,25 +204,42 @@ fun EmergencySosSheet(
                             color = CyanTelemetry,
                             strokeWidth = 2.dp
                         )
+                    } else {
+                        StatusPill(text = locBadgeLabel, accentColor = locBadgeAccent)
                     }
                 }
 
-                if (!hasPermission) {
+                if (!locationFlow.hasForegroundPermission) {
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
-                        onClick = {
-                            permissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        },
+                        onClick = { locationFlow.requestForegroundLocation() },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("sos_grant_location_button")
                     ) {
                         Text("Grant Location Permission", color = OrchidGlow)
+                    }
+                } else if (!locationFlow.hasAlwaysAllowPermission) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { locationFlow.requestAlwaysAllowLocation() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("sos_upgrade_always_allow_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            tint = OrchidGlow,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Upgrade to \"${locationFlow.backgroundOptionLabel}\"",
+                            color = OrchidGlow
+                        )
                     }
                 }
             }

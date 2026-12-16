@@ -171,7 +171,7 @@ fun AiAssistantScreen(
     val defaultSearchEngineName = remember(context) {
         DeviceSearchEngineHelper.resolveDefaultSearchEngineName(context)
     }
-    var draft by remember { mutableStateOf("") }
+    val draftState = remember { mutableStateOf("") }
     var showModelMenu by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showGalleryOverlay by remember { mutableStateOf(false) }
@@ -187,10 +187,14 @@ fun AiAssistantScreen(
     var playingAudioPath by remember { mutableStateOf<String?>(null) }
     var isAudioPlaying by remember { mutableStateOf(false) }
 
-    val speechRecognizer = remember(context) {
+    var speechRecognizer by remember(context) { mutableStateOf<SpeechRecognizer?>(null) }
+    val startVoiceDictation: () -> Unit = {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else null
+            val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
+                speechRecognizer = it
+            }
+            triggerVoiceDictation(recognizer, { micListening = it }, { draftState.value = it })
+        }
     }
 
     DisposableEffect(Unit) {
@@ -229,8 +233,8 @@ fun AiAssistantScreen(
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted && speechRecognizer != null) {
-            triggerVoiceDictation(speechRecognizer, { micListening = it }, { draft = it })
+        if (granted) {
+            startVoiceDictation()
         }
     }
 
@@ -364,10 +368,11 @@ fun AiAssistantScreen(
                                 val capacityText = when {
                                     walletState.isFullPremium -> "Unlimited (Premium)"
                                     model == EclipseAiModel.CARBON -> model.statedCapacityBadge
-                                    (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) && walletState.hasPremiumLiteOrFull -> {
+                                    model == EclipseAiModel.LIGHT_3_5 && walletState.hasPremiumLiteOrFull -> {
                                         val remFmt = modelRem?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
                                         "$remFmt left • Premium-Lite"
                                     }
+                                    model.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL -> "Requires Full Premium"
                                     model.requiresPremium -> "Requires Premium-Lite or Pro"
                                     modelRem != null && modelUsed > 0L ->
                                         "${NumberFormat.getIntegerInstance(Locale.US).format(modelRem)} left • ${model.statedCapacityBadge}"
@@ -499,9 +504,9 @@ fun AiAssistantScreen(
                     UraniumModeRecommendationsGallery(
                         mode = activeUraniumMode,
                         defaultSearchEngineName = defaultSearchEngineName,
-                        draftQuery = draft,
+                        draftQuery = draftState.value,
                         onPrefillPrompt = { recPrompt ->
-                            draft = recPrompt
+                            draftState.value = recPrompt
                             showGalleryOverlay = false
                         },
                         onSendPromptNow = { recPrompt ->
@@ -758,470 +763,47 @@ fun AiAssistantScreen(
                 }
             }
 
-            // @ mention smart device chips when typing @
-            if (draft.contains("@") && devices.isNotEmpty()) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(devices.take(8)) { dev ->
-                        AssistChip(
-                            onClick = {
-                                draft = draft.substringBeforeLast("@") + "${dev.name} "
-                            },
-                            label = { Text("@${dev.name}") }
-                        )
+            AiComposerSection(
+                draftState = draftState,
+                devices = devices,
+                attachments = attachments,
+                selectedModel = selectedModel,
+                creationMode = creationMode,
+                walletState = walletState,
+                refillMinutes = refillMinutes,
+                defaultSearchEngineName = defaultSearchEngineName,
+                readOnlyOffline = readOnlyOffline,
+                isBusy = isBusy,
+                micListening = micListening,
+                lockReasonFor = lockReasonFor,
+                onRemoveAttachment = onRemoveAttachment,
+                onSelectModel = onSelectModel,
+                onSelectCreationMode = onSelectCreationMode,
+                onOpenPlusSheet = { showPlusSheet = true },
+                onRequestMic = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted) {
+                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        startVoiceDictation()
+                    }
+                },
+                onSendPrompt = onSendPrompt,
+                onShowGateReason = { model, reason -> pendingGateReason = model to reason },
+                onLaunchLive = {
+                    if (!walletState.isFullPremium) {
+                        pendingGateReason = EclipseAiModel.URANIUM to
+                            "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
+                    } else if (EclipseLiveCoordinator.canDrawOverlays(context)) {
+                        EclipseLiveCoordinator.showFullOverlay(context)
+                    } else {
+                        showLiveDialog = true
                     }
                 }
-            }
-
-            // Attached files preview strip
-            if (attachments.isNotEmpty()) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(attachments, key = { it.id }) { file ->
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = palette.cardHighlightedColor,
-                            border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.4f))
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(file.previewLabel, style = MaterialTheme.typography.labelSmall, color = palette.inkPrimary)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Remove attachment",
-                                    tint = palette.inkSecondary,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { onRemoveAttachment(file.id) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            val typedTokens = remember(draft, attachments.size) {
-                EclipsePlanLimits.countLetterTokens(draft, attachments.size)
-            }
-            val availableTokens = remember(selectedModel, walletState) {
-                walletState.effectiveRemainingFor(selectedModel)
-            }
-            val modelCurrencyRemaining = remember(selectedModel, walletState) {
-                walletState.remainingModelCurrency(selectedModel)
-            }
-            val isStoppedByLimit = !walletState.isFullPremium && availableTokens != null && availableTokens <= 0L
-            val isOverLimit = !walletState.isFullPremium && availableTokens != null && typedTokens.toLong() > availableTokens
-
-            // Live 1-token = 1-letter meter & Stop Indicator
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val poolCapFmt = NumberFormat.getIntegerInstance(Locale.US).format(walletState.sharedPoolCap)
-                val meterText = when {
-                    walletState.isFullPremium ->
-                        "${selectedModel.shortTitle} • $typedTokens letters • Unlimited Premium"
-                    selectedModel == EclipseAiModel.CARBON ->
-                        "Carbon • $typedTokens letters • Unlimited app guide"
-                    (selectedModel == EclipseAiModel.URANIUM || selectedModel == EclipseAiModel.LIGHT_3_5) && walletState.hasPremiumLiteOrFull -> {
-                        val remFmt = availableTokens?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
-                        val capFmt = if (selectedModel == EclipseAiModel.URANIUM) "100,000" else "1,000,000"
-                        if (isStoppedByLimit) {
-                            "${selectedModel.shortTitle} stopped • 0 / $capFmt Lite tokens left"
-                        } else {
-                            "${selectedModel.shortTitle} • $typedTokens letters • $remFmt / $capFmt Lite left"
-                        }
-                    }
-                    isStoppedByLimit ->
-                        "${selectedModel.shortTitle} stopped • 0 / $poolCapFmt tokens left (~${refillMinutes}m reset)"
-                    isOverLimit ->
-                        "Over limit: $typedTokens letters > $availableTokens left (1 token = 1 letter)"
-                    else -> {
-                        val modelRemLabel = modelCurrencyRemaining?.let {
-                            NumberFormat.getIntegerInstance(Locale.US).format(it)
-                        } ?: "∞"
-                        "$typedTokens letters = $typedTokens tokens • $availableTokens / $poolCapFmt left (Model: $modelRemLabel)"
-                    }
-                }
-                Text(
-                    text = meterText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isStoppedByLimit || isOverLimit) CrimsonSos else palette.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("ai_token_meter")
-                )
-                if (isStoppedByLimit && selectedModel != EclipseAiModel.CARBON) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Use Carbon",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.glow,
-                        modifier = Modifier
-                            .clickable { onSelectModel(EclipseAiModel.CARBON) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
-            // Bottom Floating Composer Card matching Photo 2 (with dismissible mode chip in Uranium mode)
-            val activeComposerMode = if (selectedModel == EclipseAiModel.URANIUM) creationMode else null
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(28.dp),
-                color = palette.geminiComposerBg,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isStoppedByLimit || isOverLimit) CrimsonSos.copy(alpha = 0.65f) else palette.hairline
-                ),
-                shadowElevation = 6.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = 12.dp,
-                            end = 10.dp,
-                            top = if (activeComposerMode != null) 10.dp else 6.dp,
-                            bottom = 6.dp
-                        )
-                ) {
-                    if (activeComposerMode != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = palette.cardHighlightedColor,
-                                border = BorderStroke(1.dp, palette.hairline),
-                                modifier = Modifier.testTag("active_uranium_mode_chip")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = uraniumModeIcon(activeComposerMode),
-                                        contentDescription = null,
-                                        tint = palette.inkPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = uraniumModeShortLabel(activeComposerMode),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.inkPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.inkPrimary)
-                                            .clickable { onSelectCreationMode(null) }
-                                            .testTag("clear_uranium_mode_chip"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Clear active mode",
-                                            tint = palette.geminiComposerBg,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (activeComposerMode == UraniumCreationMode.DEEP_RESEARCH) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = palette.geminiBlueAction.copy(alpha = 0.16f),
-                                    modifier = Modifier.testTag("composer_default_search_pill")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.TravelExplore,
-                                            contentDescription = null,
-                                            tint = palette.glow,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Background $defaultSearchEngineName",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.glow,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (activeComposerMode == null) {
-                            IconButton(
-                                onClick = { showPlusSheet = true },
-                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                                modifier = Modifier.testTag("ai_attach_file_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Attachments, modes and skills",
-                                    tint = if (isStoppedByLimit) palette.inkSecondary else palette.inkPrimary
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 4.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (draft.isEmpty()) {
-                                Text(
-                                    text = when {
-                                        readOnlyOffline -> "Offline cached mode"
-                                        isStoppedByLimit -> "${selectedModel.shortTitle} stopped — 0 tokens left"
-                                        selectedModel == EclipseAiModel.URANIUM -> uraniumComposerPlaceholder(activeComposerMode, defaultSearchEngineName)
-                                        selectedModel == EclipseAiModel.LIGHT_3_5 -> "Describe your video project for CapCut or InShot…"
-                                        else -> "Ask ${selectedModel.shortTitle} • Try @ for devices…"
-                                    },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = if (isStoppedByLimit) CrimsonSos else palette.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = { draft = it },
-                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary),
-                                cursorBrush = SolidColor(palette.glow),
-                                maxLines = 4,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("ai_prompt_input")
-                            )
-                        }
-
-                        if (activeComposerMode == null) {
-                            IconButton(
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (!granted) {
-                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    } else if (speechRecognizer != null) {
-                                        triggerVoiceDictation(speechRecognizer, { micListening = it }, { draft = it })
-                                    }
-                                },
-                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                                modifier = Modifier.testTag("ai_mic_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Mic,
-                                    contentDescription = "Voice input",
-                                    tint = when {
-                                        micListening -> CrimsonSos
-                                        isStoppedByLimit -> palette.inkSecondary
-                                        else -> palette.inkPrimary
-                                    }
-                                )
-                            }
-
-                            val hasSendContent = draft.isNotBlank() || attachments.isNotEmpty()
-                            if (hasSendContent) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isStoppedByLimit || isOverLimit) CrimsonSos else palette.geminiBlueAction)
-                                        .clickable(enabled = !readOnlyOffline && !isBusy) {
-                                            if (isStoppedByLimit) {
-                                                pendingGateReason = selectedModel to (
-                                                    lockReasonFor(selectedModel)
-                                                        ?: "${selectedModel.displayName} stopped: token limit reached."
-                                                    )
-                                            } else {
-                                                val prompt = draft
-                                                if (!isOverLimit) {
-                                                    draft = ""
-                                                }
-                                                onSendPrompt(prompt)
-                                            }
-                                        }
-                                        .testTag("ai_send_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isStoppedByLimit) Icons.Rounded.Lock else Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = "Send prompt",
-                                        tint = WhitePure
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.geminiBlueAction)
-                                        .clickable(enabled = !readOnlyOffline) {
-                                            if (!walletState.isFullPremium) {
-                                                pendingGateReason = EclipseAiModel.URANIUM to
-                                                    "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
-                                            } else if (EclipseLiveCoordinator.canDrawOverlays(context)) {
-                                                EclipseLiveCoordinator.showFullOverlay(context)
-                                            } else {
-                                                showLiveDialog = true
-                                            }
-                                        }
-                                        .testTag("ai_live_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = "Eclipse AI Live",
-                                        tint = WhitePure
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (activeComposerMode != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = { showPlusSheet = true },
-                                enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                                modifier = Modifier.testTag("ai_attach_file_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Attachments, modes and skills",
-                                    tint = if (isStoppedByLimit) palette.inkSecondary else palette.inkPrimary
-                                )
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (!granted) {
-                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        } else if (speechRecognizer != null) {
-                                            triggerVoiceDictation(speechRecognizer, { micListening = it }, { draft = it })
-                                        }
-                                    },
-                                    enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
-                                    modifier = Modifier.testTag("ai_mic_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Mic,
-                                        contentDescription = "Voice input",
-                                        tint = when {
-                                            micListening -> CrimsonSos
-                                            isStoppedByLimit -> palette.inkSecondary
-                                            else -> palette.inkPrimary
-                                        }
-                                    )
-                                }
-
-                                val hasSendContent = draft.isNotBlank() || attachments.isNotEmpty()
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                !hasSendContent -> palette.cardHighlightedColor
-                                                isStoppedByLimit || isOverLimit -> CrimsonSos
-                                                else -> palette.geminiBlueAction
-                                            }
-                                        )
-                                        .clickable(enabled = !readOnlyOffline && !isBusy) {
-                                            if (hasSendContent) {
-                                                if (isStoppedByLimit) {
-                                                    pendingGateReason = selectedModel to (
-                                                        lockReasonFor(selectedModel)
-                                                            ?: "${selectedModel.displayName} stopped: token limit reached."
-                                                        )
-                                                } else {
-                                                    val prompt = draft
-                                                    if (!isOverLimit) {
-                                                        draft = ""
-                                                    }
-                                                    onSendPrompt(prompt)
-                                                }
-                                            } else if (!walletState.isFullPremium) {
-                                                pendingGateReason = EclipseAiModel.URANIUM to
-                                                    "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
-                                            } else if (EclipseLiveCoordinator.canDrawOverlays(context)) {
-                                                EclipseLiveCoordinator.showFullOverlay(context)
-                                            } else {
-                                                showLiveDialog = true
-                                            }
-                                        }
-                                        .testTag(if (hasSendContent) "ai_send_button" else "ai_live_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = when {
-                                            hasSendContent && isStoppedByLimit -> Icons.Rounded.Lock
-                                            hasSendContent -> Icons.AutoMirrored.Rounded.Send
-                                            else -> Icons.Rounded.GraphicEq
-                                        },
-                                        contentDescription = if (hasSendContent) "Send prompt" else "Eclipse AI Live",
-                                        tint = if (hasSendContent) WhitePure else palette.inkPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            )
         }
     }
 
@@ -1663,6 +1245,472 @@ private fun GeminiFourPointStar(
                 end = Offset(w, h)
             )
         )
+    }
+}
+
+@Composable
+private fun AiComposerSection(
+    draftState: androidx.compose.runtime.MutableState<String>,
+    devices: List<SmartDevice>,
+    attachments: List<AttachedAiFile>,
+    selectedModel: EclipseAiModel,
+    creationMode: UraniumCreationMode?,
+    walletState: WalletUiState,
+    refillMinutes: Int,
+    defaultSearchEngineName: String,
+    readOnlyOffline: Boolean,
+    isBusy: Boolean,
+    micListening: Boolean,
+    lockReasonFor: (EclipseAiModel) -> String?,
+    onRemoveAttachment: (String) -> Unit,
+    onSelectModel: (EclipseAiModel) -> Unit,
+    onSelectCreationMode: (UraniumCreationMode?) -> Unit,
+    onOpenPlusSheet: () -> Unit,
+    onRequestMic: () -> Unit,
+    onSendPrompt: (String) -> Unit,
+    onShowGateReason: (EclipseAiModel, String) -> Unit,
+    onLaunchLive: () -> Unit
+) {
+    val palette = EclipseTheme.palette
+    val draft = draftState.value
+
+    // @ mention smart device chips when typing @
+    if (draft.contains("@") && devices.isNotEmpty()) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(devices.take(8)) { dev ->
+                AssistChip(
+                    onClick = {
+                        draftState.value = draft.substringBeforeLast("@") + "${dev.name} "
+                    },
+                    label = { Text("@${dev.name}") }
+                )
+            }
+        }
+    }
+
+    // Attached files preview strip
+    if (attachments.isNotEmpty()) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(attachments, key = { it.id }) { file ->
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = palette.cardHighlightedColor,
+                    border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(file.previewLabel, style = MaterialTheme.typography.labelSmall, color = palette.inkPrimary)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Remove attachment",
+                            tint = palette.inkSecondary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { onRemoveAttachment(file.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val typedTokens = remember(draft, attachments.size) {
+        EclipsePlanLimits.countLetterTokens(draft, attachments.size)
+    }
+    val availableTokens = remember(selectedModel, walletState) {
+        walletState.effectiveRemainingFor(selectedModel)
+    }
+    val modelCurrencyRemaining = remember(selectedModel, walletState) {
+        walletState.remainingModelCurrency(selectedModel)
+    }
+    val isStoppedByLimit = !walletState.isFullPremium && availableTokens != null && availableTokens <= 0L
+    val isOverLimit = !walletState.isFullPremium && availableTokens != null && typedTokens.toLong() > availableTokens
+
+    // Live 1-token = 1-letter meter & Stop Indicator
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        val poolCapFmt = remember(walletState.sharedPoolCap) {
+            NumberFormat.getIntegerInstance(Locale.US).format(walletState.sharedPoolCap)
+        }
+        val meterText = when {
+            walletState.isFullPremium ->
+                "${selectedModel.shortTitle} • $typedTokens letters • Unlimited Premium"
+            selectedModel == EclipseAiModel.CARBON ->
+                "Carbon • $typedTokens letters • Unlimited app guide"
+            selectedModel.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL ->
+                "${selectedModel.shortTitle} • Full Premium required"
+            selectedModel == EclipseAiModel.LIGHT_3_5 && walletState.hasPremiumLiteOrFull -> {
+                val remFmt = availableTokens?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
+                val capFmt = "1,000,000"
+                if (isStoppedByLimit) {
+                    "${selectedModel.shortTitle} stopped • 0 / $capFmt Lite tokens left"
+                } else {
+                    "${selectedModel.shortTitle} • $typedTokens letters • $remFmt / $capFmt Lite left"
+                }
+            }
+            isStoppedByLimit ->
+                "${selectedModel.shortTitle} stopped • 0 / $poolCapFmt tokens left (~${refillMinutes}m reset)"
+            isOverLimit ->
+                "Over limit: $typedTokens letters > $availableTokens left (1 token = 1 letter)"
+            else -> {
+                val modelRemLabel = modelCurrencyRemaining?.let {
+                    NumberFormat.getIntegerInstance(Locale.US).format(it)
+                } ?: "∞"
+                "$typedTokens letters = $typedTokens tokens • $availableTokens / $poolCapFmt left (Model: $modelRemLabel)"
+            }
+        }
+        Text(
+            text = meterText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isStoppedByLimit || isOverLimit) CrimsonSos else palette.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("ai_token_meter")
+        )
+        if (isStoppedByLimit && selectedModel != EclipseAiModel.CARBON) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Use Carbon",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.glow,
+                modifier = Modifier
+                    .clickable { onSelectModel(EclipseAiModel.CARBON) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+
+    // Bottom Floating Composer Card (with dismissible mode chip in Uranium mode)
+    val activeComposerMode = if (selectedModel == EclipseAiModel.URANIUM) creationMode else null
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = palette.geminiComposerBg,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isStoppedByLimit || isOverLimit) CrimsonSos.copy(alpha = 0.65f) else palette.hairline
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 12.dp,
+                    end = 10.dp,
+                    top = if (activeComposerMode != null) 10.dp else 6.dp,
+                    bottom = 6.dp
+                )
+        ) {
+            if (activeComposerMode != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.cardHighlightedColor,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier.testTag("active_uranium_mode_chip")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = uraniumModeIcon(activeComposerMode),
+                                contentDescription = null,
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = uraniumModeShortLabel(activeComposerMode),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.inkPrimary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.inkPrimary)
+                                    .clickable { onSelectCreationMode(null) }
+                                    .testTag("clear_uranium_mode_chip"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear active mode",
+                                    tint = palette.geminiComposerBg,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeComposerMode == UraniumCreationMode.DEEP_RESEARCH) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.geminiBlueAction.copy(alpha = 0.16f),
+                            modifier = Modifier.testTag("composer_default_search_pill")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.TravelExplore,
+                                    contentDescription = null,
+                                    tint = palette.glow,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Background $defaultSearchEngineName",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.glow,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (activeComposerMode == null) {
+                    IconButton(
+                        onClick = onOpenPlusSheet,
+                        enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                        modifier = Modifier.testTag("ai_attach_file_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Attachments, modes and skills",
+                            tint = if (isStoppedByLimit) palette.inkSecondary else palette.inkPrimary
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = when {
+                                readOnlyOffline -> "Offline cached mode"
+                                isStoppedByLimit -> "${selectedModel.shortTitle} stopped — 0 tokens left"
+                                selectedModel == EclipseAiModel.URANIUM -> uraniumComposerPlaceholder(activeComposerMode, defaultSearchEngineName)
+                                selectedModel == EclipseAiModel.LIGHT_3_5 -> "Describe your video project for CapCut or InShot…"
+                                else -> "Ask ${selectedModel.shortTitle} • Try @ for devices…"
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (isStoppedByLimit) CrimsonSos else palette.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draftState.value = it },
+                        enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary),
+                        cursorBrush = SolidColor(palette.glow),
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_prompt_input")
+                    )
+                }
+
+                if (activeComposerMode == null) {
+                    IconButton(
+                        onClick = onRequestMic,
+                        enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                        modifier = Modifier.testTag("ai_mic_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Voice input",
+                            tint = when {
+                                micListening -> CrimsonSos
+                                isStoppedByLimit -> palette.inkSecondary
+                                else -> palette.inkPrimary
+                            }
+                        )
+                    }
+
+                    val hasSendContent = draft.isNotBlank() || attachments.isNotEmpty()
+                    if (hasSendContent) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .padding(2.dp)
+                                .clip(CircleShape)
+                                .background(if (isStoppedByLimit || isOverLimit) CrimsonSos else palette.geminiBlueAction)
+                                .clickable(enabled = !readOnlyOffline && !isBusy) {
+                                    if (isStoppedByLimit) {
+                                        onShowGateReason(
+                                            selectedModel,
+                                            lockReasonFor(selectedModel)
+                                                ?: "${selectedModel.displayName} stopped: token limit reached."
+                                        )
+                                    } else {
+                                        val prompt = draftState.value
+                                        if (!isOverLimit) {
+                                            draftState.value = ""
+                                        }
+                                        onSendPrompt(prompt)
+                                    }
+                                }
+                                .testTag("ai_send_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isStoppedByLimit) Icons.Rounded.Lock else Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Send prompt",
+                                tint = WhitePure
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .padding(2.dp)
+                                .clip(CircleShape)
+                                .background(palette.geminiBlueAction)
+                                .clickable(enabled = !readOnlyOffline, onClick = onLaunchLive)
+                                .testTag("ai_live_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "Eclipse AI Live",
+                                tint = WhitePure
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeComposerMode != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onOpenPlusSheet,
+                        enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                        modifier = Modifier.testTag("ai_attach_file_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Attachments, modes and skills",
+                            tint = if (isStoppedByLimit) palette.inkSecondary else palette.inkPrimary
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onRequestMic,
+                            enabled = !readOnlyOffline && !isBusy && !isStoppedByLimit,
+                            modifier = Modifier.testTag("ai_mic_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Voice input",
+                                tint = when {
+                                    micListening -> CrimsonSos
+                                    isStoppedByLimit -> palette.inkSecondary
+                                    else -> palette.inkPrimary
+                                }
+                            )
+                        }
+
+                        val hasSendContent = draft.isNotBlank() || attachments.isNotEmpty()
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .padding(2.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        !hasSendContent -> palette.cardHighlightedColor
+                                        isStoppedByLimit || isOverLimit -> CrimsonSos
+                                        else -> palette.geminiBlueAction
+                                    }
+                                )
+                                .clickable(enabled = !readOnlyOffline && !isBusy) {
+                                    if (hasSendContent) {
+                                        if (isStoppedByLimit) {
+                                            onShowGateReason(
+                                                selectedModel,
+                                                lockReasonFor(selectedModel)
+                                                    ?: "${selectedModel.displayName} stopped: token limit reached."
+                                            )
+                                        } else {
+                                            val prompt = draftState.value
+                                            if (!isOverLimit) {
+                                                draftState.value = ""
+                                            }
+                                            onSendPrompt(prompt)
+                                        }
+                                    } else {
+                                        onLaunchLive()
+                                    }
+                                }
+                                .testTag(if (hasSendContent) "ai_send_button" else "ai_live_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    hasSendContent && isStoppedByLimit -> Icons.Rounded.Lock
+                                    hasSendContent -> Icons.AutoMirrored.Rounded.Send
+                                    else -> Icons.Rounded.GraphicEq
+                                },
+                                contentDescription = if (hasSendContent) "Send prompt" else "Eclipse AI Live",
+                                tint = if (hasSendContent) WhitePure else palette.inkPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

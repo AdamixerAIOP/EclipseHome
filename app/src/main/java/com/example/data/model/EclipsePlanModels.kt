@@ -136,12 +136,12 @@ enum class EclipseAiModel(
         displayName = "Eclipse AI 5 Uranium",
         shortTitle = "Uranium",
         subtitle = "All AI powers + Image/Audio Studio, Custom Device Functions & Pro phone assistant",
-        statedCapacityBadge = "100,000 Lite • Unlimited Pro",
-        maxCurrencyTokens = EclipsePlanLimits.LITE_URANIUM_TOKEN_CAP,
+        statedCapacityBadge = "Unlimited (Full Premium)",
+        maxCurrencyTokens = null,
         backendModelName = "gemini-4-hydrogen",
         usesSharedFreePool = false,
         requiresAccessibility = false,
-        minimumTier = EclipseTier.PREMIUM_LITE
+        minimumTier = EclipseTier.PREMIUM_FULL
     );
 
     val requiresPremium: Boolean
@@ -202,13 +202,41 @@ enum class AnimationStyleSetting(val label: String, val durationScale: Float) {
 enum class LauncherLogoPreset(
     val id: String,
     val label: String,
-    val aliasClassName: String
+    val aliasClassName: String,
+    val mipmapRes: Int,
+    val isDefaultManifestEnabled: Boolean = false
 ) {
-    DEFAULT_ECLIPSE("default", "Eclipse Classic", "com.example.MainActivity"),
-    MIDNIGHT_STAR("midnight_star", "Gemini Midnight", "com.example.AliasMidnightStar"),
-    AURORA_GLASS("aurora_glass", "Aurora Glass", "com.example.AliasAuroraGlass"),
-    EMERALD_PULSE("emerald_pulse", "Emerald Home", "com.example.AliasEmeraldPulse"),
-    URANIUM_PRISM("uranium_prism", "Uranium Prism", "com.example.AliasUraniumPrism");
+    DEFAULT_ECLIPSE(
+        id = "default",
+        label = "Eclipse Classic",
+        aliasClassName = "com.example.AliasDefaultEclipse",
+        mipmapRes = com.example.R.mipmap.ic_launcher,
+        isDefaultManifestEnabled = true
+    ),
+    MIDNIGHT_STAR(
+        id = "midnight_star",
+        label = "Gemini Midnight",
+        aliasClassName = "com.example.AliasMidnightStar",
+        mipmapRes = com.example.R.mipmap.ic_launcher_midnight
+    ),
+    AURORA_GLASS(
+        id = "aurora_glass",
+        label = "Aurora Glass",
+        aliasClassName = "com.example.AliasAuroraGlass",
+        mipmapRes = com.example.R.mipmap.ic_launcher_aurora
+    ),
+    EMERALD_PULSE(
+        id = "emerald_pulse",
+        label = "Emerald Home",
+        aliasClassName = "com.example.AliasEmeraldPulse",
+        mipmapRes = com.example.R.mipmap.ic_launcher_emerald
+    ),
+    URANIUM_PRISM(
+        id = "uranium_prism",
+        label = "Uranium Prism",
+        aliasClassName = "com.example.AliasUraniumPrism",
+        mipmapRes = com.example.R.mipmap.ic_launcher_uranium
+    );
 
     companion object {
         fun fromId(raw: String?): LauncherLogoPreset =
@@ -520,11 +548,11 @@ data class WalletUiState(
         EclipseTier.PREMIUM_FULL -> null
         EclipseTier.PREMIUM_LITE -> when (model) {
             EclipseAiModel.CARBON -> null
-            EclipseAiModel.URANIUM -> EclipsePlanLimits.LITE_URANIUM_TOKEN_CAP
+            EclipseAiModel.URANIUM -> 0L
             EclipseAiModel.LIGHT_3_5 -> EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP
             EclipseAiModel.HELIUM, EclipseAiModel.HYDROGEN, EclipseAiModel.RADIUM -> model.maxCurrencyTokens
         }
-        EclipseTier.FREE -> model.maxCurrencyTokens
+        EclipseTier.FREE -> if (model == EclipseAiModel.URANIUM) 0L else model.maxCurrencyTokens
     }
 
     fun canAccessModel(model: EclipseAiModel): Boolean = when (model.minimumTier) {
@@ -542,7 +570,8 @@ data class WalletUiState(
     fun effectiveRemainingFor(model: EclipseAiModel): Long? {
         if (isFullPremium) return null
         if (model == EclipseAiModel.CARBON) return null
-        if (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) {
+        if (model == EclipseAiModel.URANIUM) return 0L
+        if (model == EclipseAiModel.LIGHT_3_5) {
             return if (hasPremiumLiteOrFull) remainingModelCurrency(model) else 0L
         }
         if (!model.usesSharedFreePool) return null

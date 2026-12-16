@@ -1,13 +1,9 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -25,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,10 +34,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -50,6 +48,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -70,69 +69,74 @@ fun EclipseBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = EclipseTheme.palette
-    val drift = if (palette.ambientMotionEnabled) {
+    // Keep State<Float> reference without reading .value in composition so the root never recomposes at 60/120fps.
+    val driftState: State<Float> = if (palette.ambientMotionEnabled) {
         val transition = rememberInfiniteTransition(label = "backdrop_ambient")
-        val value by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween((6000 * palette.animationScale).toInt().coerceAtLeast(1800)),
+                animation = tween((7500 * palette.animationScale).toInt().coerceAtLeast(2400)),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "ambient_drift"
         )
-        value
     } else {
-        0.5f
+        remember { mutableFloatStateOf(0.5f) }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
+            .drawWithCache {
+                val bgBrush = Brush.verticalGradient(
                     colors = listOf(
                         palette.backdropTop,
                         palette.backdropMid,
                         palette.backdropBottom
                     )
                 )
-            )
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val topAlpha = if (palette.isDark) 0.42f else 0.65f
-            val bottomAlpha = if (palette.isDark) 0.34f else 0.45f
-            val topCenter = Offset(size.width * (0.86f - 0.08f * drift), size.height * (0.08f + 0.04f * drift))
-            drawCircle(
-                brush = Brush.radialGradient(
+                val topAlpha = if (palette.isDark) 0.42f else 0.65f
+                val bottomAlpha = if (palette.isDark) 0.34f else 0.45f
+                val topRadius = (size.minDimension * 0.78f).coerceAtLeast(1f)
+                val botRadius = (size.minDimension * 0.64f).coerceAtLeast(1f)
+                // Cache both radial shaders centered at origin once per size/palette change; translate in draw phase.
+                val topGlowBrush = Brush.radialGradient(
                     colors = listOf(
                         palette.ambientTopGlow.copy(alpha = topAlpha),
                         palette.ambientTopGlow.copy(alpha = topAlpha * 0.32f),
                         Color.Transparent
                     ),
-                    center = topCenter,
-                    radius = size.minDimension * 0.78f
-                ),
-                center = topCenter,
-                radius = size.minDimension * 0.78f
-            )
-
-            val botCenter = Offset(size.width * (0.14f + 0.06f * drift), size.height * 0.88f)
-            drawCircle(
-                brush = Brush.radialGradient(
+                    center = Offset.Zero,
+                    radius = topRadius
+                )
+                val botGlowBrush = Brush.radialGradient(
                     colors = listOf(
                         palette.ambientBottomGlow.copy(alpha = bottomAlpha),
                         Color.Transparent
                     ),
-                    center = botCenter,
-                    radius = size.minDimension * 0.64f
-                ),
-                center = botCenter,
-                radius = size.minDimension * 0.64f
-            )
-        }
-        content()
-    }
+                    center = Offset.Zero,
+                    radius = botRadius
+                )
+                onDrawBehind {
+                    drawRect(brush = bgBrush)
+                    val drift = driftState.value
+                    translate(
+                        left = size.width * (0.86f - 0.08f * drift),
+                        top = size.height * (0.08f + 0.04f * drift)
+                    ) {
+                        drawCircle(brush = topGlowBrush, center = Offset.Zero, radius = topRadius)
+                    }
+                    translate(
+                        left = size.width * (0.14f + 0.06f * drift),
+                        top = size.height * 0.88f
+                    ) {
+                        drawCircle(brush = botGlowBrush, center = Offset.Zero, radius = botRadius)
+                    }
+                }
+            },
+        content = content
+    )
 }
 
 @Composable
@@ -145,23 +149,9 @@ fun GlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = EclipseTheme.palette
-    val stiffness = if (palette.animationScale < 0.5f) Spring.StiffnessHigh else Spring.StiffnessMediumLow
-    val bgColor by animateColorAsState(
-        targetValue = if (highlighted) palette.cardHighlightedColor else palette.cardColor,
-        animationSpec = spring(stiffness = stiffness),
-        label = "matteBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (highlighted) accentColor.copy(alpha = 0.36f) else palette.hairline,
-        animationSpec = spring(stiffness = stiffness),
-        label = "matteBorder"
-    )
-    val elevation by animateDpAsState(
-        targetValue = if (highlighted) 4.dp else 1.5.dp,
-        animationSpec = spring(stiffness = stiffness),
-        label = "matteElevation"
-    )
-    val shape = RoundedCornerShape(cornerRadius)
+    val bgColor = if (highlighted) palette.cardHighlightedColor else palette.cardColor
+    val borderColor = if (highlighted) accentColor.copy(alpha = 0.38f) else palette.hairline
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
     Surface(
         modifier = modifier
@@ -169,7 +159,7 @@ fun GlassCard(
         shape = shape,
         color = bgColor,
         tonalElevation = 0.dp,
-        shadowElevation = elevation,
+        shadowElevation = 0.dp,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
@@ -321,13 +311,13 @@ fun EclipseBadgeOrb(
     customBadgeBase64: String = ""
 ) {
     val palette = EclipseTheme.palette
-    val customBitmap = androidx.compose.runtime.remember(customBadgeBase64) {
-        LauncherIconManager.decodeBase64Badge(customBadgeBase64)
+    val customImageBitmap = remember(customBadgeBase64) {
+        LauncherIconManager.decodeBase64Badge(customBadgeBase64)?.asImageBitmap()
     }
 
-    if (customBitmap != null) {
+    if (customImageBitmap != null) {
         Image(
-            bitmap = customBitmap.asImageBitmap(),
+            bitmap = customImageBitmap,
             contentDescription = "Custom EclipseHome Logo",
             contentScale = ContentScale.Crop,
             modifier = modifier

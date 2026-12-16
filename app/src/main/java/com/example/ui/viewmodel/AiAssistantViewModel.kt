@@ -29,11 +29,13 @@ import com.example.data.model.VideoEditorApp
 import com.example.data.model.VideoEditorBlueprint
 import com.example.data.remote.SmartHomeRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -172,41 +174,68 @@ class AiAssistantViewModel(
         assistant.resetSession()
         activeThreadId = entity.id
         saveActiveThreadIdIfGuest(activeThreadId)
-        _selectedModel.value = EclipseAiModel.fromId(entity.modelId)
-        val parsed = runCatching {
-            json.decodeFromString(
-                ListSerializer(SerializedAiMessage.serializer()),
-                entity.messagesJson
-            )
-        }.getOrDefault(emptyList())
-        _messages.value = parsed.map {
-            val loadedBitmap = it.generatedImageFilePath?.let { path ->
-                runCatching {
-                    if (java.io.File(path).exists()) android.graphics.BitmapFactory.decodeFile(path) else null
-                }.getOrNull()
-            }
-            AiChatMessage(
-                id = it.id,
-                fromUser = it.fromUser,
-                text = it.text,
-                modelId = it.modelId,
-                executedActions = it.executedActions,
-                attachmentLabels = it.attachmentLabels,
-                generatedImage = loadedBitmap,
-                generatedImageFilePath = it.generatedImageFilePath,
-                audioFilePath = it.audioFilePath,
-                audioTitle = it.audioTitle,
-                audioMetadata = it.audioMetadata,
-                audioLyricsOrScore = it.audioLyricsOrScore,
-                videoBlueprint = it.videoBlueprint,
-                canvasArtifact = it.canvasArtifact,
-                guidedLesson = it.guidedLesson,
-                defaultSearchEngineName = it.defaultSearchEngineName,
-                researchSources = it.researchSources,
-                failed = it.failed
-            )
+        val restoredModel = EclipseAiModel.fromId(entity.modelId)
+        _selectedModel.value = if (walletStore.walletState.value.canAccessModel(restoredModel)) {
+            restoredModel
+        } else {
+            EclipseAiModel.CARBON
         }
         _inputState.value = AiInputState.Idle
+        viewModelScope.launch {
+            val loadedMessages = withContext(Dispatchers.IO) {
+                val parsed = runCatching {
+                    json.decodeFromString(
+                        ListSerializer(SerializedAiMessage.serializer()),
+                        entity.messagesJson
+                    )
+                }.getOrDefault(emptyList())
+                parsed.map { item ->
+                    val loadedBitmap = item.generatedImageFilePath?.let { path ->
+                        decodeSampledBitmap(path, maxDim = 1024)
+                    }
+                    AiChatMessage(
+                        id = item.id,
+                        fromUser = item.fromUser,
+                        text = item.text,
+                        modelId = item.modelId,
+                        executedActions = item.executedActions,
+                        attachmentLabels = item.attachmentLabels,
+                        generatedImage = loadedBitmap,
+                        generatedImageFilePath = item.generatedImageFilePath,
+                        audioFilePath = item.audioFilePath,
+                        audioTitle = item.audioTitle,
+                        audioMetadata = item.audioMetadata,
+                        audioLyricsOrScore = item.audioLyricsOrScore,
+                        videoBlueprint = item.videoBlueprint,
+                        canvasArtifact = item.canvasArtifact,
+                        guidedLesson = item.guidedLesson,
+                        defaultSearchEngineName = item.defaultSearchEngineName,
+                        researchSources = item.researchSources,
+                        failed = item.failed
+                    )
+                }
+            }
+            if (activeThreadId == entity.id) {
+                _messages.value = loadedMessages
+            }
+        }
+    }
+
+    private fun decodeSampledBitmap(path: String, maxDim: Int): Bitmap? {
+        val file = java.io.File(path)
+        if (!file.exists()) return null
+        return runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                sample *= 2
+            }
+            android.graphics.BitmapFactory.decodeFile(
+                path,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            )
+        }.getOrNull()
     }
 
     fun attachFile(uri: Uri, onError: (String) -> Unit) {
@@ -224,18 +253,22 @@ class AiAssistantViewModel(
     }
 
     fun attachCameraBitmap(bitmap: Bitmap) {
-        val out = java.io.ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
-        val bytes = out.toByteArray()
-        val file = AttachedAiFile(
-            id = UUID.randomUUID().toString(),
-            displayName = "Camera Capture.jpg",
-            mimeType = "image/jpeg",
-            sizeBytes = bytes.size.toLong(),
-            previewLabel = "Camera Photo • ${bytes.size / 1024}KB",
-            imageBytes = bytes
-        )
-        _attachments.value = (_attachments.value + file).take(5)
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.Default) {
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                val bytes = out.toByteArray()
+                AttachedAiFile(
+                    id = UUID.randomUUID().toString(),
+                    displayName = "Camera Capture.jpg",
+                    mimeType = "image/jpeg",
+                    sizeBytes = bytes.size.toLong(),
+                    previewLabel = "Camera Photo • ${bytes.size / 1024}KB",
+                    imageBytes = bytes
+                )
+            }
+            _attachments.value = (_attachments.value + file).take(5)
+        }
     }
 
     fun removeAttachment(id: String) {
@@ -260,12 +293,15 @@ class AiAssistantViewModel(
         val effRem = wallet.effectiveRemainingFor(model)
         val poolCap = wallet.sharedPoolCap
         return when {
-            !wallet.canAccessModel(model) ->
-                "EclipseHome Premium-Lite (250 coins or 183-day streak) or Full Premium is needed to unlock ${model.displayName}."
-            (model == EclipseAiModel.URANIUM || model == EclipseAiModel.LIGHT_3_5) && effRem != null && effRem <= 0L -> {
-                val cap = if (model == EclipseAiModel.URANIUM) "100,000" else "1,000,000"
-                "${model.displayName} stopped: Premium-Lite cap of $cap tokens reached. Upgrade to Full Premium for unlimited access."
+            !wallet.canAccessModel(model) -> {
+                if (model.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL) {
+                    "Full EclipseHome Premium (500 coins, or 250 coins from Premium-Lite) is required to unlock ${model.displayName}."
+                } else {
+                    "EclipseHome Premium-Lite (250 coins or 183-day streak) or Full Premium is needed to unlock ${model.displayName}."
+                }
             }
+            model == EclipseAiModel.LIGHT_3_5 && effRem != null && effRem <= 0L ->
+                "${model.displayName} stopped: Premium-Lite cap of 1,000,000 tokens reached. Upgrade to Full Premium for unlimited access."
             model.usesSharedFreePool && (freeTokensRemaining <= 0 || (effRem != null && effRem <= 0L)) ->
                 "${model.displayName} stopped: token limit reached (1 token = 1 letter). Resets hourly to $poolCap tokens, or upgrade to Premium."
             else -> null

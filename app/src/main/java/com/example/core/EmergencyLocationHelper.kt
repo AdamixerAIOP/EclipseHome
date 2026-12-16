@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -24,6 +26,12 @@ data class CapturedLocation(
     val isLiveFix: Boolean
 )
 
+enum class LocationPermissionLevel {
+    DENIED,
+    FOREGROUND_ONLY,
+    ALWAYS_ALLOWED
+}
+
 object EmergencyLocationHelper {
 
     fun hasLocationPermission(context: Context): Boolean {
@@ -36,6 +44,50 @@ object EmergencyLocationHelper {
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         return fine || coarse
+    }
+
+    fun hasBackgroundLocationPermission(context: Context): Boolean {
+        if (!hasLocationPermission(context)) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    fun resolveLocationPermissionLevel(context: Context): LocationPermissionLevel {
+        if (!hasLocationPermission(context)) return LocationPermissionLevel.DENIED
+        return if (hasBackgroundLocationPermission(context)) {
+            LocationPermissionLevel.ALWAYS_ALLOWED
+        } else {
+            LocationPermissionLevel.FOREGROUND_ONLY
+        }
+    }
+
+    fun resolveBackgroundOptionLabel(context: Context): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val label = runCatching {
+                context.packageManager.backgroundPermissionOptionLabel?.toString()?.trim()
+            }.getOrNull()
+            if (!label.isNullOrBlank()) return label
+        }
+        return "Allow all the time"
+    }
+
+    fun openAppLocationSettings(context: Context): Boolean {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")

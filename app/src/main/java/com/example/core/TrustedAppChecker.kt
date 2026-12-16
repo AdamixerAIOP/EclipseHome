@@ -5,13 +5,27 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import com.example.data.model.TrustedEcosystem
 import com.example.data.model.VideoEditorApp
+import java.util.concurrent.ConcurrentHashMap
 
 object TrustedAppChecker {
 
+    private const val CACHE_TTL_MS = 15_000L
+    private val installedCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+
+    fun invalidateCache() {
+        installedCache.clear()
+    }
+
     private fun isPackageInstalled(context: Context, packageName: String): Boolean {
-        return runCatching {
+        val now = SystemClock.elapsedRealtime()
+        val cached = installedCache[packageName]
+        if (cached != null && (now - cached.second) < CACHE_TTL_MS) {
+            return cached.first
+        }
+        val installed = runCatching {
             val pm = context.packageManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
@@ -21,6 +35,8 @@ object TrustedAppChecker {
             }
             true
         }.getOrDefault(false)
+        installedCache[packageName] = installed to now
+        return installed
     }
 
     private fun openPackageApp(context: Context, packageName: String): Boolean {

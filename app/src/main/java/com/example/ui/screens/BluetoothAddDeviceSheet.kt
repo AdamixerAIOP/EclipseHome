@@ -529,7 +529,7 @@ fun BluetoothAddDeviceSheet(
                                     text = if (trimmedIp.isNotEmpty() && !isIpValid) {
                                         "Enter a valid IPv4 address (e.g. 192.168.1.45)"
                                     } else {
-                                        "Required for local LAN HTTP commands & status probes"
+                                        "Optional — enter for local LAN HTTP commands & status probes"
                                     },
                                     color = if (trimmedIp.isNotEmpty() && !isIpValid) AmberWarning else InkSecondary
                                 )
@@ -636,7 +636,7 @@ fun BluetoothAddDeviceSheet(
                     val canLink = if (useBluetoothScan) {
                         deviceName.isNotBlank()
                     } else {
-                        isIpValid && isPortValid
+                        deviceName.isNotBlank() && (trimmedIp.isEmpty() || (isIpValid && isPortValid))
                     }
                     Button(
                         onClick = {
@@ -644,8 +644,8 @@ fun BluetoothAddDeviceSheet(
                             val finalRoom = roomName.trim().ifBlank { "Living Room" }
                             val btAddr = if (useBluetoothScan) selectedBtDevice?.address.orEmpty() else ""
                             val kind = if (useBluetoothScan && btAddr.isNotBlank()) "BLUETOOTH" else "MANUAL"
-                            val finalIp = if (useBluetoothScan) "" else trimmedIp
-                            val finalPort = if (useBluetoothScan) {
+                            val finalIp = if (useBluetoothScan || trimmedIp.isEmpty()) "" else trimmedIp
+                            val finalPort = if (useBluetoothScan || trimmedIp.isEmpty()) {
                                 LanDeviceClient.DEFAULT_PORT
                             } else {
                                 parsedPort ?: LanDeviceClient.DEFAULT_PORT

@@ -12,6 +12,7 @@ import com.example.data.model.AdminContact
 import com.example.data.model.AdminInvitation
 import com.example.data.model.AutomationRule
 import com.example.data.model.DeliveryChannel
+import com.example.data.model.DeviceToolsHelper
 import com.example.data.model.DeviceType
 import com.example.data.model.EclipseTier
 import com.example.data.model.EcosystemDeviceTemplate
@@ -31,6 +32,7 @@ import com.example.data.remote.InviteAdminOutcome
 import com.example.data.remote.SmartHomeRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SmartHomeViewModel(
@@ -53,7 +56,8 @@ class SmartHomeViewModel(
     private val currentUserId: String,
     private val currentUserEmail: String,
     private val currentUserName: String,
-    private val isDeviceOnlyMode: Boolean = currentUserId == SmartHomeRepository.GUEST_USER_ID
+    private val isDeviceOnlyMode: Boolean = currentUserId == SmartHomeRepository.GUEST_USER_ID,
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = connectivityObserver.isOnline
@@ -176,10 +180,57 @@ class SmartHomeViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    // Resolved lists (live when online & loaded, cached Room fallback when offline/loading)
+    private data class OptimisticDevicePatch(
+        val version: Long,
+        val powerOn: Boolean? = null,
+        val numericValue: Long? = null,
+        val toolsStateJson: String? = null
+    )
+
+    private val optimisticVersionCounter = AtomicLong(0L)
+    private val _optimisticDeviceOverrides = MutableStateFlow<Map<String, OptimisticDevicePatch>>(emptyMap())
+
+    private fun applyOptimisticPatch(
+        deviceId: String,
+        powerOn: Boolean? = null,
+        numericValue: Long? = null,
+        toolsStateJson: String? = null
+    ): Long {
+        val version = optimisticVersionCounter.incrementAndGet()
+        val prev = _optimisticDeviceOverrides.value[deviceId]
+        val next = OptimisticDevicePatch(
+            version = version,
+            powerOn = powerOn ?: prev?.powerOn,
+            numericValue = numericValue ?: prev?.numericValue,
+            toolsStateJson = toolsStateJson ?: prev?.toolsStateJson
+        )
+        _optimisticDeviceOverrides.value = _optimisticDeviceOverrides.value + (deviceId to next)
+        return version
+    }
+
+    private fun clearOptimisticPatch(deviceId: String, version: Long) {
+        val current = _optimisticDeviceOverrides.value
+        if (current[deviceId]?.version == version) {
+            _optimisticDeviceOverrides.value = current - deviceId
+        }
+    }
+
+    // Resolved lists (live when online & loaded, cached Room fallback when offline/loading, with 0ms optimistic state)
     val effectiveDevices: StateFlow<List<SmartDevice>> =
-        combine(devicesState, cachedDevices) { live, cached ->
-            (live as? UiState.Success)?.data ?: cached
+        combine(devicesState, cachedDevices, _optimisticDeviceOverrides) { live, cached, overrides ->
+            val base = (live as? UiState.Success)?.data ?: cached
+            if (overrides.isEmpty()) {
+                base
+            } else {
+                base.map { dev ->
+                    val patch = overrides[dev.id] ?: return@map dev
+                    dev.copy(
+                        powerOn = patch.powerOn ?: dev.powerOn,
+                        numericValue = patch.numericValue ?: dev.numericValue,
+                        toolsStateJson = patch.toolsStateJson ?: dev.toolsStateJson
+                    )
+                }
+            }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val effectiveSensors: StateFlow<List<HomeSensor>> =
@@ -240,7 +291,7 @@ class SmartHomeViewModel(
 
     init {
         bootstrapHousehold()
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             isOnline.collect { online ->
                 if (!isDeviceOnlyMode && currentUserEmail.isNotBlank()) {
                     repository.upsertUserDirectoryPresence(
@@ -259,7 +310,7 @@ class SmartHomeViewModel(
             }
         }
         if (!isDeviceOnlyMode && currentUserEmail.isNotBlank()) {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 while (true) {
                     delay(90_000L)
                     if (isOnline.value) {
@@ -272,7 +323,7 @@ class SmartHomeViewModel(
                     }
                 }
             }
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 outgoingInvitations.collect { invites ->
                     val accepted = invites.any { it.parsedStatus == InvitationStatus.ACCEPTED }
                     val household = currentHousehold()
@@ -321,29 +372,69 @@ class SmartHomeViewModel(
 
     fun currentHousehold(): Household? = (_householdState.value as? UiState.Success)?.data
 
+    private suspend fun resolveActiveHousehold(): Household? {
+        currentHousehold()?.let { return it }
+        val res = repository.ensureHouseholdInitialized(
+            uid = currentUserId,
+            email = currentUserEmail,
+            displayName = currentUserName
+        )
+        val loaded = res.getOrNull()
+        if (loaded != null) {
+            _householdState.value = UiState.Success(loaded)
+        }
+        return loaded
+    }
+
+    private fun dispatchBluetoothStateIfLinked(device: SmartDevice, powerOn: Boolean) {
+        val ctx = appContext ?: return
+        if (device.isBluetoothLinked) {
+            com.example.core.BluetoothDeviceManager.sendBestEffortGattState(
+                ctx,
+                device.bluetoothAddress,
+                powerOn
+            )
+        }
+    }
+
     fun toggleDevice(device: SmartDevice) {
-        val hId = currentHousehold()?.id ?: return
         val newPower = !device.powerOn
+        val patchVersion = applyOptimisticPatch(deviceId = device.id, powerOn = newPower)
+        dispatchBluetoothStateIfLinked(device, newPower)
+        dispatchLanCommandIfLinked(device, newPower, device.numericValue, device.parsedTools)
         viewModelScope.launch {
-            val res = repository.updateDeviceState(hId, device, newPower, device.numericValue)
-            res.onFailure {
-                _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
-            }
-            if (res.isSuccess) {
-                dispatchLanCommandIfLinked(device, newPower, device.numericValue, device.parsedTools)
+            try {
+                val hId = resolveActiveHousehold()?.id
+                if (hId == null) {
+                    _feedbackMessage.value = "Home is still loading — please try again."
+                    return@launch
+                }
+                val res = repository.updateDeviceState(hId, device, newPower, device.numericValue)
+                res.onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
+                }
+            } finally {
+                clearOptimisticPatch(device.id, patchVersion)
             }
         }
     }
 
     fun setDeviceNumericValue(device: SmartDevice, value: Long) {
-        val hId = currentHousehold()?.id ?: return
+        val patchVersion = applyOptimisticPatch(deviceId = device.id, numericValue = value)
+        dispatchLanCommandIfLinked(device, device.powerOn, value, device.parsedTools)
         viewModelScope.launch {
-            val res = repository.updateDeviceState(hId, device, device.powerOn, value)
-            res.onFailure {
-                _feedbackMessage.value = it.localizedMessage ?: "Could not adjust ${device.name}"
-            }
-            if (res.isSuccess) {
-                dispatchLanCommandIfLinked(device, device.powerOn, value, device.parsedTools)
+            try {
+                val hId = resolveActiveHousehold()?.id
+                if (hId == null) {
+                    _feedbackMessage.value = "Home is still loading — please try again."
+                    return@launch
+                }
+                val res = repository.updateDeviceState(hId, device, device.powerOn, value)
+                res.onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Could not adjust ${device.name}"
+                }
+            } finally {
+                clearOptimisticPatch(device.id, patchVersion)
             }
         }
     }
@@ -354,14 +445,28 @@ class SmartHomeViewModel(
         numericValue: Long,
         updatedTools: Map<String, String>
     ) {
-        val hId = currentHousehold()?.id ?: return
+        val mergedTools = device.parsedTools.toMutableMap().apply { putAll(updatedTools) }
+        val patchVersion = applyOptimisticPatch(
+            deviceId = device.id,
+            powerOn = powerOn,
+            numericValue = numericValue,
+            toolsStateJson = DeviceToolsHelper.encodeTools(mergedTools)
+        )
+        dispatchBluetoothStateIfLinked(device, powerOn)
+        dispatchLanCommandIfLinked(device, powerOn, numericValue, mergedTools)
         viewModelScope.launch {
-            val res = repository.updateDeviceState(hId, device, powerOn, numericValue, updatedTools)
-            res.onFailure {
-                _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
-            }
-            if (res.isSuccess) {
-                dispatchLanCommandIfLinked(device, powerOn, numericValue, updatedTools)
+            try {
+                val hId = resolveActiveHousehold()?.id
+                if (hId == null) {
+                    _feedbackMessage.value = "Home is still loading — please try again."
+                    return@launch
+                }
+                val res = repository.updateDeviceState(hId, device, powerOn, numericValue, updatedTools)
+                res.onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Could not update ${device.name}"
+                }
+            } finally {
+                clearOptimisticPatch(device.id, patchVersion)
             }
         }
     }
@@ -371,21 +476,29 @@ class SmartHomeViewModel(
         val nextTools = device.parsedTools.toMutableMap().apply {
             this["favorite"] = favorite.toString()
         }
+        val patchVersion = applyOptimisticPatch(
+            deviceId = device.id,
+            toolsStateJson = DeviceToolsHelper.encodeTools(nextTools)
+        )
         viewModelScope.launch {
-            val res = repository.updateDeviceState(
-                householdId = hId,
-                device = device,
-                powerOn = device.powerOn,
-                numericValue = device.numericValue,
-                updatedTools = nextTools
-            )
-            _feedbackMessage.value = res.fold(
-                onSuccess = {
-                    if (favorite) "${device.name} pinned to Favorites"
-                    else "${device.name} removed from Favorites"
-                },
-                onFailure = { it.localizedMessage ?: "Could not update favorite" }
-            )
+            try {
+                val res = repository.updateDeviceState(
+                    householdId = hId,
+                    device = device,
+                    powerOn = device.powerOn,
+                    numericValue = device.numericValue,
+                    updatedTools = nextTools
+                )
+                _feedbackMessage.value = res.fold(
+                    onSuccess = {
+                        if (favorite) "${device.name} pinned to Favorites"
+                        else "${device.name} removed from Favorites"
+                    },
+                    onFailure = { it.localizedMessage ?: "Could not update favorite" }
+                )
+            } finally {
+                clearOptimisticPatch(device.id, patchVersion)
+            }
         }
     }
 
@@ -523,25 +636,36 @@ class SmartHomeViewModel(
             }
         } else null
 
+        val mergedTools = updatedTools?.let { device.parsedTools + it } ?: device.parsedTools
+        val patchVersion = applyOptimisticPatch(
+            deviceId = device.id,
+            powerOn = function.targetPowerOn,
+            numericValue = targetValue,
+            toolsStateJson = DeviceToolsHelper.encodeTools(mergedTools)
+        )
+        dispatchBluetoothStateIfLinked(device, function.targetPowerOn)
+        dispatchLanCommandIfLinked(
+            device = device,
+            powerOn = function.targetPowerOn,
+            numericValue = targetValue,
+            tools = mergedTools
+        )
+
         viewModelScope.launch {
-            val res = repository.updateDeviceState(
-                householdId = hId,
-                device = device,
-                powerOn = function.targetPowerOn,
-                numericValue = targetValue,
-                updatedTools = updatedTools
-            )
-            _feedbackMessage.value = res.fold(
-                onSuccess = { "Ran '${function.name}' on ${device.name}" },
-                onFailure = { it.localizedMessage ?: "Failed to run custom function" }
-            )
-            if (res.isSuccess) {
-                dispatchLanCommandIfLinked(
+            try {
+                val res = repository.updateDeviceState(
+                    householdId = hId,
                     device = device,
                     powerOn = function.targetPowerOn,
                     numericValue = targetValue,
-                    tools = updatedTools?.let { device.parsedTools + it } ?: device.parsedTools
+                    updatedTools = updatedTools
                 )
+                _feedbackMessage.value = res.fold(
+                    onSuccess = { "Ran '${function.name}' on ${device.name}" },
+                    onFailure = { it.localizedMessage ?: "Failed to run custom function" }
+                )
+            } finally {
+                clearOptimisticPatch(device.id, patchVersion)
             }
         }
     }

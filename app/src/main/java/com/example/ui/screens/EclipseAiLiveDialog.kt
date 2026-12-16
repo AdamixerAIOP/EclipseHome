@@ -6,43 +6,81 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageCapture
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.EclipseLiveCoordinator
 import com.example.core.EclipseLiveScreenService
-import com.example.ui.components.EclipseLiveFullStage
+import com.example.core.SafeSpeechRecognizerFactory
+import com.example.ui.components.EclipseLiveBottomDock
+import com.example.ui.components.EclipseLiveCaptionsPill
+import com.example.ui.components.EclipseLiveFloatingCameraPreview
+import com.example.ui.components.EclipseLivePlusMenuPopover
+import com.example.ui.components.EclipseLiveTopRightCluster
+import com.example.ui.components.EclipseLiveTypePromptBar
 import com.example.ui.components.captureLiveCameraFrame
 import com.example.ui.viewmodel.AiChatMessage
 import com.example.ui.viewmodel.AiInputState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.max
 
 /**
- * In-app full-screen Photo 1 AI Live fallback Dialog used when "Display over other apps"
- * has not been granted yet. Once overlay permission is granted, collapsing (`=`) or launching Live
- * transitions seamlessly into the cross-app EclipseLiveOverlayService (Photos 1 & 3).
+ * In-app translucent floating AI Live fallback Dialog used when "Display over other apps"
+ * has not been granted yet. Mirrors the exact floating top-right + bottom-dock design of the
+ * cross-app overlay and offers one-tap upgrade to cross-app floating mode.
  */
 @Composable
 fun EclipseAiLiveDialog(
@@ -58,8 +96,14 @@ fun EclipseAiLiveDialog(
 
     val cameraEnabled by EclipseLiveCoordinator.cameraEnabled.collectAsStateWithLifecycle()
     val micListening by EclipseLiveCoordinator.micListening.collectAsStateWithLifecycle()
+    val livePaused by EclipseLiveCoordinator.livePaused.collectAsStateWithLifecycle()
+    val micMuted by EclipseLiveCoordinator.micMuted.collectAsStateWithLifecycle()
+    val aiSpeaking by EclipseLiveCoordinator.aiSpeaking.collectAsStateWithLifecycle()
     val captionsVisible by EclipseLiveCoordinator.captionsVisible.collectAsStateWithLifecycle()
     val speakerMuted by EclipseLiveCoordinator.speakerMuted.collectAsStateWithLifecycle()
+    val plusMenuExpanded by EclipseLiveCoordinator.plusMenuExpanded.collectAsStateWithLifecycle()
+    val typePromptVisible by EclipseLiveCoordinator.typePromptVisible.collectAsStateWithLifecycle()
+    val attachedPhoto by EclipseLiveCoordinator.attachedPhoto.collectAsStateWithLifecycle()
     val statusBanner by EclipseLiveCoordinator.statusBanner.collectAsStateWithLifecycle()
     val coordinatorMessages by EclipseLiveCoordinator.liveMessages.collectAsStateWithLifecycle()
     val combinedMessages = remember(liveMessages, coordinatorMessages) {
@@ -67,6 +111,9 @@ fun EclipseAiLiveDialog(
     }
 
     val screenShareActive by EclipseLiveScreenService.isScreenShareActive.collectAsStateWithLifecycle()
+    val isBusy = inputState is AiInputState.Thinking || inputState is AiInputState.Streaming
+    var voiceCycleTick by remember { mutableIntStateOf(0) }
+
     val imageCapture = remember {
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
@@ -78,32 +125,69 @@ fun EclipseAiLiveDialog(
         instance = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 instance?.language = Locale.getDefault()
+                instance?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        EclipseLiveCoordinator.setAiSpeaking(true)
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        EclipseLiveCoordinator.setAiSpeaking(false)
+                        voiceCycleTick++
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        EclipseLiveCoordinator.setAiSpeaking(false)
+                        voiceCycleTick++
+                    }
+                })
             }
         }
         instance
     }
 
     val speechRecognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else null
+        SafeSpeechRecognizerFactory.create(context)
     }
 
     DisposableEffect(Unit) {
+        EclipseLiveCoordinator.setLivePaused(false)
         onDispose {
             tts.stop()
             tts.shutdown()
-            speechRecognizer?.destroy()
+            runCatching { speechRecognizer?.cancel() }
+            runCatching { speechRecognizer?.destroy() }
+            EclipseLiveCoordinator.setMicListening(false)
+            EclipseLiveCoordinator.setAiSpeaking(false)
+            EclipseLiveCoordinator.setPlusMenuExpanded(false)
+            EclipseLiveCoordinator.setTypePromptVisible(false)
         }
     }
 
     fun sendLiveWithStreams(promptText: String) {
+        runCatching { speechRecognizer?.cancel() }
+        EclipseLiveCoordinator.setMicListening(false)
         scope.launch {
             val camBmp = if (cameraEnabled) captureLiveCameraFrame(context, imageCapture) else null
             val scrBmp = if (screenShareActive) EclipseLiveScreenService.captureCurrentFrame(context) else null
-            onSendLiveTurn(promptText, camBmp, scrBmp) { reply ->
-                if (!EclipseLiveCoordinator.speakerMuted.value) {
-                    tts.speak(reply.take(400), TextToSpeech.QUEUE_FLUSH, null, "live_tts")
+            val photoBmp = EclipseLiveCoordinator.attachedPhoto.value
+            val effectiveCameraOrPhoto = camBmp ?: photoBmp
+            if (photoBmp != null) {
+                EclipseLiveCoordinator.setAttachedPhoto(null)
+            }
+            onSendLiveTurn(
+                promptText.ifBlank { if (photoBmp != null) "Analyze this photo and help me." else "Assist me live." },
+                effectiveCameraOrPhoto,
+                scrBmp
+            ) { reply ->
+                if (!EclipseLiveCoordinator.speakerMuted.value && !EclipseLiveCoordinator.livePaused.value) {
+                    val spoken = reply.replace("*", "").replace("#", "").take(480)
+                    val res = tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "live_tts")
+                    if (res != TextToSpeech.SUCCESS) {
+                        voiceCycleTick++
+                    }
+                } else {
+                    voiceCycleTick++
                 }
             }
         }
@@ -113,22 +197,30 @@ fun EclipseAiLiveDialog(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         EclipseLiveCoordinator.setCameraEnabled(granted)
-        if (!granted) EclipseLiveCoordinator.setStatusBanner("Camera permission is required for live video inspection.")
+        if (!granted) EclipseLiveCoordinator.setStatusBanner("Camera permission is required for live video.")
     }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted && speechRecognizer != null) {
-            startLiveListening(
-                speechRecognizer = speechRecognizer,
-                onState = { EclipseLiveCoordinator.setMicListening(it) },
-                onStatus = { EclipseLiveCoordinator.setStatusBanner(it) },
-                onTranscript = { text -> sendLiveWithStreams(text) },
-                onError = { EclipseLiveCoordinator.setStatusBanner(it) }
-            )
-        } else if (!granted) {
+        if (granted) {
+            EclipseLiveCoordinator.setMicMuted(false)
+            EclipseLiveCoordinator.setLivePaused(false)
+            voiceCycleTick++
+        } else {
+            EclipseLiveCoordinator.setMicMuted(true)
             EclipseLiveCoordinator.setStatusBanner("Microphone permission denied.")
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val bmp = decodeDialogPhoto(context, uri, 1024)
+            if (bmp != null) {
+                EclipseLiveCoordinator.setAttachedPhoto(bmp)
+            }
         }
     }
 
@@ -137,7 +229,7 @@ fun EclipseAiLiveDialog(
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK && res.data != null) {
             EclipseLiveScreenService.start(context, res.resultCode, res.data!!)
-            EclipseLiveCoordinator.setStatusBanner("Live screen sharing active.")
+            EclipseLiveCoordinator.setStatusBanner("Screen sharing live")
         } else {
             EclipseLiveCoordinator.setStatusBanner("Screen share canceled.")
         }
@@ -150,6 +242,45 @@ fun EclipseAiLiveDialog(
         projectionLauncher.launch(mgr.createScreenCaptureIntent())
     }
 
+    // Continuous hands-free voice loop inside the in-app dialog
+    LaunchedEffect(livePaused, micMuted, aiSpeaking, isBusy, typePromptVisible, voiceCycleTick) {
+        val shouldListen = !livePaused && !micMuted && !aiSpeaking && !isBusy && !typePromptVisible
+        if (!shouldListen) {
+            runCatching { speechRecognizer?.cancel() }
+            EclipseLiveCoordinator.setMicListening(false)
+            return@LaunchedEffect
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return@LaunchedEffect
+        }
+        if (speechRecognizer == null) {
+            EclipseLiveCoordinator.setStatusBanner("Speech recognition unavailable — use + > Type prompt")
+            return@LaunchedEffect
+        }
+        delay(320L)
+        startInAppContinuousListening(
+            speechRecognizer = speechRecognizer,
+            onListening = { EclipseLiveCoordinator.setMicListening(it) },
+            onPartial = { part ->
+                if (EclipseLiveCoordinator.captionsVisible.value) {
+                    EclipseLiveCoordinator.setStatusBanner("Heard: $part")
+                }
+            },
+            onTranscript = { text -> sendLiveWithStreams(text) },
+            onAutoRestart = {
+                scope.launch {
+                    delay(450L)
+                    voiceCycleTick++
+                }
+            }
+        )
+    }
+
     Dialog(
         onDismissRequest = {
             if (screenShareActive) EclipseLiveScreenService.stop(context)
@@ -160,149 +291,268 @@ fun EclipseAiLiveDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        EclipseLiveFullStage(
-            userFirstName = userFirstName,
-            liveMessages = combinedMessages,
-            inputState = inputState,
-            cameraEnabled = cameraEnabled,
-            micListening = micListening,
-            screenShareActive = screenShareActive,
-            captionsVisible = captionsVisible,
-            speakerMuted = speakerMuted,
-            statusBanner = statusBanner ?: if (!EclipseLiveCoordinator.canDrawOverlays(context)) {
-                "Tap = top-left to enable Display Over Other Apps"
-            } else null,
-            imageCapture = imageCapture,
-            onCollapseToOrb = {
-                if (EclipseLiveCoordinator.canDrawOverlays(context)) {
-                    onDismiss()
-                    EclipseLiveCoordinator.collapseToReducedOrb(context)
-                } else {
-                    EclipseLiveCoordinator.openOverlayPermissionSettings(context)
-                    EclipseLiveCoordinator.setStatusBanner("Enable 'Display over other apps' to float the reduced orb over other apps.")
-                }
-            },
-            onToggleCaptions = { EclipseLiveCoordinator.toggleCaptions() },
-            onToggleSpeaker = {
-                EclipseLiveCoordinator.toggleSpeakerMuted()
-                if (EclipseLiveCoordinator.speakerMuted.value) tts.stop()
-            },
-            onToggleCamera = {
-                if (cameraEnabled) {
-                    EclipseLiveCoordinator.setCameraEnabled(false)
-                } else {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) EclipseLiveCoordinator.setCameraEnabled(true)
-                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                }
-            },
-            onToggleScreenShare = {
-                if (screenShareActive) {
-                    EclipseLiveScreenService.stop(context)
-                    EclipseLiveCoordinator.setStatusBanner("Screen share stopped.")
-                } else {
-                    val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.POST_NOTIFICATIONS
-                        ) != PackageManager.PERMISSION_GRANTED
-                    if (needsNotif) {
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                        projectionLauncher.launch(mgr.createScreenCaptureIntent())
-                    }
-                }
-            },
-            onToggleMic = {
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) {
-                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                } else if (speechRecognizer != null) {
-                    if (micListening) {
-                        runCatching { speechRecognizer.stopListening() }
-                        EclipseLiveCoordinator.setMicListening(false)
-                    } else {
-                        startLiveListening(
-                            speechRecognizer = speechRecognizer,
-                            onState = { EclipseLiveCoordinator.setMicListening(it) },
-                            onStatus = { EclipseLiveCoordinator.setStatusBanner(it) },
-                            onTranscript = { text -> sendLiveWithStreams(text) },
-                            onError = { EclipseLiveCoordinator.setStatusBanner(it) }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.24f))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // Optional compact floating pill top-left to enable cross-app overlay mode
+            if (!EclipseLiveCoordinator.canDrawOverlays(context)) {
+                Surface(
+                    onClick = { EclipseLiveCoordinator.openOverlayPermissionSettings(context) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF141822).copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 14.dp, top = 12.dp)
+                        .testTag("live_enable_overlay_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Layers,
+                            contentDescription = "Float over other apps",
+                            tint = Color(0xFF93C5FD),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Float over apps",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
                         )
                     }
-                } else {
-                    EclipseLiveCoordinator.setStatusBanner("Speech recognition unavailable on this device.")
                 }
-            },
-            onSendTypedPrompt = { prompt -> sendLiveWithStreams(prompt) },
-            onClearSession = {
-                EclipseLiveCoordinator.clearLiveSession()
-                EclipseLiveCoordinator.setStatusBanner("Live transcript cleared.")
-            },
-            onOpenInApp = { onDismiss() },
-            onClose = {
-                tts.stop()
-                EclipseLiveCoordinator.setMicListening(false)
-                EclipseLiveCoordinator.setCameraEnabled(false)
-                if (screenShareActive) EclipseLiveScreenService.stop(context)
-                onDismiss()
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+            }
+
+            // Top-right floating 2-button cluster [Captions] [Speaker]
+            EclipseLiveTopRightCluster(
+                captionsVisible = captionsVisible,
+                speakerMuted = speakerMuted,
+                onToggleCaptions = { EclipseLiveCoordinator.toggleCaptions() },
+                onToggleSpeaker = {
+                    EclipseLiveCoordinator.toggleSpeakerMuted()
+                    if (EclipseLiveCoordinator.speakerMuted.value) {
+                        tts.stop()
+                        EclipseLiveCoordinator.setAiSpeaking(false)
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 12.dp)
+            )
+
+            // Compact floating Camera PiP when Camera toggled from [+]
+            if (cameraEnabled) {
+                EclipseLiveFloatingCameraPreview(
+                    imageCapture = imageCapture,
+                    onCloseCamera = { EclipseLiveCoordinator.setCameraEnabled(false) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 72.dp, end = 14.dp)
+                )
+            }
+
+            // Bottom stack: Optional Captions / + Menu / Type Bar + 5-button Floating Dock
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val showCaptionsPill = captionsVisible || isBusy || !statusBanner.isNullOrBlank() || attachedPhoto != null
+                if (showCaptionsPill) {
+                    EclipseLiveCaptionsPill(
+                        liveMessages = combinedMessages,
+                        inputState = inputState,
+                        captionsVisible = captionsVisible,
+                        statusBanner = statusBanner,
+                        attachedPhoto = attachedPhoto,
+                        onClearPhoto = { EclipseLiveCoordinator.setAttachedPhoto(null) },
+                        onClearTranscript = { EclipseLiveCoordinator.clearLiveSession() }
+                    )
+                }
+
+                if (typePromptVisible) {
+                    EclipseLiveTypePromptBar(
+                        isBusy = isBusy,
+                        hasAttachedPhoto = attachedPhoto != null,
+                        onSendPrompt = { typed ->
+                            EclipseLiveCoordinator.setTypePromptVisible(false)
+                            sendLiveWithStreams(typed)
+                        },
+                        onDismiss = { EclipseLiveCoordinator.setTypePromptVisible(false) }
+                    )
+                } else if (plusMenuExpanded) {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                        EclipseLivePlusMenuPopover(
+                            cameraEnabled = cameraEnabled,
+                            hasAttachedPhoto = attachedPhoto != null,
+                            onToggleCamera = {
+                                EclipseLiveCoordinator.setPlusMenuExpanded(false)
+                                if (cameraEnabled) {
+                                    EclipseLiveCoordinator.setCameraEnabled(false)
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) EclipseLiveCoordinator.setCameraEnabled(true)
+                                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
+                            onPickPhoto = {
+                                EclipseLiveCoordinator.setPlusMenuExpanded(false)
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onOpenTypePrompt = { EclipseLiveCoordinator.setTypePromptVisible(true) },
+                            onClearPhoto = { EclipseLiveCoordinator.setAttachedPhoto(null) },
+                            onDismiss = { EclipseLiveCoordinator.setPlusMenuExpanded(false) }
+                        )
+                    }
+                }
+
+                EclipseLiveBottomDock(
+                    plusMenuExpanded = plusMenuExpanded,
+                    screenShareActive = screenShareActive,
+                    livePaused = livePaused,
+                    micMuted = micMuted,
+                    micListening = micListening,
+                    aiSpeaking = aiSpeaking,
+                    isBusy = isBusy,
+                    onTogglePlusMenu = { EclipseLiveCoordinator.togglePlusMenu() },
+                    onToggleScreenShare = {
+                        EclipseLiveCoordinator.setPlusMenuExpanded(false)
+                        if (screenShareActive) {
+                            EclipseLiveScreenService.stop(context)
+                            EclipseLiveCoordinator.setStatusBanner("Screen share stopped")
+                        } else {
+                            val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            if (needsNotif) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                projectionLauncher.launch(mgr.createScreenCaptureIntent())
+                            }
+                        }
+                    },
+                    onToggleCenterPillPause = {
+                        if (!EclipseLiveCoordinator.livePaused.value) {
+                            tts.stop()
+                            EclipseLiveCoordinator.setAiSpeaking(false)
+                        }
+                        EclipseLiveCoordinator.toggleLivePaused()
+                    },
+                    onToggleMicMuted = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            EclipseLiveCoordinator.toggleMicMuted()
+                        }
+                    },
+                    onClose = {
+                        tts.stop()
+                        runCatching { speechRecognizer?.cancel() }
+                        EclipseLiveCoordinator.setMicListening(false)
+                        EclipseLiveCoordinator.setCameraEnabled(false)
+                        EclipseLiveCoordinator.setPlusMenuExpanded(false)
+                        EclipseLiveCoordinator.setTypePromptVisible(false)
+                        EclipseLiveCoordinator.setAttachedPhoto(null)
+                        if (screenShareActive) EclipseLiveScreenService.stop(context)
+                        onDismiss()
+                    }
+                )
+            }
+        }
     }
 }
 
-private fun startLiveListening(
+private fun decodeDialogPhoto(context: Context, uri: Uri, maxDim: Int): Bitmap? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val srcMax = max(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (srcMax / (sample * 2) >= maxDim) sample *= 2
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return null
+        val longest = max(decoded.width, decoded.height)
+        if (longest <= maxDim) decoded
+        else {
+            val scale = maxDim.toFloat() / longest.toFloat()
+            val scaled = Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+            if (scaled !== decoded) decoded.recycle()
+            scaled
+        }
+    }.getOrNull()
+}
+
+private fun startInAppContinuousListening(
     speechRecognizer: SpeechRecognizer,
-    onState: (Boolean) -> Unit,
-    onStatus: (String) -> Unit,
+    onListening: (Boolean) -> Unit,
+    onPartial: (String) -> Unit,
     onTranscript: (String) -> Unit,
-    onError: (String) -> Unit
+    onAutoRestart: () -> Unit
 ) {
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     }
     speechRecognizer.setRecognitionListener(object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = onState(true)
+        override fun onReadyForSpeech(params: Bundle?) = onListening(true)
         override fun onBeginningOfSpeech() = Unit
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() {
-            onStatus("Processing voice…")
-        }
+        override fun onEndOfSpeech() = onListening(false)
 
         override fun onError(error: Int) {
-            onState(false)
+            onListening(false)
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                onError("Didn't catch that — tap mic to speak.")
-            } else {
-                onError("Voice capture paused (code $error)")
+                onAutoRestart()
             }
         }
 
         override fun onResults(results: Bundle?) {
-            onState(false)
+            onListening(false)
             val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!best.isNullOrBlank()) onTranscript(best)
+            if (!best.isNullOrBlank()) {
+                onTranscript(best)
+            } else {
+                onAutoRestart()
+            }
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
             val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!part.isNullOrBlank()) onStatus("Heard: $part")
+            if (!part.isNullOrBlank()) onPartial(part)
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     })
     runCatching { speechRecognizer.startListening(intent) }.onFailure {
-        onState(false)
-        onError("Unable to start microphone listener.")
+        onListening(false)
     }
 }

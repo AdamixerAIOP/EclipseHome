@@ -105,12 +105,13 @@ class UraniumMediaEngine(
 
     // Primary: Nano Banana 2.1; 1st Failover: Nano Banana 2 Lite (gemini-3.1-flash-lite-image);
     // 2nd Failover: Gemini 3 Pro Image (gemini-3-pro-image).
+    // Include TEXT + IMAGE modalities so models emitting brief captions alongside ImagePart succeed cleanly.
     // Never set thinkingConfig on image models.
     private val imagePrimaryModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
             generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.IMAGE)
+                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
             }
         )
     }
@@ -119,7 +120,7 @@ class UraniumMediaEngine(
         Firebase.ai.generativeModel(
             modelName = "gemini-3.1-flash-lite-image",
             generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.IMAGE)
+                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
             }
         )
     }
@@ -128,7 +129,7 @@ class UraniumMediaEngine(
         Firebase.ai.generativeModel(
             modelName = "gemini-3-pro-image",
             generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.IMAGE)
+                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
             }
         )
     }
@@ -163,14 +164,15 @@ class UraniumMediaEngine(
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        if ("app check" in msg || "appcheck" in msg) return false
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            if ("401" in msg) return false
             return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) ||
                 TRANSIENT_PHRASES.any { it in msg }
         }
-        return false
+        return TRANSIENT_PHRASES.any { it in msg }
     }
 
     private suspend fun streamWithFailover(
@@ -178,6 +180,7 @@ class UraniumMediaEngine(
         schema: Schema? = null,
         maxTokens: Int = 4096
     ): String {
+        com.example.core.configureAppCheck(context, null)
         val primary = if (schema == null && maxTokens == 4096) {
             generalPrimaryModel
         } else {
@@ -210,7 +213,7 @@ class UraniumMediaEngine(
             throw e
         } catch (e: Exception) {
             if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary structured call hit transient error; falling back", e)
+            Log.w(TAG, "Primary structured call failed (${e.message}); falling back", e)
         }
 
         return withTimeout(FALLBACK_TIMEOUT_MS) {
@@ -222,17 +225,31 @@ class UraniumMediaEngine(
         }
     }
 
+    private fun downscaleReferenceBitmap(source: Bitmap, maxDimensionPx: Int = 1024): Bitmap {
+        val longest = maxOf(source.width, source.height)
+        if (longest <= maxDimensionPx) return source
+        val scale = maxDimensionPx.toFloat() / longest.toFloat()
+        return Bitmap.createScaledBitmap(
+            source,
+            (source.width * scale).toInt().coerceAtLeast(1),
+            (source.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+
     private suspend fun invokeImageModel(
         model: GenerativeModel,
         promptText: String,
         referenceBitmap: Bitmap?,
         timeoutMs: Long
     ): Bitmap {
+        com.example.core.configureAppCheck(context, null)
+        val safeBitmap = referenceBitmap?.let { downscaleReferenceBitmap(it) }
         val response = withTimeout(timeoutMs) {
-            if (referenceBitmap != null) {
+            if (safeBitmap != null) {
                 model.generateContent(
                     content {
-                        image(referenceBitmap)
+                        image(safeBitmap)
                         text(promptText)
                     }
                 )
@@ -653,11 +670,11 @@ class UraniumMediaEngine(
         private const val IMAGE_PRIMARY_TIMEOUT_MS = 60_000L
         private const val IMAGE_FALLBACK_TIMEOUT_MS = 60_000L
         private const val IMAGE_THIRD_FALLBACK_TIMEOUT_MS = 60_000L
-        private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
-        private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:404|429|500|502|503|504)\\b")
         private val TRANSIENT_PHRASES = listOf(
             "unavailable", "overloaded", "high demand", "resource exhausted",
-            "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+            "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded",
+            "not found", "is not supported", "billing", "blaze", "pay-as-you-go", "failed_precondition"
         )
 
         internal fun collectCauseChainSummary(err: Throwable): String {

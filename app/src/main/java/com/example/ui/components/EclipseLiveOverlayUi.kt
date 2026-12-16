@@ -10,7 +10,6 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -19,11 +18,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,40 +31,36 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.ClosedCaptionOff
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PresentToAll
 import androidx.compose.material.icons.rounded.StopScreenShare
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,18 +74,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -103,497 +103,759 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
+private val LiveIvorySurface = Color(0xFFFAF5EF)
+private val LiveInkDark = Color(0xFF18191D)
+private val LiveBorderLight = Color.White.copy(alpha = 0.78f)
+private val LiveActiveBlueBg = Color(0xFFDCEBFF)
+private val LiveActiveBlueInk = Color(0xFF1D4ED8)
+private val LiveActiveEmeraldBg = Color(0xFFD1FAE5)
+private val LiveActiveEmeraldInk = Color(0xFF047857)
+private val LiveMutedRoseBg = Color(0xFFFEE2E2)
+private val LiveMutedRoseInk = Color(0xFFDC2626)
+private val LiveDarkGlass = Color(0xFF141822).copy(alpha = 0.92f)
+private val LiveDarkGlassBorder = Color.White.copy(alpha = 0.14f)
+
 /**
- * Full-screen AI Live overlay UI matching Photo 1:
- * Deep obsidian-to-cobalt gradient, top bar (`=`, CC, Speaker, `...`),
- * centered 4-point spark + greeting (or Camera preview), optional captions & text box,
- * and bottom dock (`+`, Video Camera, center animated dark/cobalt pill orb, Mic, `X`).
+ * Top-right floating 2-button cluster matching the reference Gemini Live overlay:
+ * [Captions/Transcript]  [Speaker]
  */
 @Composable
-fun EclipseLiveFullStage(
-    userFirstName: String,
-    liveMessages: List<AiChatMessage>,
-    inputState: AiInputState,
-    cameraEnabled: Boolean,
-    micListening: Boolean,
-    screenShareActive: Boolean,
+fun EclipseLiveTopRightCluster(
     captionsVisible: Boolean,
     speakerMuted: Boolean,
-    statusBanner: String?,
-    imageCapture: ImageCapture,
-    onCollapseToOrb: () -> Unit,
     onToggleCaptions: () -> Unit,
     onToggleSpeaker: () -> Unit,
-    onToggleCamera: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LiveFloatingCircleButton(
+            icon = Icons.Rounded.Subtitles,
+            contentDescription = if (captionsVisible) "Hide Live Captions" else "Show Live Captions",
+            containerColor = if (captionsVisible) LiveActiveBlueBg else LiveIvorySurface,
+            iconTint = if (captionsVisible) LiveActiveBlueInk else LiveInkDark,
+            borderColor = if (captionsVisible) LiveActiveBlueInk.copy(alpha = 0.35f) else LiveBorderLight,
+            size = 52.dp,
+            onClick = onToggleCaptions,
+            testTag = "live_captions_toggle"
+        )
+
+        LiveFloatingCircleButton(
+            icon = if (speakerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            contentDescription = if (speakerMuted) "Unmute Live Speaker" else "Mute Live Speaker",
+            containerColor = if (speakerMuted) LiveMutedRoseBg else LiveIvorySurface,
+            iconTint = if (speakerMuted) LiveMutedRoseInk else LiveInkDark,
+            borderColor = if (speakerMuted) LiveMutedRoseInk.copy(alpha = 0.35f) else LiveBorderLight,
+            size = 52.dp,
+            onClick = onToggleSpeaker,
+            testTag = "live_speaker_toggle"
+        )
+    }
+}
+
+/**
+ * Bottom floating 5-control dock matching the reference Gemini Live overlay:
+ * [ + ]  [ Screen Share ]  ( Glowing Voice Pill )  [ Mic ]  [ X ]
+ */
+@Composable
+fun EclipseLiveBottomDock(
+    plusMenuExpanded: Boolean,
+    screenShareActive: Boolean,
+    livePaused: Boolean,
+    micMuted: Boolean,
+    micListening: Boolean,
+    aiSpeaking: Boolean,
+    isBusy: Boolean,
+    onTogglePlusMenu: () -> Unit,
     onToggleScreenShare: () -> Unit,
-    onToggleMic: () -> Unit,
-    onSendTypedPrompt: (String) -> Unit,
-    onClearSession: () -> Unit,
-    onOpenInApp: () -> Unit,
+    onToggleCenterPillPause: () -> Unit,
+    onToggleMicMuted: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var showOverflow by remember { mutableStateOf(false) }
-    var showTypeBar by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
-
-    val isThinkingOrStreaming = inputState is AiInputState.Thinking || inputState is AiInputState.Streaming
-    val infTransition = rememberInfiniteTransition(label = "live_orb_pulse")
-    val pulse by infTransition.animateFloat(
+    val infTransition = rememberInfiniteTransition(label = "live_glow_pill")
+    val pulseState = infTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
                 durationMillis = when {
-                    micListening -> 750
-                    isThinkingOrStreaming -> 950
-                    else -> 2100
+                    aiSpeaking -> 680
+                    micListening -> 860
+                    isBusy -> 1000
+                    else -> 2200
                 },
                 easing = FastOutSlowInEasing
             ),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "pulse"
+        label = "pill_pulse"
     )
 
-    Box(
+    Row(
         modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color(0xFF030509),
-                        0.58f to Color(0xFF050A18),
-                        0.85f to Color(0xFF0A1D4E),
-                        1.00f to Color(0xFF102A6B)
-                    )
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
+        // 1. Far-left [+] button -> Camera / Photo / Type prompt menu
+        LiveFloatingCircleButton(
+            icon = if (plusMenuExpanded) Icons.Rounded.Close else Icons.Rounded.Add,
+            contentDescription = if (plusMenuExpanded) "Close Live tools menu" else "Open Camera, Photo, and Type prompt menu",
+            containerColor = if (plusMenuExpanded) LiveActiveBlueBg else LiveIvorySurface,
+            iconTint = if (plusMenuExpanded) LiveActiveBlueInk else LiveInkDark,
+            borderColor = if (plusMenuExpanded) LiveActiveBlueInk.copy(alpha = 0.35f) else LiveBorderLight,
+            size = 54.dp,
+            onClick = onTogglePlusMenu,
+            testTag = "live_plus_button"
+        )
+
+        // 2. Second from left: Screen Share toggle (rounded box with up-arrow)
+        LiveFloatingCircleButton(
+            icon = if (screenShareActive) Icons.Rounded.StopScreenShare else Icons.Rounded.PresentToAll,
+            contentDescription = if (screenShareActive) "Stop Screen Share" else "Share Screen with Live",
+            containerColor = if (screenShareActive) LiveActiveEmeraldBg else LiveIvorySurface,
+            iconTint = if (screenShareActive) LiveActiveEmeraldInk else LiveInkDark,
+            borderColor = if (screenShareActive) LiveActiveEmeraldInk.copy(alpha = 0.45f) else LiveBorderLight,
+            size = 54.dp,
+            onClick = onToggleScreenShare,
+            testTag = "live_screen_share_button"
+        )
+
+        // 3. Center Glowing Voice Pill (continuous hands-free voice; tap to pause/resume)
+        val activeGlow = !livePaused && !micMuted
+
+        val pillDesc = when {
+            livePaused -> "Resume Live Voice"
+            aiSpeaking -> "AI Speaking — tap to pause Live"
+            micMuted -> "Microphone Muted — tap to resume Live"
+            else -> "Live Listening — tap to pause"
+        }
+
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .width(122.dp)
+                .height(60.dp)
+                .shadow(
+                    elevation = if (activeGlow) 16.dp else 8.dp,
+                    shape = RoundedCornerShape(30.dp),
+                    ambientColor = if (activeGlow) Color(0xFF4F93FF) else Color.Black,
+                    spotColor = if (activeGlow) Color(0xFF60A5FA) else Color.Black
+                )
+                .clip(RoundedCornerShape(30.dp))
+                .drawWithCache {
+                    val pausedBrush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color(0xFFF3F4F6),
+                            0.55f to Color(0xFFE5E7EB),
+                            1.00f to Color(0xFFCBD5E1)
+                        )
+                    )
+                    val activeBaseBrush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color(0xFFFFFFFF),
+                            0.36f to Color(0xFFF2F7FF),
+                            0.68f to Color(0xFF9AC5FF).copy(alpha = 0.80f),
+                            1.00f to Color(0xFF4F93FF)
+                        )
+                    )
+                    val activePulseBrush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Transparent,
+                            0.42f to Color(0xFF9AC5FF).copy(alpha = 0.24f),
+                            1.00f to Color(0xFF4F93FF).copy(alpha = 0.28f)
+                        )
+                    )
+                    onDrawBehind {
+                        if (livePaused) {
+                            drawRect(brush = pausedBrush)
+                        } else {
+                            drawRect(brush = activeBaseBrush)
+                            drawRect(brush = activePulseBrush, alpha = pulseState.value)
+                        }
+                    }
+                }
+                .border(
+                    width = 1.2.dp,
+                    color = if (activeGlow) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(30.dp)
+                )
+                .clickable(onClick = onToggleCenterPillPause)
+                .semantics { contentDescription = pillDesc }
+                .testTag("live_center_orb_button"),
+            contentAlignment = Alignment.Center
         ) {
-            // Minimal Top Bar matching Photo 1: `=` collapse left | CC, Speaker, `...` right
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(
-                    onClick = onCollapseToOrb,
-                    modifier = Modifier.testTag("live_collapse_orb_button")
-                ) {
+            when {
+                livePaused -> {
                     Icon(
-                        imageVector = Icons.Rounded.DragHandle,
-                        contentDescription = "Minimize to Floating Orb",
-                        tint = Color.White.copy(alpha = 0.90f),
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = LiveInkDark.copy(alpha = 0.72f),
                         modifier = Modifier.size(26.dp)
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { showTypeBar = !showTypeBar },
-                        modifier = Modifier.testTag("live_keyboard_toggle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Keyboard,
-                            contentDescription = if (showTypeBar) "Hide Keyboard" else "Type Message",
-                            tint = if (showTypeBar) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                    IconButton(
-                        onClick = onToggleCaptions,
-                        modifier = Modifier.testTag("live_captions_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (captionsVisible) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
-                            contentDescription = "Toggle Captions",
-                            tint = if (captionsVisible) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                    IconButton(
-                        onClick = onToggleSpeaker,
-                        modifier = Modifier.testTag("live_speaker_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (speakerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = "Toggle Speaker",
-                            tint = if (speakerMuted) Color(0xFFF87171) else Color.White.copy(alpha = 0.88f)
-                        )
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { showOverflow = true },
-                            modifier = Modifier.testTag("live_more_menu_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreHoriz,
-                                contentDescription = "More Live Options",
-                                tint = Color.White.copy(alpha = 0.88f)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showOverflow,
-                            onDismissRequest = { showOverflow = false },
-                            modifier = Modifier.background(Color(0xFF141B2D))
-                        ) {
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        if (screenShareActive) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
-                                        contentDescription = null,
-                                        tint = Color.White
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        if (screenShareActive) "Stop Screen Share" else "Share Screen with Live",
-                                        color = Color.White
-                                    )
-                                },
-                                onClick = {
-                                    showOverflow = false
-                                    onToggleScreenShare()
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Keyboard, contentDescription = null, tint = Color.White)
-                                },
-                                text = {
-                                    Text(
-                                        if (showTypeBar) "Hide Keyboard Input" else "Type Message Instead",
-                                        color = Color.White
-                                    )
-                                },
-                                onClick = {
-                                    showOverflow = false
-                                    showTypeBar = !showTypeBar
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = Color.White)
-                                },
-                                text = { Text("Open EclipseHome App", color = Color.White) },
-                                onClick = {
-                                    showOverflow = false
-                                    onOpenInApp()
-                                }
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = Color.White)
-                                },
-                                text = { Text("Clear Live Transcript", color = Color.White) },
-                                onClick = {
-                                    showOverflow = false
-                                    onClearSession()
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Center Stage: Spark + Greeting OR Camera Feed + Optional Captions
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    if (cameraEnabled) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(250.dp)
-                                .padding(horizontal = 8.dp),
-                            shape = RoundedCornerShape(26.dp),
-                            color = Color(0xFF0E1525),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-                        ) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    val previewView = PreviewView(ctx)
-                                    val providerFuture = ProcessCameraProvider.getInstance(ctx)
-                                    providerFuture.addListener({
-                                        val provider = providerFuture.get()
-                                        val preview = Preview.Builder().build().also {
-                                            it.surfaceProvider = previewView.surfaceProvider
-                                        }
-                                        runCatching {
-                                            provider.unbindAll()
-                                            provider.bindToLifecycle(
-                                                lifecycleOwner,
-                                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                                preview,
-                                                imageCapture
-                                            )
-                                        }
-                                    }, ContextCompat.getMainExecutor(ctx))
-                                    previewView
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                    } else {
-                        LiveFourPointSpark(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .graphicsLayer {
-                                    val s = 1f + (pulse * 0.10f)
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        Text(
-                            text = when {
-                                micListening -> "Listening, $userFirstName…"
-                                isThinkingOrStreaming -> "Eclipse AI is thinking…"
-                                screenShareActive -> "Screen live • Ask me anything"
-                                else -> "Hi $userFirstName, what should we do?"
-                            },
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontSize = 26.sp,
-                                lineHeight = 32.sp,
-                                fontWeight = FontWeight.Normal
-                            ),
-                            color = Color.White.copy(alpha = 0.94f),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 24.dp)
-                        )
-                    }
-
-                    if (!statusBanner.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF17223B).copy(alpha = 0.85f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
-                        ) {
-                            Text(
-                                text = statusBanner,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF93C5FD),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = captionsVisible || liveMessages.isNotEmpty() || isThinkingOrStreaming) {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = if (cameraEnabled) 150.dp else 210.dp)
-                                .padding(top = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(liveMessages.takeLast(8), key = { it.id }) { msg ->
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (msg.fromUser) Color(0xFF1D356B).copy(alpha = 0.45f) else Color(0xFF101728).copy(alpha = 0.85f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
-                                        Text(
-                                            text = if (msg.fromUser) "YOU" else "ECLIPSE LIVE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFF93C5FD)
-                                        )
-                                        Text(
-                                            text = msg.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White.copy(alpha = 0.92f)
-                                        )
-                                    }
-                                }
-                            }
-                            if (inputState is AiInputState.Streaming) {
-                                item {
-                                    Text(
-                                        text = inputState.partialText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        modifier = Modifier.padding(horizontal = 6.dp)
-                                    )
-                                }
-                            } else if (inputState is AiInputState.Thinking) {
-                                item {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 6.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(15.dp),
-                                            strokeWidth = 2.dp,
-                                            color = Color(0xFF93C5FD)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Responding…", color = Color(0xFF93C5FD), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Optional inline type composer when user opens keyboard input via + or ...
-            AnimatedVisibility(visible = showTypeBar) {
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = Color(0xFF151C2C),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
-                ) {
-                    Row(
+                isBusy || aiSpeaking -> {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = Color(0xFF1E40AF).copy(alpha = 0.78f),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(vertical = 6.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (draft.isEmpty()) {
-                                Text("Type to Eclipse AI Live…", color = Color.White.copy(alpha = 0.5f))
+                            .size(26.dp)
+                            .graphicsLayer {
+                                val s = 0.94f + pulseState.value * 0.18f
+                                scaleX = s
+                                scaleY = s
                             }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = { draft = it },
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                                cursorBrush = SolidColor(Color(0xFF93C5FD)),
-                                maxLines = 2,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("live_type_input")
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val text = draft.trim()
-                                if (text.isNotEmpty() && !isThinkingOrStreaming) {
-                                    draft = ""
-                                    onSendTypedPrompt(text)
-                                }
-                            },
-                            enabled = draft.isNotBlank() && !isThinkingOrStreaming
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send Live",
-                                tint = Color(0xFF93C5FD)
-                            )
-                        }
-                    }
+                    )
+                }
+
+                micMuted -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Pause,
+                        contentDescription = null,
+                        tint = LiveInkDark.copy(alpha = 0.55f),
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
+        }
 
-            // Bottom 5-Control Dock:
-            // [Screen Share] [Video] [=== Animated Dark-Cobalt Pill ===] [Mic] [X]
+        // 4. Second from right: Microphone mute/unmute
+        LiveFloatingCircleButton(
+            icon = if (micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+            contentDescription = if (micMuted) "Unmute Microphone" else "Mute Microphone",
+            containerColor = if (micMuted) LiveMutedRoseBg else LiveIvorySurface,
+            iconTint = if (micMuted) LiveMutedRoseInk else LiveInkDark,
+            borderColor = if (micMuted) LiveMutedRoseInk.copy(alpha = 0.40f) else LiveBorderLight,
+            size = 54.dp,
+            onClick = onToggleMicMuted,
+            testTag = "live_mic_button"
+        )
+
+        // 5. Far-right [X] button: End Live session cleanly
+        LiveFloatingCircleButton(
+            icon = Icons.Rounded.Close,
+            contentDescription = "Close AI Live",
+            containerColor = LiveIvorySurface,
+            iconTint = LiveInkDark,
+            borderColor = LiveBorderLight,
+            size = 54.dp,
+            onClick = onClose,
+            testTag = "close_ai_live_button"
+        )
+    }
+}
+
+/**
+ * Floating popover menu opened by the bottom-left [+] button:
+ * Camera, Photo (Android Photo Picker), and Type prompt.
+ */
+@Composable
+fun EclipseLivePlusMenuPopover(
+    cameraEnabled: Boolean,
+    hasAttachedPhoto: Boolean,
+    onToggleCamera: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onOpenTypePrompt: () -> Unit,
+    onClearPhoto: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = LiveDarkGlass,
+        border = BorderStroke(1.dp, LiveDarkGlassBorder),
+        shadowElevation = 18.dp,
+        modifier = modifier
+            .widthIn(min = 228.dp, max = 280.dp)
+            .testTag("live_plus_menu_popover")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                LiveCircleControlButton(
-                    icon = if (screenShareActive) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
-                    contentDescription = if (screenShareActive) "Stop Screen Share" else "Share Screen with Live",
-                    highlighted = screenShareActive,
-                    activeTint = Color(0xFF34D399),
-                    onClick = onToggleScreenShare,
-                    testTag = "live_screen_share_button"
+                Text(
+                    text = "LIVE TOOLS",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF93C5FD)
                 )
-
-                LiveCircleControlButton(
-                    icon = if (cameraEnabled) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                    contentDescription = "Toggle Live Camera",
-                    highlighted = cameraEnabled,
-                    onClick = onToggleCamera,
-                    testTag = "live_camera_toggle"
-                )
-
-                // Middle animated voice orb capsule
-                Box(
-                    modifier = Modifier
-                        .width(108.dp)
-                        .height(60.dp)
-                        .shadow(16.dp, RoundedCornerShape(30.dp), ambientColor = Color(0xFF60A5FA))
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.00f to Color(0xFF04060B),
-                                    0.42f to Color(0xFF0D1422),
-                                    0.74f to Color(0xFF3E5279).copy(alpha = 0.72f + pulse * 0.25f),
-                                    1.00f to Color(0xFFB4D2FF).copy(alpha = 0.85f + pulse * 0.15f)
-                                )
-                            )
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = if (micListening || isThinkingOrStreaming) 0.48f else 0.18f),
-                            shape = RoundedCornerShape(30.dp)
-                        )
-                        .clickable { onToggleMic() }
-                        .testTag("live_center_orb_button"),
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("live_plus_menu_close")
                 ) {
-                    if (micListening || isThinkingOrStreaming) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss menu",
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            LivePlusMenuRow(
+                icon = if (cameraEnabled) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                title = if (cameraEnabled) "Turn off Camera" else "Camera",
+                subtitle = if (cameraEnabled) "Live preview active" else "Show live video to AI",
+                badgeText = if (cameraEnabled) "ON" else null,
+                accentColor = if (cameraEnabled) Color(0xFF34D399) else Color(0xFF93C5FD),
+                onClick = onToggleCamera,
+                testTag = "live_menu_camera_item"
+            )
+
+            LivePlusMenuRow(
+                icon = Icons.Rounded.PhotoLibrary,
+                title = "Photo",
+                subtitle = if (hasAttachedPhoto) "Photo attached — tap to change" else "Attach from gallery",
+                badgeText = if (hasAttachedPhoto) "READY" else null,
+                accentColor = Color(0xFFFBBF24),
+                onClick = onPickPhoto,
+                testTag = "live_menu_photo_item"
+            )
+
+            if (hasAttachedPhoto) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = "Remove photo",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFF87171),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onClearPhoto)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("live_menu_clear_photo")
+                    )
+                }
+            }
+
+            LivePlusMenuRow(
+                icon = Icons.Rounded.Keyboard,
+                title = "Type prompt",
+                subtitle = "Send a text message to Live",
+                badgeText = null,
+                accentColor = Color(0xFF93C5FD),
+                onClick = onOpenTypePrompt,
+                testTag = "live_menu_type_prompt_item"
+            )
+        }
+    }
+}
+
+@Composable
+private fun LivePlusMenuRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    badgeText: String?,
+    accentColor: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.06f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (badgeText != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accentColor.copy(alpha = 0.22f)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Floating frosted Captions / Live Transcript & Status Pill rendered cleanly above the bottom dock
+ * only when Captions are enabled, AI is replying, a photo is attached, or a status notice exists.
+ */
+@Composable
+fun EclipseLiveCaptionsPill(
+    liveMessages: List<AiChatMessage>,
+    inputState: AiInputState,
+    captionsVisible: Boolean,
+    statusBanner: String?,
+    attachedPhoto: Bitmap?,
+    onClearPhoto: () -> Unit,
+    onClearTranscript: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isBusy = inputState is AiInputState.Thinking || inputState is AiInputState.Streaming
+    val showTranscript = captionsVisible || isBusy
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = LiveDarkGlass,
+        border = BorderStroke(1.dp, LiveDarkGlassBorder),
+        shadowElevation = 14.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .testTag("live_captions_pill")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (attachedPhoto != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        bitmap = attachedPhoto.asImageBitmap(),
+                        contentDescription = "Attached Live photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Photo attached for next question",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Speak or tap + > Type prompt",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF93C5FD)
+                        )
+                    }
+                    IconButton(onClick = onClearPhoto) {
                         Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = "Voice Active",
-                            tint = Color.White.copy(alpha = 0.90f),
-                            modifier = Modifier
-                                .size(28.dp)
-                                .graphicsLayer {
-                                    val s = 0.95f + pulse * 0.22f
-                                    scaleX = s
-                                    scaleY = s
-                                }
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Remove attached photo",
+                            tint = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
+            }
 
-                LiveCircleControlButton(
-                    icon = if (micListening) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    contentDescription = "Microphone",
-                    highlighted = micListening,
-                    activeTint = Color(0xFFF87171),
-                    onClick = onToggleMic,
-                    testTag = "live_mic_button"
+            if (!statusBanner.isNullOrBlank()) {
+                Text(
+                    text = statusBanner,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF93C5FD),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
+            }
 
-                LiveCircleControlButton(
-                    icon = Icons.Rounded.Close,
-                    contentDescription = "Close Live",
-                    highlighted = false,
-                    onClick = onClose,
-                    testTag = "close_ai_live_button"
+            if (showTranscript) {
+                if (captionsVisible && liveMessages.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 160.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(liveMessages.takeLast(5), key = { it.id }) { msg ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = if (msg.fromUser) "YOU" else "ECLIPSE LIVE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (msg.fromUser) Color(0xFFFDE68A) else Color(0xFF93C5FD),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = msg.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                when (inputState) {
+                    is AiInputState.Streaming -> {
+                        Text(
+                            text = inputState.partialText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.95f),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    is AiInputState.Thinking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF93C5FD)
+                            )
+                            Text(
+                                text = "Eclipse Live is thinking…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF93C5FD)
+                            )
+                        }
+                    }
+
+                    else -> {
+                        if (captionsVisible && liveMessages.isEmpty() && statusBanner.isNullOrBlank()) {
+                            Text(
+                                text = "Live captions on — speak naturally or tap + to type.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                }
+
+                if (captionsVisible && liveMessages.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onClearTranscript)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact floating Live Camera PiP window attached only when user enables Camera from [+].
+ */
+@Composable
+fun EclipseLiveFloatingCameraPreview(
+    imageCapture: ImageCapture,
+    onCloseCamera: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFF0E1320),
+        border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.25f)),
+        shadowElevation = 16.dp,
+        modifier = modifier
+            .width(148.dp)
+            .height(202.dp)
+            .testTag("live_camera_pip")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AndroidView(
+                factory = { ctx ->
+                    val previewView = PreviewView(ctx)
+                    val providerFuture = ProcessCameraProvider.getInstance(ctx)
+                    providerFuture.addListener({
+                        val provider = providerFuture.get()
+                        val preview = Preview.Builder().build().also {
+                            it.surfaceProvider = previewView.surfaceProvider
+                        }
+                        runCatching {
+                            provider.unbindAll()
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview,
+                                imageCapture
+                            )
+                        }
+                    }, ContextCompat.getMainExecutor(ctx))
+                    previewView
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            IconButton(
+                onClick = onCloseCamera,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .testTag("live_camera_pip_close")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close camera preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Focusable floating text composer opened via [+] -> Type prompt.
+ */
+@Composable
+fun EclipseLiveTypePromptBar(
+    isBusy: Boolean,
+    hasAttachedPhoto: Boolean,
+    onSendPrompt: (String) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var draft by remember { mutableStateOf("") }
+
+    fun submit() {
+        val clean = draft.trim()
+        if ((clean.isNotEmpty() || hasAttachedPhoto) && !isBusy) {
+            draft = ""
+            onSendPrompt(clean)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = LiveDarkGlass,
+        border = BorderStroke(1.dp, LiveDarkGlassBorder),
+        shadowElevation = 18.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .testTag("live_type_prompt_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("live_type_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close typing bar",
+                    tint = Color.White.copy(alpha = 0.78f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (draft.isEmpty()) {
+                    Text(
+                        text = if (hasAttachedPhoto) "Ask about your attached photo…" else "Type to Eclipse AI Live…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.54f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = Color.White,
+                        fontSize = 15.sp
+                    ),
+                    cursorBrush = SolidColor(Color(0xFF93C5FD)),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_type_input")
+                )
+            }
+
+            IconButton(
+                onClick = { submit() },
+                enabled = (draft.isNotBlank() || hasAttachedPhoto) && !isBusy,
+                modifier = Modifier.testTag("live_type_send_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = "Send Live prompt",
+                    tint = if ((draft.isNotBlank() || hasAttachedPhoto) && !isBusy) {
+                        Color(0xFF60A5FA)
+                    } else {
+                        Color.White.copy(alpha = 0.35f)
+                    }
                 )
             }
         }
@@ -601,9 +863,7 @@ fun EclipseLiveFullStage(
 }
 
 /**
- * Reduced AI Live Floating Orb UI matching Photo 3:
- * Compact dark-to-cobalt glowing orb floating over other apps.
- * Drag anywhere on screen; tap expands directly to Photo 1 Full AI Live UI.
+ * Compact draggable floating Live Orb (used if minimized to orb mode).
  */
 @Composable
 fun EclipseLiveReducedOrb(
@@ -615,9 +875,9 @@ fun EclipseLiveReducedOrb(
     modifier: Modifier = Modifier
 ) {
     val inf = rememberInfiniteTransition(label = "reduced_orb")
-    val glow by inf.animateFloat(
-        initialValue = 0.75f,
-        targetValue = 1.0f,
+    val glowState = inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(if (micListening || isThinking) 700 else 1800),
             repeatMode = RepeatMode.Reverse
@@ -627,20 +887,31 @@ fun EclipseLiveReducedOrb(
 
     Box(
         modifier = modifier
-            .size(66.dp)
-            .shadow(16.dp, CircleShape, ambientColor = Color(0xFF3B82F6), spotColor = Color(0xFF60A5FA))
+            .size(64.dp)
+            .shadow(16.dp, CircleShape, ambientColor = Color(0xFF4F93FF), spotColor = Color(0xFF60A5FA))
             .clip(CircleShape)
-            .background(
-                Brush.verticalGradient(
+            .drawWithCache {
+                val baseBrush = Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.00f to Color(0xFF04060A),
-                        0.52f to Color(0xFF0D1B38),
-                        0.82f to Color(0xFF2B62C6).copy(alpha = glow),
-                        1.00f to Color(0xFF8EC5FF).copy(alpha = glow)
+                        0.00f to Color(0xFFFFFFFF),
+                        0.45f to Color(0xFFD6E8FF),
+                        0.82f to Color(0xFF6FA7FF).copy(alpha = 0.78f),
+                        1.00f to Color(0xFF4A8BFF).copy(alpha = 0.78f)
                     )
                 )
-            )
-            .border(1.2.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                val pulseBrush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color.Transparent,
+                        0.50f to Color(0xFF6FA7FF).copy(alpha = 0.25f),
+                        1.00f to Color(0xFF4A8BFF).copy(alpha = 0.30f)
+                    )
+                )
+                onDrawBehind {
+                    drawRect(brush = baseBrush)
+                    drawRect(brush = pulseBrush, alpha = glowState.value)
+                }
+            }
+            .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
             .testTag("live_reduced_floating_orb"),
         contentAlignment = Alignment.Center
     ) {
@@ -648,7 +919,7 @@ fun EclipseLiveReducedOrb(
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = "AI Live Listening",
-                tint = Color.White,
+                tint = Color(0xFF1E40AF),
                 modifier = Modifier.size(26.dp)
             )
         }
@@ -659,7 +930,7 @@ fun EclipseLiveReducedOrb(
                     .padding(10.dp)
                     .size(10.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFEF4444))
+                    .background(Color(0xFF10B981))
                     .border(1.dp, Color.White, CircleShape)
             )
         }
@@ -667,32 +938,32 @@ fun EclipseLiveReducedOrb(
 }
 
 @Composable
-private fun LiveCircleControlButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun LiveFloatingCircleButton(
+    icon: ImageVector,
     contentDescription: String,
-    highlighted: Boolean,
-    activeTint: Color = Color(0xFF93C5FD),
+    containerColor: Color,
+    iconTint: Color,
+    borderColor: Color,
+    size: Dp,
     onClick: () -> Unit,
     testTag: String
 ) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (highlighted) Color(0xFF243456) else Color(0xFF1D222D).copy(alpha = 0.92f),
-        border = BorderStroke(
-            1.dp,
-            if (highlighted) activeTint.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
-        ),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 10.dp,
         modifier = Modifier
-            .size(50.dp)
+            .size(size)
             .testTag(testTag)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = if (highlighted) activeTint else Color.White.copy(alpha = 0.90f),
-                modifier = Modifier.size(22.dp)
+                tint = iconTint,
+                modifier = Modifier.size(24.dp)
             )
         }
     }

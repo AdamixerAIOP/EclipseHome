@@ -18,13 +18,15 @@ class EclipseRecognitionService : RecognitionService() {
 
     override fun onStartListening(recognizerIntent: Intent?, listener: Callback?) {
         val ctx = applicationContext
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+        val externalComponent = SafeSpeechRecognizerFactory.resolveExternalRecognitionComponent(ctx)
+        if (externalComponent == null) {
+            Log.w(TAG, "No external RecognitionService found; avoiding self-recursion.")
             runCatching { listener?.error(SpeechRecognizer.ERROR_CLIENT) }
             return
         }
         runCatching {
             delegatedRecognizer?.destroy()
-            val sr = SpeechRecognizer.createSpeechRecognizer(ctx)
+            val sr = SpeechRecognizer.createSpeechRecognizer(ctx, externalComponent)
             delegatedRecognizer = sr
             sr.setRecognitionListener(object : android.speech.RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {

@@ -27,7 +27,7 @@ class EclipseVoiceInteractionSession(
     private val serviceContext: Context
 ) : VoiceInteractionSession(serviceContext) {
 
-    private var launchedForCurrentShow = false
+    private var lastLaunchElapsedMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -40,8 +40,9 @@ class EclipseVoiceInteractionSession(
         super.onShow(args, showFlags)
         setUiEnabled(false)
         activeSessionRef = WeakReference(this)
-        if (!launchedForCurrentShow) {
-            launchedForCurrentShow = true
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastLaunchElapsedMs > 350L) {
+            lastLaunchElapsedMs = now
             EclipseAssistContextHolder.clear()
             launchAssistOverlay()
         }
@@ -49,7 +50,7 @@ class EclipseVoiceInteractionSession(
 
     override fun onHide() {
         super.onHide()
-        launchedForCurrentShow = false
+        lastLaunchElapsedMs = 0L
         runCatching { finish() }
     }
 
@@ -57,7 +58,7 @@ class EclipseVoiceInteractionSession(
         if (activeSessionRef?.get() === this) {
             activeSessionRef = null
         }
-        launchedForCurrentShow = false
+        lastLaunchElapsedMs = 0L
         super.onDestroy()
     }
 
@@ -126,7 +127,7 @@ class EclipseVoiceInteractionSession(
 
         fun dismissActiveSession() {
             val session = activeSessionRef?.get() ?: return
-            session.launchedForCurrentShow = false
+            session.lastLaunchElapsedMs = 0L
             runCatching { session.hide() }
             runCatching { session.finish() }
         }

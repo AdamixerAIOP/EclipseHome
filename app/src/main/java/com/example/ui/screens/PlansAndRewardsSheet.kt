@@ -95,6 +95,7 @@ import com.example.data.model.ThemeModeSetting
 import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UserPreferencesDoc
 import com.example.data.model.WalletUiState
+import com.example.ui.components.AppIconPresetGrid
 import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
@@ -429,13 +430,13 @@ private fun MinimalistUpgradePlanDialog(
                                     "Obsidian & Gold Dark or Light Mode"
                                 )
                                 UpgradeTierTab.LITE -> listOf(
-                                    "AI 3.5 Light (1M) · AI 5 (100k) · AI 1–4 (25k/hr)",
+                                    "AI 3.5 Light (1M) · AI 1–4 (25k tokens/hr)",
                                     "Up to 25 Devices, Sensors, Admins & Rules",
                                     "3D Virtual House Map & Locate Lost Device",
-                                    "25 Saved AI Threads, Logs & Starter Themes"
+                                    "App Icon Presets, 25 Saved Threads & Starter Themes"
                                 )
                                 UpgradeTierTab.PRO -> listOf(
-                                    "Unlimited tokens across ALL Eclipse AI models",
+                                    "Eclipse AI 5 Uranium + unlimited tokens on all models",
                                     "Uranium Studio: Images, Music, Research & AI Live",
                                     "Unlimited Devices, Admins, Rules & Cloud History",
                                     "Custom Theme Builder, App Icons & Smart App Links"
@@ -821,9 +822,17 @@ private fun AppearanceLogoSection(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
+        AppIconPresetGrid(
+            currentPreset = currentLogoPreset,
+            canUsePresets = hasLiteOrFull,
+            onSelectPreset = onSelectLauncherPreset,
+            onRequireUpgrade = onSwitchToPlans
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
         if (!hasLiteOrFull) {
             Text(
-                text = "Unlock Premium-Lite (250 coins) for custom badge import, or Full Premium (500 coins) for launcher icon presets & Uranium AI logo generation.",
+                text = "Unlock Premium-Lite (250 coins) for App Icon presets & custom badge import, or Full Premium (500 coins) for Uranium AI logo generation.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.inkSecondary
             )
@@ -832,19 +841,6 @@ private fun AppearanceLogoSection(
                 Text("View Upgrade Options", color = palette.glow)
             }
         } else {
-            if (isFull) {
-                Text("Launcher Icon Presets", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(LauncherLogoPreset.entries) { preset ->
-                        FilterChip(
-                            selected = currentLogoPreset == preset,
-                            onClick = { onSelectLauncherPreset(preset) },
-                            label = { Text(preset.label) }
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {

@@ -113,7 +113,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `premium lite unlocks 25 limits, 25k hourly pool, 100k uranium and 1m light 3_5 caps`() {
+  fun `premium lite unlocks 25 limits, 25k hourly pool, and 1m light 3_5 cap while keeping uranium full premium only`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val store = EncryptedWalletStore(context)
     store.loadForUser("uid_lite_test", "lite.member@example.com", true)
@@ -142,7 +142,10 @@ class ExampleRobolectricTest {
     assertEquals(25, liteState.maxRules)
     assertEquals(25, liteState.maxSavedHistory)
     assertEquals(EclipsePlanLimits.LITE_SHARED_TOKEN_CAP, liteState.freeTokensRemaining)
-    assertEquals(EclipsePlanLimits.LITE_URANIUM_TOKEN_CAP, liteState.effectiveRemainingFor(EclipseAiModel.URANIUM))
+    assertFalse(liteState.canAccessModel(EclipseAiModel.URANIUM))
+    assertEquals(0L, liteState.effectiveRemainingFor(EclipseAiModel.URANIUM))
+    assertTrue(store.tryReserveTokensForModel(EclipseAiModel.URANIUM, 10).isFailure)
+    assertTrue(liteState.canAccessModel(EclipseAiModel.LIGHT_3_5))
     assertEquals(EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP, liteState.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
 
     val after35 = store.tryReserveTokensForModel(EclipseAiModel.LIGHT_3_5, 500).getOrThrow()
@@ -361,6 +364,8 @@ class ExampleRobolectricTest {
 
     // Defaults to Lite for Free user with 260 coins
     composeTestRule.onNodeWithText("EclipseHome Premium-Lite").assertIsDisplayed()
+    composeTestRule.onNodeWithText("AI 3.5 Light (1M) · AI 1–4 (25k tokens/hr)").assertIsDisplayed()
+    assertTrue(composeTestRule.onAllNodesWithText("AI 5 (100k)", substring = true).fetchSemanticsNodes().isEmpty())
     composeTestRule.onNodeWithTag("redeem_premium_lite_button")
       .performScrollTo()
       .performClick()
@@ -379,11 +384,298 @@ class ExampleRobolectricTest {
       .performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("EclipseHome Premium").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Eclipse AI 5 Uranium + unlimited tokens on all models").assertIsDisplayed()
 
     composeTestRule.onNodeWithTag("upgrade_dialog_close_button")
       .performScrollTo()
       .performClick()
     composeTestRule.waitForIdle()
     assertTrue(dismissed)
+  }
+
+  @Test
+  fun `floating AI Live top cluster, 5-button bottom dock, and plus menu all respond to clicks`() {
+    var captionsToggled = false
+    var speakerToggled = false
+    var plusToggled = false
+    var screenShareToggled = false
+    var pillPaused = false
+    var micToggled = false
+    var closed = false
+    var cameraPicked = false
+    var photoPicked = false
+    var typePromptOpened = false
+
+    composeTestRule.setContent {
+      EclipseHomeTheme(palette = DarkEclipsePalette) {
+        androidx.compose.foundation.layout.Column {
+          com.example.ui.components.EclipseLiveTopRightCluster(
+            captionsVisible = false,
+            speakerMuted = false,
+            onToggleCaptions = { captionsToggled = true },
+            onToggleSpeaker = { speakerToggled = true }
+          )
+          com.example.ui.components.EclipseLivePlusMenuPopover(
+            cameraEnabled = false,
+            hasAttachedPhoto = false,
+            onToggleCamera = { cameraPicked = true },
+            onPickPhoto = { photoPicked = true },
+            onOpenTypePrompt = { typePromptOpened = true },
+            onClearPhoto = {},
+            onDismiss = {}
+          )
+          com.example.ui.components.EclipseLiveBottomDock(
+            plusMenuExpanded = false,
+            screenShareActive = false,
+            livePaused = false,
+            micMuted = false,
+            micListening = true,
+            aiSpeaking = false,
+            isBusy = false,
+            onTogglePlusMenu = { plusToggled = true },
+            onToggleScreenShare = { screenShareToggled = true },
+            onToggleCenterPillPause = { pillPaused = true },
+            onToggleMicMuted = { micToggled = true },
+            onClose = { closed = true }
+          )
+        }
+      }
+    }
+
+    composeTestRule.onNodeWithTag("live_captions_toggle").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_speaker_toggle").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_plus_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_screen_share_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_center_orb_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_mic_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("close_ai_live_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_menu_camera_item").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_menu_photo_item").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("live_menu_type_prompt_item").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(captionsToggled)
+    assertTrue(speakerToggled)
+    assertTrue(plusToggled)
+    assertTrue(screenShareToggled)
+    assertTrue(pillPaused)
+    assertTrue(micToggled)
+    assertTrue(closed)
+    assertTrue(cameraPicked)
+    assertTrue(photoPicked)
+    assertTrue(typePromptOpened)
+  }
+
+  @Test
+  fun `live coordinator states, speech factory exclusion, and video blueprint filter behave accurately`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val externalComp = com.example.core.SafeSpeechRecognizerFactory.resolveExternalRecognitionComponent(context)
+    if (externalComp != null) {
+      assertFalse(externalComp.packageName == context.packageName)
+    }
+
+    // Video blueprint should only trigger on video-editing prompts
+    assertTrue(com.example.data.ai.SmartHomeAiAssistant.shouldSynthesizeVideoBlueprint("Edit a CapCut reel with 9:16 transitions"))
+    assertFalse(com.example.data.ai.SmartHomeAiAssistant.shouldSynthesizeVideoBlueprint("Turn on the living room lamp"))
+
+    // Coordinator pause/mute/system-dialog auto-hide transitions
+    com.example.core.EclipseLiveCoordinator.setLivePaused(false)
+    com.example.core.EclipseLiveCoordinator.toggleLivePaused()
+    assertTrue(com.example.core.EclipseLiveCoordinator.livePaused.value)
+    com.example.core.EclipseLiveCoordinator.toggleLivePaused()
+    assertFalse(com.example.core.EclipseLiveCoordinator.livePaused.value)
+
+    com.example.core.EclipseLiveCoordinator.setTemporarilyHiddenForDialog(true)
+    assertTrue(com.example.core.EclipseLiveCoordinator.temporarilyHiddenForDialog.value)
+    com.example.core.EclipseLiveCoordinator.setTemporarilyHiddenForDialog(false)
+    assertFalse(com.example.core.EclipseLiveCoordinator.temporarilyHiddenForDialog.value)
+  }
+
+  @Test
+  fun `manifest declares background location and location permission level resolves all 3 states`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    @Suppress("DEPRECATION")
+    val pkgInfo = app.packageManager.getPackageInfo(
+      app.packageName,
+      android.content.pm.PackageManager.GET_PERMISSIONS
+    )
+    val requested = pkgInfo.requestedPermissions?.toSet().orEmpty()
+    assertTrue(requested.contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
+    assertTrue(requested.contains(android.Manifest.permission.ACCESS_COARSE_LOCATION))
+    assertTrue(requested.contains(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+
+    val shadowApp = org.robolectric.Shadows.shadowOf(app)
+    shadowApp.denyPermissions(
+      android.Manifest.permission.ACCESS_FINE_LOCATION,
+      android.Manifest.permission.ACCESS_COARSE_LOCATION,
+      android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
+    )
+    assertEquals(
+      com.example.core.LocationPermissionLevel.DENIED,
+      com.example.core.EmergencyLocationHelper.resolveLocationPermissionLevel(app)
+    )
+    assertFalse(com.example.core.EmergencyLocationHelper.hasBackgroundLocationPermission(app))
+
+    shadowApp.grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
+    assertEquals(
+      com.example.core.LocationPermissionLevel.FOREGROUND_ONLY,
+      com.example.core.EmergencyLocationHelper.resolveLocationPermissionLevel(app)
+    )
+    assertFalse(com.example.core.EmergencyLocationHelper.hasBackgroundLocationPermission(app))
+
+    shadowApp.grantPermissions(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    assertEquals(
+      com.example.core.LocationPermissionLevel.ALWAYS_ALLOWED,
+      com.example.core.EmergencyLocationHelper.resolveLocationPermissionLevel(app)
+    )
+    assertTrue(com.example.core.EmergencyLocationHelper.hasBackgroundLocationPermission(app))
+    assertTrue(com.example.core.EmergencyLocationHelper.resolveBackgroundOptionLabel(app).isNotBlank())
+  }
+
+  @Test
+  fun `background location disclosure dialog lists Lost Device, SOS, and Automations and triggers callbacks`() {
+    var continued = false
+    var dismissed = false
+
+    composeTestRule.setContent {
+      EclipseHomeTheme(palette = DarkEclipsePalette) {
+        com.example.ui.components.BackgroundLocationDisclosureDialog(
+          backgroundOptionLabel = "Allow all the time",
+          onContinue = { continued = true },
+          onDismiss = { dismissed = true }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("background_location_disclosure_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Allow Location All the Time").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Locate Lost Devices", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Emergency SOS", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Home Automations", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Allow all the time", substring = true).assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("background_location_confirm_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("background_location_cancel_button").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(continued)
+    assertTrue(dismissed)
+  }
+
+  @Test
+  fun `wallet foreground tick avoids redundant emissions and trusted app cache invalidates cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = EncryptedWalletStore(context)
+    val initial = store.loadForUser("uid_perf_tick", "perf.user@example.com", true)
+    store.onForegroundSessionStart()
+    val beforeTick = store.walletState.value
+    val afterTick = store.onForegroundTick()
+    assertEquals(beforeTick.coins, afterTick.coins)
+    assertEquals(beforeTick.streakDays, afterTick.streakDays)
+    assertEquals(initial.tier, afterTick.tier)
+
+    com.example.core.TrustedAppChecker.invalidateCache()
+    val installedFirst = com.example.core.TrustedAppChecker.isInstalled(
+      context,
+      com.example.data.model.TrustedEcosystem.SMARTTHINGS
+    )
+    val installedCached = com.example.core.TrustedAppChecker.isInstalled(
+      context,
+      com.example.data.model.TrustedEcosystem.SMARTTHINGS
+    )
+    assertEquals(installedFirst, installedCached)
+  }
+
+  @Test
+  fun `launcher icon changer swaps a single alias without cloning and self-heals duplicate aliases`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pm = context.packageManager
+
+    // Manifest default must expose strictly 1 launcher entry (AliasDefaultEclipse) and NOT MainActivity
+    val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+      addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+      setPackage(context.packageName)
+    }
+    @Suppress("DEPRECATION")
+    val defaultResolved = pm.queryIntentActivities(launcherIntent, 0)
+    assertEquals(1, defaultResolved.size)
+    assertEquals("com.example.AliasDefaultEclipse", defaultResolved.first().activityInfo.name)
+    assertEquals(1, com.example.core.LauncherIconManager.countEnabledLauncherAliases(context))
+    assertEquals(
+      com.example.data.model.LauncherLogoPreset.DEFAULT_ECLIPSE,
+      com.example.core.LauncherIconManager.resolveActiveLauncherPreset(context)
+    )
+
+    // Swapping across every preset must always keep strictly 1 enabled alias
+    val sequence = listOf(
+      com.example.data.model.LauncherLogoPreset.MIDNIGHT_STAR,
+      com.example.data.model.LauncherLogoPreset.AURORA_GLASS,
+      com.example.data.model.LauncherLogoPreset.EMERALD_PULSE,
+      com.example.data.model.LauncherLogoPreset.URANIUM_PRISM,
+      com.example.data.model.LauncherLogoPreset.DEFAULT_ECLIPSE
+    )
+    sequence.forEach { target ->
+      assertTrue(com.example.core.LauncherIconManager.applyLauncherPreset(context, target))
+      assertEquals(1, com.example.core.LauncherIconManager.countEnabledLauncherAliases(context))
+      assertEquals(target, com.example.core.LauncherIconManager.resolveActiveLauncherPreset(context))
+      // Repeated apply of same active icon is a clean no-op
+      assertFalse(com.example.core.LauncherIconManager.applyLauncherPreset(context, target))
+    }
+
+    // Simulate legacy cloned state (2 aliases enabled) and verify self-healing reconciliation
+    pm.setComponentEnabledSetting(
+      android.content.ComponentName(context.packageName, com.example.data.model.LauncherLogoPreset.URANIUM_PRISM.aliasClassName),
+      android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+      android.content.pm.PackageManager.DONT_KILL_APP
+    )
+    assertEquals(2, com.example.core.LauncherIconManager.countEnabledLauncherAliases(context))
+    val healed = com.example.core.LauncherIconManager.reconcileSingleActiveAlias(
+      context,
+      com.example.data.model.LauncherLogoPreset.URANIUM_PRISM
+    )
+    assertEquals(com.example.data.model.LauncherLogoPreset.URANIUM_PRISM, healed)
+    assertEquals(1, com.example.core.LauncherIconManager.countEnabledLauncherAliases(context))
+  }
+
+  @Test
+  fun `visual app icon grid shows active checkmark, gates free tier, and confirms swap for Premium-Lite`() {
+    var upgradeRequested = false
+    var selectedPreset: com.example.data.model.LauncherLogoPreset? = null
+    val canUsePresets = androidx.compose.runtime.mutableStateOf(false)
+
+    composeTestRule.setContent {
+      EclipseHomeTheme(palette = DarkEclipsePalette) {
+        com.example.ui.components.AppIconPresetGrid(
+          currentPreset = com.example.data.model.LauncherLogoPreset.DEFAULT_ECLIPSE,
+          canUsePresets = canUsePresets.value,
+          onSelectPreset = { selectedPreset = it },
+          onRequireUpgrade = { upgradeRequested = true }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("app_icon_preset_grid").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_icon_active_check_default", useUnmergedTree = true).assertIsDisplayed()
+
+    // Free user tapping alternate icon triggers upgrade prompt without confirmation popup
+    composeTestRule.onNodeWithTag("app_icon_tile_midnight_star").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(upgradeRequested)
+    assertTrue(
+      composeTestRule.onAllNodes(
+        androidx.compose.ui.test.hasTestTag("app_icon_confirm_dialog")
+      ).fetchSemanticsNodes().isEmpty()
+    )
+
+    // Unlock Premium-Lite -> tapping alternate icon opens iPhone-style confirmation dialog
+    canUsePresets.value = true
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("app_icon_tile_midnight_star").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("app_icon_confirm_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("app_icon_confirm_button").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(com.example.data.model.LauncherLogoPreset.MIDNIGHT_STAR, selectedPreset)
   }
 }

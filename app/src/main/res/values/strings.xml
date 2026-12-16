@@ -77,4 +77,29 @@
     <string name="accessibility_service_description">Allows Eclipse AI 4 Radium to assist you with user-requested on-device actions (Back, Home, Quick Settings, Scroll, Tap) alongside your connected smart home devices.</string>
     <string name="device_admin_description">Allows authorized EclipseHome household admins to remotely lock this device if lost or stolen.</string>
     <string name="upgrade_your_plan">Upgrade your plan</string>
+
+    <!-- Background Location ("Always Allow") -->
+    <string name="location_always_allow_fallback">Allow all the time</string>
+    <string name="location_disclosure_title">Allow Location All the Time</string>
+    <string name="location_disclosure_intro">EclipseHome collects location data even when the app is closed or not in use so these safety and automation features stay active:</string>
+    <string name="location_disclosure_lost_device">Locate Lost Devices — keep this phone\'s GPS pin updated if it is lost or stolen.</string>
+    <string name="location_disclosure_sos">Emergency SOS — attach accurate coordinates right away when an alert is triggered.</string>
+    <string name="location_disclosure_automations">Home Automations — run Arrive Home and Leave Home routines automatically.</string>
+    <string name="location_disclosure_instruction">On the next screen, select \"%1$s\".</string>
+    <string name="location_disclosure_continue">Continue</string>
+    <string name="location_disclosure_not_now">Not Now</string>
+    <string name="location_status_always">Always Allowed</string>
+    <string name="location_status_while_using">While Using Only</string>
+    <string name="location_status_denied">Not Allowed</string>
+    <string name="location_open_app_settings">Open Android App Settings</string>
+
+    <!-- App Icon Changer -->
+    <string name="app_icon_section_title">App Icon</string>
+    <string name="app_icon_section_subtitle">Tap an icon to replace your EclipseHome home-screen icon in place.</string>
+    <string name="app_icon_confirm_title">Change App Icon?</string>
+    <string name="app_icon_confirm_message">Switch your EclipseHome icon to %1$s. Your home screen will refresh the single app icon in place.</string>
+    <string name="app_icon_confirm_action">Change Icon</string>
+    <string name="app_icon_cancel_action">Cancel</string>
+    <string name="app_icon_active_badge">Active</string>
+    <string name="app_icon_unlock_cta">Unlock with Premium-Lite</string>
 </resources>

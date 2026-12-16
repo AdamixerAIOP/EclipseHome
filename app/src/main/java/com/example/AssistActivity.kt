@@ -240,7 +240,7 @@ private fun AssistOverlayContent(
     var overlayNotice by remember { mutableStateOf<String?>(null) }
 
     val speechRecognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+        com.example.core.SafeSpeechRecognizerFactory.create(context)
     }
     DisposableEffect(Unit) {
         onDispose { speechRecognizer?.destroy() }

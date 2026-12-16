@@ -190,11 +190,15 @@ object BluetoothDeviceManager {
                 val device = result.device ?: return
                 val address = device.address ?: return
                 val advName = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull().orEmpty()
-                val displayName = advName.ifBlank { return } // Ignore unnamed noisy beacons
                 val btClass = runCatching { device.bluetoothClass?.deviceClass }.getOrNull()
                 val serviceUuids = result.scanRecord?.serviceUuids
                     ?.map { it.uuid.toString().lowercase(Locale.US) }
                     .orEmpty()
+                val joinedUuids = serviceUuids.joinToString(",")
+                val hasKnownSmartUuid = "1815" in joinedUuids || "181a" in joinedUuids || "184e" in joinedUuids || "1853" in joinedUuids
+                val displayName = advName.ifBlank {
+                    if (hasKnownSmartUuid) "Smart BLE Device (${address.takeLast(5)})" else return
+                }
                 val (type, reason) = classifyDevice(displayName, btClass, serviceUuids)
                 onDeviceDiscovered(
                     DiscoveredBluetoothDevice(
@@ -343,6 +347,8 @@ object BluetoothDeviceManager {
 
     /**
      * Best-effort BLE GATT Automation IO write when controlling a real paired/discovered BLE device.
+     * Waits for [BluetoothGattCallback.onCharacteristicWrite] (or a bounded 4s timeout) before
+     * disconnecting so the BLE packet finishes transmitting over the air.
      */
     @SuppressLint("MissingPermission")
     fun sendBestEffortGattState(context: Context, address: String, powerOn: Boolean) {
@@ -350,35 +356,78 @@ object BluetoothDeviceManager {
         val adapter = getAdapter(context) ?: return
         if (!adapter.isEnabled) return
         val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
         try {
-            device.connectGatt(context, false, object : BluetoothGattCallback() {
+            var closed = false
+            var gattRef: BluetoothGatt? = null
+            val timeoutRunnable = Runnable {
+                if (!closed) {
+                    closed = true
+                    runCatching { gattRef?.disconnect() }
+                    runCatching { gattRef?.close() }
+                }
+            }
+            mainHandler.postDelayed(timeoutRunnable, 4_500L)
+
+            gattRef = device.connectGatt(context.applicationContext, false, object : BluetoothGattCallback() {
+                private fun finishGatt(gatt: BluetoothGatt) {
+                    if (!closed) {
+                        closed = true
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        runCatching { gatt.disconnect() }
+                        runCatching { gatt.close() }
+                    }
+                }
+
                 override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
                         gatt.discoverServices()
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                        gatt.close()
+                        finishGatt(gatt)
                     }
                 }
 
                 override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-                    try {
-                        val service = gatt.getService(AUTOMATION_IO_SERVICE)
-                        val char = service?.getCharacteristic(AUTOMATION_DIGITAL_CHAR)
-                        if (char != null) {
-                            val payload = byteArrayOf(if (powerOn) 0x01 else 0x00)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                gatt.writeCharacteristic(char, payload, android.bluetooth.BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-                            } else {
-                                @Suppress("DEPRECATION")
-                                char.value = payload
-                                @Suppress("DEPRECATION")
-                                gatt.writeCharacteristic(char)
-                            }
-                        }
-                    } finally {
-                        gatt.disconnect()
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        finishGatt(gatt)
+                        return
                     }
+                    val service = gatt.getService(AUTOMATION_IO_SERVICE)
+                    val char = service?.getCharacteristic(AUTOMATION_DIGITAL_CHAR)
+                    if (char == null) {
+                        finishGatt(gatt)
+                        return
+                    }
+                    val payload = byteArrayOf(if (powerOn) 0x01 else 0x00)
+                    val started = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            gatt.writeCharacteristic(
+                                char,
+                                payload,
+                                android.bluetooth.BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                            ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+                        } else {
+                            @Suppress("DEPRECATION")
+                            char.value = payload
+                            @Suppress("DEPRECATION")
+                            gatt.writeCharacteristic(char)
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!started) {
+                        finishGatt(gatt)
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onCharacteristicWrite(
+                    gatt: BluetoothGatt,
+                    characteristic: android.bluetooth.BluetoothGattCharacteristic,
+                    status: Int
+                ) {
+                    finishGatt(gatt)
                 }
             })
         } catch (e: Exception) {
