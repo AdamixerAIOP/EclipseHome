@@ -172,10 +172,13 @@ private fun AssistOverlayContent(
     val auth = remember { Firebase.auth }
     val user = auth.currentUser
     val uid = user?.uid ?: SmartHomeRepository.GUEST_USER_ID
-    val email = user?.email.orEmpty()
+    val email = user?.email?.trim()?.takeIf { it.isNotBlank() }
+        ?: user?.providerData?.firstNotNullOfOrNull { info ->
+            info.email?.trim()?.takeIf { it.isNotBlank() }
+        }.orEmpty()
     val emailVerified = user?.isEmailVerified ?: false
 
-    val walletStore = remember(context) { EncryptedWalletStore(context.applicationContext) }
+    val walletStore = remember(context) { EncryptedWalletStore.getInstance(context.applicationContext) }
     val walletState by walletStore.walletState.collectAsStateWithLifecycle()
 
     val repository = remember(context) {

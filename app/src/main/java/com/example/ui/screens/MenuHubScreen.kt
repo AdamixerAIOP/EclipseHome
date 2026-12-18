@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.core.VectorEmblemSpec
 import com.example.data.model.AdminContact
 import com.example.data.model.AdminInvitation
 import com.example.data.model.AiSkill
@@ -77,11 +78,26 @@ fun MenuHubScreen(
     onImportCustomLogoUri: (Uri) -> Unit,
     onGenerateCustomLogoPrompt: (String) -> Unit,
     onClearCustomLogo: () -> Unit,
+    logoErrorMessage: String? = null,
+    onDismissLogoError: () -> Unit = {},
+    onApplyVectorEmblem: (VectorEmblemSpec) -> Unit = {},
+    isGeneratingAiSvg: Boolean = false,
+    aiSvgProgressText: String? = null,
+    generatedAiSvgLogo: com.example.ui.viewmodel.GeneratedAiSvgLogoState? = null,
+    onGenerateAiSvgLogo: (String) -> Unit = {},
+    onApplyGeneratedAiSvgLogo: () -> Unit = {},
     onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit,
     onImportEcosystemDevices: (TrustedEcosystem, List<EcosystemDeviceTemplate>) -> Unit,
     onToggleAiSkill: (AiSkill, Boolean) -> Unit,
     onEnableAllAiSkills: () -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
+    onOpenGiftDialog: () -> Unit = {},
+    versionInfo: com.example.core.AppVersionInfo = com.example.core.AppVersionInfo(),
+    isPublishingVersion: Boolean = false,
+    onCheckVersionNow: () -> Unit = {},
+    onPublishCurrentVersion: () -> Unit = {},
+    onReplayTutorial: () -> Unit = {},
+    onShowWhatsNew: () -> Unit = {},
     onClearInviteError: () -> Unit,
     onAddAdmin: (String, String, String, String) -> Unit,
     onRemoveAdmin: (AdminContact) -> Unit,
@@ -162,8 +178,11 @@ fun MenuHubScreen(
                         ) {
                             Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = palette.glow, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
+                            val isOwnerPass = walletState.isLifetimeOwner ||
+                                com.example.data.model.EclipsePlanLimits.isOwnerEmail(currentUserEmail)
                             Text(
                                 text = when {
+                                    isOwnerPass -> "OWNER"
                                     walletState.isFullPremium -> "PRO"
                                     walletState.isPremiumLite -> "LITE"
                                     else -> "${walletState.coins}c"
@@ -257,11 +276,26 @@ fun MenuHubScreen(
                 onImportCustomLogoUri = onImportCustomLogoUri,
                 onGenerateCustomLogoPrompt = onGenerateCustomLogoPrompt,
                 onClearCustomLogo = onClearCustomLogo,
+                logoErrorMessage = logoErrorMessage,
+                onDismissLogoError = onDismissLogoError,
+                onApplyVectorEmblem = onApplyVectorEmblem,
+                isGeneratingAiSvg = isGeneratingAiSvg,
+                aiSvgProgressText = aiSvgProgressText,
+                generatedAiSvgLogo = generatedAiSvgLogo,
+                onGenerateAiSvgLogo = onGenerateAiSvgLogo,
+                onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo,
                 onToggleEcosystem = onToggleEcosystem,
                 onImportEcosystemDevices = onImportEcosystemDevices,
                 onToggleAiSkill = onToggleAiSkill,
                 onEnableAllAiSkills = onEnableAllAiSkills,
                 onOpenStudioSection = onOpenStudioSection,
+                onOpenGiftDialog = onOpenGiftDialog,
+                versionInfo = versionInfo,
+                isPublishingVersion = isPublishingVersion,
+                onCheckVersionNow = onCheckVersionNow,
+                onPublishCurrentVersion = onPublishCurrentVersion,
+                onReplayTutorial = onReplayTutorial,
+                onShowWhatsNew = onShowWhatsNew,
                 onRequireGoogleSignIn = onRequireGoogleSignIn,
                 extraBottomPadding = extraBottomPadding,
                 modifier = Modifier.weight(1f)

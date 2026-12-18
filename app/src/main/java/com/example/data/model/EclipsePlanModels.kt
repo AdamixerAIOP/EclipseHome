@@ -13,6 +13,77 @@ enum class EclipseTier(val label: String) {
     PREMIUM_FULL("Premium")
 }
 
+enum class GiftType(val id: String, val label: String, val shortLabel: String) {
+    PREMIUM_LITE("PREMIUM_LITE", "Premium-Lite", "Lite"),
+    PREMIUM_FULL("PREMIUM_FULL", "Premium", "Premium"),
+    FREE_GIFTING("FREE_GIFTING", "Free Gifting", "Free Gift");
+
+    fun toEclipseTierOrNull(): EclipseTier? = when (this) {
+        PREMIUM_LITE -> EclipseTier.PREMIUM_LITE
+        PREMIUM_FULL -> EclipseTier.PREMIUM_FULL
+        FREE_GIFTING -> null
+    }
+
+    companion object {
+        fun fromRaw(raw: String?): GiftType? =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) }
+
+        fun fromTier(tier: EclipseTier): GiftType = when (tier) {
+            EclipseTier.PREMIUM_FULL -> PREMIUM_FULL
+            else -> PREMIUM_LITE
+        }
+    }
+}
+
+enum class GiftDurationUnit(val id: String, val singular: String, val plural: String) {
+    DAYS("DAYS", "day", "days"),
+    WEEKS("WEEKS", "week", "weeks"),
+    MONTHS("MONTHS", "month", "months"),
+    YEARS("YEARS", "year", "years"),
+    PERMANENT("PERMANENT", "Permanent", "Permanent");
+
+    companion object {
+        fun fromRaw(raw: String?): GiftDurationUnit =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: DAYS
+    }
+}
+
+enum class GiftDuration(val id: String, val label: String) {
+    ONE_YEAR("ONE_YEAR", "1 Year"),
+    PERMANENT("PERMANENT", "Permanent"),
+    CUSTOM("CUSTOM", "Custom");
+
+    companion object {
+        fun fromRaw(raw: String?): GiftDuration =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: ONE_YEAR
+    }
+}
+
+data class GiftDurationQuote(
+    val unit: GiftDurationUnit,
+    val amount: Int,
+    val totalDays: Int,
+    val displayLabel: String,
+    val coinCost: Int,
+    val formulaSummary: String,
+    val modelLabel: String,
+    val durationEnum: GiftDuration = when {
+        unit == GiftDurationUnit.PERMANENT -> GiftDuration.PERMANENT
+        unit == GiftDurationUnit.YEARS && amount == 1 -> GiftDuration.ONE_YEAR
+        else -> GiftDuration.CUSTOM
+    },
+    val baseCoinCost: Int = coinCost,
+    val discountPercent: Int = 0
+)
+
+data class ReceivedGiftNotification(
+    val giftId: String,
+    val giftType: GiftType,
+    val durationLabel: String,
+    val hideSenderName: Boolean,
+    val senderDisplayName: String
+)
+
 object EclipsePlanLimits {
     const val OWNER_LIFETIME_EMAIL = "bououkdaadam962@gmail.com"
     const val FREE_MAX_DEVICES = 15
@@ -31,6 +102,8 @@ object EclipsePlanLimits {
     const val LITE_SHARED_TOKEN_CAP = 25_000
     const val LITE_URANIUM_TOKEN_CAP = 100_000L
     const val LITE_LIGHT_3_5_TOKEN_CAP = 1_000_000L
+    const val LITE_WAVE_3_7_TOKEN_CAP = 1_000_000L
+    const val LITE_PORTAL_3_9_TOKEN_CAP = 1_000_000L
 
     const val TOKEN_REFILL_INTERVAL_MS = 3_600_000L
     const val PREMIUM_LITE_COIN_COST = 250
@@ -42,6 +115,237 @@ object EclipsePlanLimits {
     const val GOOGLE_SIGNIN_BONUS_COINS = 5
     const val DAILY_STREAK_COINS = 1
     const val WEEKLY_STREAK_BONUS_COINS = 7
+    const val PREMIUM_TRIAL_DURATION_MS = 7L * 24L * 60L * 60L * 1000L
+    const val GIFT_DURATION_ONE_YEAR_MS = 365L * 24L * 60L * 60L * 1000L
+    const val GIFT_LITE_ONE_YEAR_COST = 300
+    const val GIFT_PRO_ONE_YEAR_COST = 600
+    const val GIFT_LITE_PERMANENT_COST = 400
+    const val GIFT_PRO_PERMANENT_COST = 750
+    const val GIFT_FREE_GIFTING_ONE_YEAR_COST = 150
+    const val GIFT_FREE_GIFTING_PERMANENT_COST = 350
+
+    const val GIFT_LITE_DAY_RATE = 2
+    const val GIFT_LITE_WEEK_RATE = 12
+    const val GIFT_LITE_MONTH_RATE = 30
+    const val GIFT_PRO_DAY_RATE = 4
+    const val GIFT_PRO_WEEK_RATE = 24
+    const val GIFT_PRO_MONTH_RATE = 60
+    const val GIFT_FREE_GIFTING_DAY_RATE = 1
+    const val GIFT_FREE_GIFTING_WEEK_RATE = 6
+    const val GIFT_FREE_GIFTING_MONTH_RATE = 15
+
+    const val GIFT_LITE_DISCOUNT_PERCENT = 25
+    const val GIFT_PREMIUM_DISCOUNT_PERCENT = 75
+
+    fun isOwnerEmail(email: String): Boolean =
+        email.trim().equals(OWNER_LIFETIME_EMAIL, ignoreCase = true)
+
+    fun giftingDiscountPercent(
+        senderEmail: String,
+        senderTier: EclipseTier = EclipseTier.FREE,
+        hasFreeGiftingPass: Boolean = false
+    ): Int = when {
+        isOwnerEmail(senderEmail) || hasFreeGiftingPass -> 100
+        senderTier == EclipseTier.PREMIUM_FULL -> GIFT_PREMIUM_DISCOUNT_PERCENT
+        senderTier == EclipseTier.PREMIUM_LITE -> GIFT_LITE_DISCOUNT_PERCENT
+        else -> 0
+    }
+
+    fun applyGiftingDiscount(baseCost: Int, discountPercent: Int): Int {
+        if (baseCost <= 0 || discountPercent >= 100) return 0
+        if (discountPercent <= 0) return baseCost
+        val payPercent = (100 - discountPercent).coerceIn(1, 100)
+        return maxOf(1, ((baseCost * payPercent) + 50) / 100)
+    }
+
+    fun baseGiftCostCoins(giftType: GiftType, duration: GiftDuration): Int = when (giftType) {
+        GiftType.PREMIUM_LITE -> if (duration == GiftDuration.PERMANENT) GIFT_LITE_PERMANENT_COST else GIFT_LITE_ONE_YEAR_COST
+        GiftType.PREMIUM_FULL -> if (duration == GiftDuration.PERMANENT) GIFT_PRO_PERMANENT_COST else GIFT_PRO_ONE_YEAR_COST
+        GiftType.FREE_GIFTING -> if (duration == GiftDuration.PERMANENT) GIFT_FREE_GIFTING_PERMANENT_COST else GIFT_FREE_GIFTING_ONE_YEAR_COST
+    }
+
+    fun giftCostCoins(
+        giftType: GiftType,
+        duration: GiftDuration,
+        senderEmail: String,
+        senderTier: EclipseTier = EclipseTier.FREE,
+        hasFreeGiftingPass: Boolean = false
+    ): Int {
+        val base = baseGiftCostCoins(giftType, duration)
+        val discount = giftingDiscountPercent(senderEmail, senderTier, hasFreeGiftingPass)
+        return applyGiftingDiscount(base, discount)
+    }
+
+    fun giftCostCoins(
+        tier: EclipseTier,
+        duration: GiftDuration,
+        senderEmail: String,
+        senderTier: EclipseTier = EclipseTier.FREE,
+        hasFreeGiftingPass: Boolean = false
+    ): Int {
+        if (tier == EclipseTier.FREE) return 0
+        return giftCostCoins(GiftType.fromTier(tier), duration, senderEmail, senderTier, hasFreeGiftingPass)
+    }
+
+    fun calculateCustomGiftQuote(
+        giftType: GiftType,
+        unit: GiftDurationUnit,
+        rawAmount: Int,
+        senderEmail: String,
+        modelLabel: String,
+        senderTier: EclipseTier = EclipseTier.FREE,
+        hasFreeGiftingPass: Boolean = false
+    ): GiftDurationQuote {
+        val isOwner = isOwnerEmail(senderEmail)
+        val clampedAmount = when (unit) {
+            GiftDurationUnit.DAYS -> rawAmount.coerceIn(1, 365)
+            GiftDurationUnit.WEEKS -> rawAmount.coerceIn(1, 52)
+            GiftDurationUnit.MONTHS -> rawAmount.coerceIn(1, 12)
+            GiftDurationUnit.YEARS -> rawAmount.coerceIn(1, 10)
+            GiftDurationUnit.PERMANENT -> 1
+        }
+        val totalDays = when (unit) {
+            GiftDurationUnit.DAYS -> clampedAmount
+            GiftDurationUnit.WEEKS -> clampedAmount * 7
+            GiftDurationUnit.MONTHS -> clampedAmount * 30
+            GiftDurationUnit.YEARS -> clampedAmount * 365
+            GiftDurationUnit.PERMANENT -> 0
+        }
+        val displayLabel = when (unit) {
+            GiftDurationUnit.PERMANENT -> "Permanent"
+            else -> "$clampedAmount ${if (clampedAmount == 1) unit.singular else unit.plural}"
+        }
+        val oneYearCap = when (giftType) {
+            GiftType.PREMIUM_LITE -> GIFT_LITE_ONE_YEAR_COST
+            GiftType.PREMIUM_FULL -> GIFT_PRO_ONE_YEAR_COST
+            GiftType.FREE_GIFTING -> GIFT_FREE_GIFTING_ONE_YEAR_COST
+        }
+        val permanentCost = when (giftType) {
+            GiftType.PREMIUM_LITE -> GIFT_LITE_PERMANENT_COST
+            GiftType.PREMIUM_FULL -> GIFT_PRO_PERMANENT_COST
+            GiftType.FREE_GIFTING -> GIFT_FREE_GIFTING_PERMANENT_COST
+        }
+        val dayRate = when (giftType) {
+            GiftType.PREMIUM_LITE -> GIFT_LITE_DAY_RATE
+            GiftType.PREMIUM_FULL -> GIFT_PRO_DAY_RATE
+            GiftType.FREE_GIFTING -> GIFT_FREE_GIFTING_DAY_RATE
+        }
+        val weekRate = when (giftType) {
+            GiftType.PREMIUM_LITE -> GIFT_LITE_WEEK_RATE
+            GiftType.PREMIUM_FULL -> GIFT_PRO_WEEK_RATE
+            GiftType.FREE_GIFTING -> GIFT_FREE_GIFTING_WEEK_RATE
+        }
+        val monthRate = when (giftType) {
+            GiftType.PREMIUM_LITE -> GIFT_LITE_MONTH_RATE
+            GiftType.PREMIUM_FULL -> GIFT_PRO_MONTH_RATE
+            GiftType.FREE_GIFTING -> GIFT_FREE_GIFTING_MONTH_RATE
+        }
+        val baseCost = when (unit) {
+            GiftDurationUnit.PERMANENT -> permanentCost
+            GiftDurationUnit.YEARS -> clampedAmount * oneYearCap
+            GiftDurationUnit.MONTHS -> minOf(oneYearCap, clampedAmount * monthRate)
+            GiftDurationUnit.WEEKS -> minOf(oneYearCap, clampedAmount * weekRate)
+            GiftDurationUnit.DAYS -> minOf(oneYearCap, clampedAmount * dayRate)
+        }
+        val discountPercent = giftingDiscountPercent(senderEmail, senderTier, hasFreeGiftingPass)
+        val finalCost = applyGiftingDiscount(baseCost, discountPercent)
+        val baseFormula = when (unit) {
+            GiftDurationUnit.PERMANENT -> "Permanent base price (${permanentCost}c)"
+            GiftDurationUnit.YEARS -> "$clampedAmount × ${oneYearCap}c/year"
+            GiftDurationUnit.MONTHS -> {
+                val raw = clampedAmount * monthRate
+                if (raw > oneYearCap) "Capped at 1-year price (${oneYearCap}c)" else "$clampedAmount × ${monthRate}c/month"
+            }
+            GiftDurationUnit.WEEKS -> {
+                val raw = clampedAmount * weekRate
+                if (raw > oneYearCap) "Capped at 1-year price (${oneYearCap}c)" else "$clampedAmount × ${weekRate}c/week"
+            }
+            GiftDurationUnit.DAYS -> {
+                val raw = clampedAmount * dayRate
+                if (raw > oneYearCap) "Capped at 1-year price (${oneYearCap}c)" else "$clampedAmount × ${dayRate}c/day"
+            }
+        }
+        val formulaSummary = when {
+            isOwner -> "Owner Pass free override ($displayLabel)"
+            hasFreeGiftingPass -> "Free Gifting Pass active · 100% off ($displayLabel)"
+            discountPercent == GIFT_PREMIUM_DISCOUNT_PERCENT -> "$baseFormula · Premium 75% off"
+            discountPercent == GIFT_LITE_DISCOUNT_PERCENT -> "$baseFormula · Premium-Lite 25% off"
+            else -> baseFormula
+        }
+        return GiftDurationQuote(
+            unit = unit,
+            amount = clampedAmount,
+            totalDays = totalDays,
+            displayLabel = displayLabel,
+            coinCost = finalCost,
+            formulaSummary = formulaSummary,
+            modelLabel = modelLabel,
+            baseCoinCost = baseCost,
+            discountPercent = discountPercent
+        )
+    }
+
+    fun calculateCustomGiftQuote(
+        tier: EclipseTier,
+        unit: GiftDurationUnit,
+        rawAmount: Int,
+        senderEmail: String,
+        modelLabel: String,
+        senderTier: EclipseTier = EclipseTier.FREE,
+        hasFreeGiftingPass: Boolean = false
+    ): GiftDurationQuote = calculateCustomGiftQuote(
+        giftType = GiftType.fromTier(tier),
+        unit = unit,
+        rawAmount = rawAmount,
+        senderEmail = senderEmail,
+        modelLabel = modelLabel,
+        senderTier = senderTier,
+        hasFreeGiftingPass = hasFreeGiftingPass
+    )
+
+    /** Deterministic offline/fallback parser for typed gift durations like "30 days", "2 weeks", "6 months", "1 year", "forever". */
+    fun parseDurationTextFallback(
+        rawText: String,
+        giftType: GiftType,
+        senderEmail: String,
+        modelLabel: String,
+        senderTier: EclipseTier = EclipseTier.FREE,
+        hasFreeGiftingPass: Boolean = false
+    ): GiftDurationQuote? {
+        val text = rawText.trim().lowercase()
+        if (text.isBlank()) return null
+        if (text.contains("perm") || text.contains("forever") || text.contains("lifetime") || text.contains("infinite") || text.contains("unlimited")) {
+            return calculateCustomGiftQuote(giftType, GiftDurationUnit.PERMANENT, 1, senderEmail, modelLabel, senderTier, hasFreeGiftingPass)
+        }
+        val numMatch = Regex("""(\d+)""").find(text)
+        val number = numMatch?.groupValues?.get(1)?.toIntOrNull()
+        val unit = when {
+            Regex("""\b(year|years|yr|yrs|an|ans|année|années)\b""").containsMatchIn(text) -> GiftDurationUnit.YEARS
+            Regex("""\b(month|months|mo|mos|mois)\b""").containsMatchIn(text) -> GiftDurationUnit.MONTHS
+            Regex("""\b(week|weeks|wk|wks|semaine|semaines)\b""").containsMatchIn(text) -> GiftDurationUnit.WEEKS
+            Regex("""\b(day|days|d|jour|jours)\b""").containsMatchIn(text) -> GiftDurationUnit.DAYS
+            number != null -> GiftDurationUnit.DAYS
+            else -> return null
+        }
+        val amount = (number ?: 1).coerceAtLeast(1)
+        return calculateCustomGiftQuote(giftType, unit, amount, senderEmail, modelLabel, senderTier, hasFreeGiftingPass)
+    }
+
+    fun parseDurationTextFallback(
+        rawText: String,
+        tier: EclipseTier,
+        senderEmail: String,
+        modelLabel: String,
+        senderTier: EclipseTier = EclipseTier.FREE,
+        hasFreeGiftingPass: Boolean = false
+    ): GiftDurationQuote? = parseDurationTextFallback(
+        rawText = rawText,
+        giftType = GiftType.fromTier(tier),
+        senderEmail = senderEmail,
+        modelLabel = modelLabel,
+        senderTier = senderTier,
+        hasFreeGiftingPass = hasFreeGiftingPass
+    )
 
     /**
      * Strict 1 token = 1 letter rule specified by the user.
@@ -69,7 +373,9 @@ enum class EclipseAiModel(
     val backendModelName: String,
     val usesSharedFreePool: Boolean,
     val requiresAccessibility: Boolean,
-    val minimumTier: EclipseTier
+    val minimumTier: EclipseTier,
+    val logoRes: Int,
+    val displayEngineBadge: String = ""
 ) {
     CARBON(
         id = "carbon",
@@ -81,7 +387,8 @@ enum class EclipseAiModel(
         backendModelName = "gemini-3.5-flash-lite",
         usesSharedFreePool = false,
         requiresAccessibility = false,
-        minimumTier = EclipseTier.FREE
+        minimumTier = EclipseTier.FREE,
+        logoRes = com.example.R.drawable.img_ai_logo_carbon
     ),
     HELIUM(
         id = "helium",
@@ -93,7 +400,8 @@ enum class EclipseAiModel(
         backendModelName = "gemini-3.5-flash-lite",
         usesSharedFreePool = true,
         requiresAccessibility = false,
-        minimumTier = EclipseTier.FREE
+        minimumTier = EclipseTier.FREE,
+        logoRes = com.example.R.drawable.img_ai_logo_helium
     ),
     HYDROGEN(
         id = "hydrogen",
@@ -105,19 +413,50 @@ enum class EclipseAiModel(
         backendModelName = "gemini-3.8-flash",
         usesSharedFreePool = true,
         requiresAccessibility = false,
-        minimumTier = EclipseTier.FREE
+        minimumTier = EclipseTier.FREE,
+        logoRes = com.example.R.drawable.img_ai_logo_hydrogen
     ),
     LIGHT_3_5(
         id = "light_3_5",
         displayName = "Eclipse AI 3.5 Light",
         shortTitle = "3.5 Light",
-        subtitle = "Video Maker Assistant for CapCut, InShot & Reels (Gemini 4 Argon)",
+        subtitle = "Video Maker Assistant for CapCut, InShot & Reels (Gemini 4 Hydrogen)",
         statedCapacityBadge = "1,000,000 Lite • Unlimited Pro",
         maxCurrencyTokens = EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP,
-        backendModelName = "gemini-4-argon",
+        backendModelName = "gemini-4-hydrogen",
         usesSharedFreePool = false,
         requiresAccessibility = false,
-        minimumTier = EclipseTier.PREMIUM_LITE
+        minimumTier = EclipseTier.PREMIUM_LITE,
+        logoRes = com.example.R.drawable.img_ai_logo_light,
+        displayEngineBadge = "Gemini 4 Hydrogen"
+    ),
+    WAVE_3_7(
+        id = "wave_3_7",
+        displayName = "Eclipse AI 3.7 Wave",
+        shortTitle = "3.7 Wave",
+        subtitle = "Edit & create audio, music tracks and voice mixes (Gemini 4 Helium)",
+        statedCapacityBadge = "1,000,000 Lite • Unlimited Pro",
+        maxCurrencyTokens = EclipsePlanLimits.LITE_WAVE_3_7_TOKEN_CAP,
+        backendModelName = "gemini-4-hydrogen",
+        usesSharedFreePool = false,
+        requiresAccessibility = false,
+        minimumTier = EclipseTier.PREMIUM_LITE,
+        logoRes = com.example.R.drawable.img_ai_logo_wave,
+        displayEngineBadge = "Gemini 4 Helium"
+    ),
+    PORTAL_3_9(
+        id = "portal_3_9",
+        displayName = "Eclipse AI 3.9 Portal",
+        shortTitle = "3.9 Portal",
+        subtitle = "Create images, camera coaching & photo editing (Gemini 4 Helium)",
+        statedCapacityBadge = "1,000,000 Lite • Unlimited Pro",
+        maxCurrencyTokens = EclipsePlanLimits.LITE_PORTAL_3_9_TOKEN_CAP,
+        backendModelName = "gemini-4-hydrogen",
+        usesSharedFreePool = false,
+        requiresAccessibility = false,
+        minimumTier = EclipseTier.PREMIUM_LITE,
+        logoRes = com.example.R.drawable.img_ai_logo_portal,
+        displayEngineBadge = "Gemini 4 Helium"
     ),
     RADIUM(
         id = "radium",
@@ -129,23 +468,28 @@ enum class EclipseAiModel(
         backendModelName = "gemini-4-hydrogen",
         usesSharedFreePool = true,
         requiresAccessibility = true,
-        minimumTier = EclipseTier.FREE
+        minimumTier = EclipseTier.FREE,
+        logoRes = com.example.R.drawable.img_ai_logo_radium
     ),
     URANIUM(
         id = "uranium",
         displayName = "Eclipse AI 5 Uranium",
         shortTitle = "Uranium",
-        subtitle = "All AI powers + Image/Audio Studio, Custom Device Functions & Pro phone assistant",
+        subtitle = "All AI powers + Canvas, Deep Research, Device Functions & Pro phone assistant",
         statedCapacityBadge = "Unlimited (Full Premium)",
         maxCurrencyTokens = null,
         backendModelName = "gemini-4-hydrogen",
         usesSharedFreePool = false,
         requiresAccessibility = false,
-        minimumTier = EclipseTier.PREMIUM_FULL
+        minimumTier = EclipseTier.PREMIUM_FULL,
+        logoRes = com.example.R.drawable.img_ai_logo_uranium
     );
 
     val requiresPremium: Boolean
         get() = minimumTier != EclipseTier.FREE
+
+    val isCreativeLiteModel: Boolean
+        get() = this == LIGHT_3_5 || this == WAVE_3_7 || this == PORTAL_3_9
 
     companion object {
         fun fromId(raw: String?): EclipseAiModel {
@@ -266,16 +610,16 @@ enum class AiSkill(
         label = "Voice Access & Phone Control",
         description = "Read screen nodes, numbered taps, scrolling, typing & app launch"
     ),
-    IMAGE_LOGO_GEN(
-        id = "image_logo_gen",
-        label = "Image & Logo Studio",
-        description = "Generate images and custom EclipseHome emblems",
+    WAVE_AUDIO_STUDIO(
+        id = "wave_audio_studio",
+        label = "Wave 3.7 Audio & Music",
+        description = "Create & edit audio clips, mixes, and playable WAV tracks (Gemini 4 Helium)",
         requiresPremium = true
     ),
-    MUSIC_GEN(
-        id = "music_gen",
-        label = "Music WAV Synth",
-        description = "Compose and synthesize playable WAV tracks",
+    PORTAL_VISUAL_STUDIO(
+        id = "portal_visual_studio",
+        label = "Portal 3.9 Image & Camera",
+        description = "Create images, coach camera shots, and edit photos (Gemini 4 Helium)",
         requiresPremium = true
     ),
     DEEP_RESEARCH(
@@ -283,11 +627,28 @@ enum class AiSkill(
         label = "Deep Research",
         description = "Structured multi-section analysis reports",
         requiresPremium = true
+    ),
+    AI_SVG_STUDIO(
+        id = "ai_svg_studio",
+        label = "AI SVG Studio",
+        description = "Generate scalable vector graphic (SVG) illustrations with AI and download actions",
+        requiresPremium = true
+    ),
+    LYRIA_MUSIC_STUDIO(
+        id = "lyria_music_studio",
+        label = "Lyria Music Studio",
+        description = "Stream 48kHz stereo tracks with weighted prompts and tempo tuning via Lyria Realtime",
+        requiresPremium = true
     );
 
     companion object {
-        fun fromId(raw: String?): AiSkill? =
-            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) }
+        fun fromId(raw: String?): AiSkill? = when (raw?.trim()?.lowercase()) {
+            "music_gen" -> WAVE_AUDIO_STUDIO
+            "image_logo_gen" -> PORTAL_VISUAL_STUDIO
+            "svg", "ai_svg", "vector_svg", "svg_gen" -> AI_SVG_STUDIO
+            "lyria", "lyria_music", "music_creator" -> LYRIA_MUSIC_STUDIO
+            else -> entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) }
+        }
     }
 }
 
@@ -433,15 +794,49 @@ data class EncryptedWalletPayload(
     val radiumTokensUsed: Long = 0L,
     val uraniumTokensUsed: Long = 0L,
     val light35TokensUsed: Long = 0L,
+    val wave37TokensUsed: Long = 0L,
+    val portal39TokensUsed: Long = 0L,
     val lastTokenRefillEpochMs: Long = 0L,
-    val lastKnownServerEpochMs: Long = 0L
+    val lastKnownServerEpochMs: Long = 0L,
+    val trialStartedAtMs: Long = 0L,
+    val trialExpiresAtMs: Long = 0L,
+    val trialPromptDismissed: Boolean = false,
+    val trialExpiredPopupShown: Boolean = false,
+    val giftedLiteUntilMs: Long = 0L,
+    val giftedPremiumUntilMs: Long = 0L,
+    val giftedLitePermanent: Boolean = false,
+    val giftedPremiumPermanent: Boolean = false,
+    val giftedFreeGiftingUntilMs: Long = 0L,
+    val giftedFreeGiftingPermanent: Boolean = false,
+    val lastClaimedGiftId: String = ""
 ) {
+    fun effectiveNowMs(): Long {
+        val sys = System.currentTimeMillis()
+        return if (sys < lastKnownServerEpochMs - 60_000L) lastKnownServerEpochMs else sys
+    }
+
+    val isTrialActive: Boolean
+        get() = trialExpiresAtMs > 0L && effectiveNowMs() < trialExpiresAtMs
+
+    val isTrialExpired: Boolean
+        get() = trialExpiresAtMs > 0L && effectiveNowMs() >= trialExpiresAtMs
+
+    val hasActiveGiftedPremium: Boolean
+        get() = giftedPremiumPermanent || (giftedPremiumUntilMs > 0L && effectiveNowMs() < giftedPremiumUntilMs)
+
+    val hasActiveGiftedLite: Boolean
+        get() = giftedLitePermanent || (giftedLiteUntilMs > 0L && effectiveNowMs() < giftedLiteUntilMs)
+
+    val hasActiveFreeGiftingPass: Boolean
+        get() = giftedFreeGiftingPermanent || (giftedFreeGiftingUntilMs > 0L && effectiveNowMs() < giftedFreeGiftingUntilMs)
+
     val isFullPremium: Boolean
-        get() = premiumUnlocked || lifetimeOwner ||
+        get() = premiumUnlocked || lifetimeOwner || isTrialActive || hasActiveGiftedPremium ||
             normalizedEmail.trim().equals(EclipsePlanLimits.OWNER_LIFETIME_EMAIL, ignoreCase = true)
 
     val hasPremiumLiteAccess: Boolean
-        get() = isFullPremium || premiumLiteUnlocked || streakDays >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
+        get() = isFullPremium || premiumLiteUnlocked || hasActiveGiftedLite ||
+            streakDays >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
 
     val hasPremiumAccess: Boolean
         get() = isFullPremium
@@ -470,14 +865,47 @@ data class WalletUiState(
     val radiumTokensUsed: Long = 0L,
     val uraniumTokensUsed: Long = 0L,
     val light35TokensUsed: Long = 0L,
+    val wave37TokensUsed: Long = 0L,
+    val portal39TokensUsed: Long = 0L,
     val nextTokenRefillEpochMs: Long = 0L,
-    val integrityVerified: Boolean = true
+    val integrityVerified: Boolean = true,
+    val trialStartedAtMs: Long = 0L,
+    val trialExpiresAtMs: Long = 0L,
+    val trialPromptDismissed: Boolean = false,
+    val trialExpiredPopupShown: Boolean = false,
+    val isTrialActive: Boolean = false,
+    val isTrialExpired: Boolean = false,
+    val trialDaysRemaining: Int = 0,
+    val giftedLiteUntilMs: Long = 0L,
+    val giftedPremiumUntilMs: Long = 0L,
+    val giftedLitePermanent: Boolean = false,
+    val giftedPremiumPermanent: Boolean = false,
+    val giftedFreeGiftingUntilMs: Long = 0L,
+    val giftedFreeGiftingPermanent: Boolean = false,
+    val hasActiveFreeGiftingPass: Boolean = false
 ) {
     val isFullPremium: Boolean
         get() = isPremium || isLifetimeOwner
 
     val hasPremiumLiteOrFull: Boolean
         get() = isFullPremium || isPremiumLite || streakDays >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
+
+    val giftingDiscountPercent: Int
+        get() = when {
+            isLifetimeOwner || hasActiveFreeGiftingPass -> 100
+            isFullPremium -> EclipsePlanLimits.GIFT_PREMIUM_DISCOUNT_PERCENT
+            hasPremiumLiteOrFull -> EclipsePlanLimits.GIFT_LITE_DISCOUNT_PERCENT
+            else -> 0
+        }
+
+    val canStartSevenDayTrial: Boolean
+        get() = !isFullPremium && trialStartedAtMs <= 0L
+
+    val shouldShowInitialTrialPrompt: Boolean
+        get() = canStartSevenDayTrial && !trialPromptDismissed
+
+    val shouldShowTrialExpiredPopup: Boolean
+        get() = isTrialExpired && !trialExpiredPopupShown && !isLifetimeOwner
 
     val tier: EclipseTier
         get() = when {
@@ -541,6 +969,8 @@ data class WalletUiState(
         EclipseAiModel.RADIUM -> radiumTokensUsed
         EclipseAiModel.URANIUM -> uraniumTokensUsed
         EclipseAiModel.LIGHT_3_5 -> light35TokensUsed
+        EclipseAiModel.WAVE_3_7 -> wave37TokensUsed
+        EclipseAiModel.PORTAL_3_9 -> portal39TokensUsed
         else -> 0L
     }
 
@@ -550,6 +980,8 @@ data class WalletUiState(
             EclipseAiModel.CARBON -> null
             EclipseAiModel.URANIUM -> 0L
             EclipseAiModel.LIGHT_3_5 -> EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP
+            EclipseAiModel.WAVE_3_7 -> EclipsePlanLimits.LITE_WAVE_3_7_TOKEN_CAP
+            EclipseAiModel.PORTAL_3_9 -> EclipsePlanLimits.LITE_PORTAL_3_9_TOKEN_CAP
             EclipseAiModel.HELIUM, EclipseAiModel.HYDROGEN, EclipseAiModel.RADIUM -> model.maxCurrencyTokens
         }
         EclipseTier.FREE -> if (model == EclipseAiModel.URANIUM) 0L else model.maxCurrencyTokens
@@ -571,7 +1003,7 @@ data class WalletUiState(
         if (isFullPremium) return null
         if (model == EclipseAiModel.CARBON) return null
         if (model == EclipseAiModel.URANIUM) return 0L
-        if (model == EclipseAiModel.LIGHT_3_5) {
+        if (model.isCreativeLiteModel) {
             return if (hasPremiumLiteOrFull) remainingModelCurrency(model) else 0L
         }
         if (!model.usesSharedFreePool) return null
@@ -656,3 +1088,26 @@ data class AttachedAiFile(
     val audioBytes: ByteArray? = null,
     val genericBytesBase64Summary: String? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class TierGiftDoc(
+    @DocumentId val id: String = "",
+    val senderUid: String = "",
+    val senderEmail: String = "",
+    val senderDisplayName: String = "",
+    val hideSenderName: Boolean = false,
+    val recipientEmail: String = "",
+    val tier: String = EclipseTier.PREMIUM_LITE.name,
+    val duration: String = GiftDuration.ONE_YEAR.name,
+    val durationUnit: String = "",
+    val durationAmount: Int = 0,
+    val durationDays: Int = 0,
+    val durationLabel: String = "",
+    val costCoins: Int = 0,
+    val claimed: Boolean = false,
+    val claimedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

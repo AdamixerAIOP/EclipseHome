@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -31,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -77,6 +80,10 @@ fun AutomationsScreen(
     sensors: List<HomeSensor>,
     devices: List<SmartDevice>,
     readOnlyOffline: Boolean,
+    isFullPremium: Boolean = false,
+    onGenerateFullRoutine: (suspend (String) -> Result<SmartRoutine>)? = null,
+    onGenerateAiConditions: (suspend (String) -> Result<List<com.example.data.model.RoutineCondition>>)? = null,
+    onGenerateAiActions: (suspend (String) -> Result<List<com.example.data.model.RoutineAction>>)? = null,
     onRunRoutine: (HomeRoutine) -> Unit,
     onCreateRoutine: (String, String, String, List<RoutineActionSpec>) -> Unit,
     onOpenCreateRoutineBuilder: (SmartRoutine?) -> Unit = {},
@@ -93,6 +100,7 @@ fun AutomationsScreen(
     var showCreateRuleDialog by remember { mutableStateOf(false) }
     var showModePickerDialog by remember { mutableStateOf(false) }
     var showSecurityPickerDialog by remember { mutableStateOf(false) }
+    var activeAiStudioMode by remember { mutableStateOf<RoutineAiMode?>(null) }
 
     val manualRoutines = remember(smartRoutines) { smartRoutines.filter { it.isManualTrigger } }
     val automaticRoutines = remember(smartRoutines) { smartRoutines.filter { !it.isManualTrigger } }
@@ -138,6 +146,78 @@ fun AutomationsScreen(
                         Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.routines_btn_new))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(stringResource(R.string.routines_btn_new))
+                    }
+                }
+            }
+        }
+
+        if (!readOnlyOffline && onGenerateFullRoutine != null && onGenerateAiConditions != null && onGenerateAiActions != null) {
+            item {
+                val aiModelLabel = if (isFullPremium) "Eclipse AI 5 Uranium" else "Eclipse AI 4 Radium"
+                GlassCard(
+                    highlighted = true,
+                    accentColor = VioletDeep,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("routines_ai_studio_bar")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = aiModelLabel,
+                                    tint = VioletDeep
+                                )
+                                Text(
+                                    text = "AI Routine Studio",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = InkPrimary
+                                )
+                            }
+                            Surface(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                                color = VioletDeep.copy(alpha = 0.16f),
+                                modifier = Modifier.testTag("routines_tab_ai_badge")
+                            ) {
+                                Text(
+                                    text = aiModelLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = VioletDeep,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RoutineAiMode.entries.forEach { mode ->
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = { activeAiStudioMode = mode },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("routines_ai_open_${mode.name.lowercase()}_btn")
+                                ) {
+                                    Text(
+                                        text = when (mode) {
+                                            RoutineAiMode.FULL_ROUTINE -> "Routine"
+                                            RoutineAiMode.CONDITIONS -> "Conditions"
+                                            RoutineAiMode.ACTIONS -> "Actions"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -467,6 +547,26 @@ fun AutomationsScreen(
                 onCreateRule(name, sensor, op, threshold, device, powerOn, targetVal)
                 showCreateRuleDialog = false
             }
+        )
+    }
+
+    val studioMode = activeAiStudioMode
+    if (studioMode != null &&
+        onGenerateFullRoutine != null &&
+        onGenerateAiConditions != null &&
+        onGenerateAiActions != null
+    ) {
+        RoutineAiStudioModal(
+            initialMode = studioMode,
+            isFullPremium = isFullPremium,
+            onGenerateFullRoutine = onGenerateFullRoutine,
+            onGenerateConditions = onGenerateAiConditions,
+            onGenerateActions = onGenerateAiActions,
+            onOpenDraftInBuilder = { draft ->
+                activeAiStudioMode = null
+                onOpenCreateRoutineBuilder(draft)
+            },
+            onDismiss = { activeAiStudioMode = null }
         )
     }
 }

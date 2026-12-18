@@ -86,6 +86,10 @@ fun CreateRoutineOverlay(
     devices: List<SmartDevice>,
     admins: List<AdminContact>,
     existingRoutines: List<SmartRoutine>,
+    isFullPremium: Boolean = false,
+    onGenerateAiDeviceActions: (suspend (String) -> Result<List<RoutineAction.ControlDevice>>)? = null,
+    onGenerateAiConditions: (suspend (String) -> Result<List<RoutineCondition>>)? = null,
+    onGenerateAiActions: (suspend (String) -> Result<List<RoutineAction>>)? = null,
     onCancel: () -> Unit,
     onSave: (SmartRoutine) -> Unit
 ) {
@@ -122,6 +126,28 @@ fun CreateRoutineOverlay(
             actions.add(action)
         }
         activeDailySlotIdForAction = null
+        step = RoutineBuilderStep.MAIN
+    }
+
+    fun addActionsToTarget(newActions: List<RoutineAction>) {
+        if (newActions.isEmpty()) return
+        val slotId = activeDailySlotIdForAction
+        if (routineKind == RoutineKind.DAILY && slotId != null) {
+            val idx = dailySlots.indexOfFirst { it.id == slotId }
+            if (idx >= 0) {
+                val existing = dailySlots[idx]
+                dailySlots[idx] = existing.copy(actions = existing.actions + newActions)
+            }
+        } else {
+            actions.addAll(newActions)
+        }
+        activeDailySlotIdForAction = null
+        step = RoutineBuilderStep.MAIN
+    }
+
+    fun addConditionsToTarget(newConditions: List<RoutineCondition>) {
+        if (newConditions.isEmpty()) return
+        conditions.addAll(newConditions)
         step = RoutineBuilderStep.MAIN
     }
 
@@ -430,6 +456,9 @@ fun CreateRoutineOverlay(
         }
 
         RoutineBuilderStep.IF_MENU -> IfConditionMenuScreen(
+            isFullPremium = isFullPremium,
+            onGenerateAiConditions = onGenerateAiConditions,
+            onAddGeneratedConditions = { addConditionsToTarget(it) },
             onBack = { step = RoutineBuilderStep.MAIN },
             onSelectManual = {
                 if (conditions.none { it is RoutineCondition.ManuallyRun }) {
@@ -497,6 +526,9 @@ fun CreateRoutineOverlay(
         )
 
         RoutineBuilderStep.THEN_MENU -> ThenActionMenuScreen(
+            isFullPremium = isFullPremium,
+            onGenerateAiActions = onGenerateAiActions,
+            onAddGeneratedActions = { addActionsToTarget(it) },
             onBack = {
                 activeDailySlotIdForAction = null
                 step = RoutineBuilderStep.MAIN
@@ -511,6 +543,9 @@ fun CreateRoutineOverlay(
 
         RoutineBuilderStep.THEN_CONTROL_DEVICE -> ControlDeviceActionEditorScreen(
             devices = devices,
+            isFullPremium = isFullPremium,
+            onGenerateAiActions = onGenerateAiDeviceActions,
+            onConfirmMultiple = { addActionsToTarget(it) },
             onCancel = { step = RoutineBuilderStep.THEN_MENU },
             onConfirm = { addActionToTarget(it) }
         )

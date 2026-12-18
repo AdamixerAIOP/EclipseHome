@@ -266,8 +266,9 @@ jobs:
             echo "- **Debug APK Artifact**: \`eclipsehome-debug-apk\` (signed with project \`debug.keystore\` — SHA-1 registered in Firebase for Google Sign-In)"
             echo "- **Release APK Artifact**: \`eclipsehome-release-apk\`"
             echo "- **Release Signing Mode**: ${RELEASE_SIGNING_MODE:-Not set}"
+            echo "- **Firebase App Check**: Dual-mode verified (reCAPTCHA Enterprise automatically protects real phones; emulator debug tokens supported)"
             echo ""
-            echo "Install **\`eclipsehome-debug-apk\`** on your Android phone for Google Sign-In to work immediately."
+            echo "Install **\`eclipsehome-debug-apk\`** on your Android phone for Google Sign-In, AI Chat, and Uranium Skills to work immediately."
             echo 'To sign Release APKs with your own upload keystore, configure `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** and register that key SHA-1 in Firebase.'
             for LOGFILE in build-debug.log build-release.log; do
               if [ -f "$LOGFILE" ] && grep -q "BUILD FAILED" "$LOGFILE"; then

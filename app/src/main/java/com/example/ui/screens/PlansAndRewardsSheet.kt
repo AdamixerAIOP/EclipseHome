@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
@@ -48,6 +50,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +81,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.VectorEmblemSpec
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -138,19 +142,32 @@ fun PlansAndRewardsSheet(
     onImportCustomLogoUri: (Uri) -> Unit,
     onGenerateCustomLogoPrompt: (String) -> Unit,
     onClearCustomLogo: () -> Unit,
+    logoErrorMessage: String? = null,
+    onDismissLogoError: () -> Unit = {},
+    onApplyVectorEmblem: (VectorEmblemSpec) -> Unit = {},
+    isGeneratingAiSvg: Boolean = false,
+    aiSvgProgressText: String? = null,
+    generatedAiSvgLogo: com.example.ui.viewmodel.GeneratedAiSvgLogoState? = null,
+    onGenerateAiSvgLogo: (String) -> Unit = {},
+    onApplyGeneratedAiSvgLogo: () -> Unit = {},
     onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit,
     onLoadAiThread: (CachedAiThreadEntity) -> Unit,
+    onStartSevenDayTrial: () -> Unit = {},
+    onOpenGiftDialog: () -> Unit = {},
     onRequireGoogleSignIn: () -> Unit,
     isGuestMode: Boolean,
     onDismiss: () -> Unit
 ) {
     if (initialSection == StudioSheetSection.PLANS_COINS) {
         MinimalistUpgradePlanDialog(
+            currentUserEmail = currentUserEmail,
             walletState = walletState,
             preferences = preferences,
             isGuestMode = isGuestMode,
             onRedeemPremiumLite = onRedeemPremiumLite,
             onRedeemPremium = onRedeemPremium,
+            onStartSevenDayTrial = onStartSevenDayTrial,
+            onOpenGiftDialog = onOpenGiftDialog,
             onRequireGoogleSignIn = onRequireGoogleSignIn,
             onDismiss = onDismiss
         )
@@ -167,6 +184,7 @@ fun PlansAndRewardsSheet(
         containerColor = palette.sheetSurface,
         contentColor = palette.inkPrimary
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -189,9 +207,10 @@ fun PlansAndRewardsSheet(
                             fontWeight = FontWeight.Bold,
                             color = palette.inkPrimary
                         )
+                        val isOwnerPassHeader = walletState.isLifetimeOwner || EclipsePlanLimits.isOwnerEmail(currentUserEmail)
                         Text(
                             text = when {
-                                walletState.isLifetimeOwner -> "Owner Lifetime • $currentUserEmail"
+                                isOwnerPassHeader -> "Owner Pass • $currentUserEmail"
                                 walletState.isFullPremium -> "EclipseHome Premium"
                                 walletState.isPremiumLite -> "EclipseHome Premium-Lite"
                                 else -> "EclipseHome Free"
@@ -227,6 +246,14 @@ fun PlansAndRewardsSheet(
                     onImportCustomLogoUri = onImportCustomLogoUri,
                     onGenerateCustomLogoPrompt = onGenerateCustomLogoPrompt,
                     onClearCustomLogo = onClearCustomLogo,
+                    logoErrorMessage = logoErrorMessage,
+                    onDismissLogoError = onDismissLogoError,
+                    onApplyVectorEmblem = onApplyVectorEmblem,
+                    isGeneratingAiSvg = isGeneratingAiSvg,
+                    aiSvgProgressText = aiSvgProgressText,
+                    generatedAiSvgLogo = generatedAiSvgLogo,
+                    onGenerateAiSvgLogo = onGenerateAiSvgLogo,
+                    onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo,
                     onSwitchToPlans = { activeSection = StudioSheetSection.PLANS_COINS }
                 )
 
@@ -252,25 +279,49 @@ fun PlansAndRewardsSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(76.dp))
+        }
+        FloatingActionButton(
+            onClick = {
+                if (isGuestMode) onRequireGoogleSignIn() else onOpenGiftDialog()
+            },
+            containerColor = if (isGuestMode) palette.cardColor else palette.primary,
+            contentColor = if (isGuestMode) palette.inkSecondary else (if (palette.isDark) ObsidianVoid else WhitePure),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 18.dp, bottom = 18.dp)
+                .testTag("studio_sheet_gift_fab")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CardGiftcard,
+                contentDescription = if (isGuestMode) "Sign in to gift a plan" else "Gift a Plan"
+            )
+        }
         }
     }
 }
 
 @Composable
 private fun MinimalistUpgradePlanDialog(
+    currentUserEmail: String,
     walletState: WalletUiState,
     preferences: UserPreferencesDoc,
     isGuestMode: Boolean,
     onRedeemPremiumLite: () -> Unit,
     onRedeemPremium: () -> Unit,
+    onStartSevenDayTrial: () -> Unit,
+    onOpenGiftDialog: () -> Unit,
     onRequireGoogleSignIn: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = EclipseTheme.palette
-    val initialTier = remember(walletState.isFullPremium, walletState.isPremiumLite) {
+    val isOwnerPass = walletState.isLifetimeOwner || EclipsePlanLimits.isOwnerEmail(currentUserEmail)
+    val effectiveFullPremium = walletState.isFullPremium || isOwnerPass
+    val effectiveLiteOrFull = walletState.hasPremiumLiteOrFull || isOwnerPass
+    val initialTier = remember(effectiveFullPremium, walletState.isPremiumLite) {
         when {
-            walletState.isFullPremium || walletState.isPremiumLite -> UpgradeTierTab.PRO
+            effectiveFullPremium || walletState.isPremiumLite -> UpgradeTierTab.PRO
             else -> UpgradeTierTab.LITE
         }
     }
@@ -347,13 +398,13 @@ private fun MinimalistUpgradePlanDialog(
                                     color = palette.inkPrimary
                                 )
                                 Text(
-                                    text = if (walletState.isLifetimeOwner) {
-                                        "Owner Lifetime · ${walletState.coins} Coins"
-                                    } else {
-                                        "${walletState.coins} Coins · ${walletState.streakDays}d Streak"
+                                    text = when {
+                                        isOwnerPass -> "Owner Pass · Lifetime Premium"
+                                        walletState.hasActiveFreeGiftingPass -> "${walletState.coins} Coins · Free Gifting Active"
+                                        else -> "${walletState.coins} Coins · ${walletState.streakDays}d Streak"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = palette.glow
+                                    color = if (isOwnerPass || walletState.hasActiveFreeGiftingPass) EmeraldSafe else palette.glow
                                 )
                             }
                         }
@@ -431,12 +482,14 @@ private fun MinimalistUpgradePlanDialog(
                                 )
                                 UpgradeTierTab.LITE -> listOf(
                                     "AI 3.5 Light (1M) · AI 1–4 (25k tokens/hr)",
+                                    "25% off all plan gifts (Lite, Premium & Free Gifting)",
                                     "Up to 25 Devices, Sensors, Admins & Rules",
                                     "3D Virtual House Map & Locate Lost Device",
                                     "App Icon Presets, 25 Saved Threads & Starter Themes"
                                 )
                                 UpgradeTierTab.PRO -> listOf(
                                     "Eclipse AI 5 Uranium + unlimited tokens on all models",
+                                    "75% off all plan gifts (Lite, Premium & Free Gifting)",
                                     "Uranium Studio: Images, Music, Research & AI Live",
                                     "Unlimited Devices, Admins, Rules & Cloud History",
                                     "Custom Theme Builder, App Icons & Smart App Links"
@@ -451,14 +504,18 @@ private fun MinimalistUpgradePlanDialog(
                         }
 
                         val statusBadgeText = when (tier) {
-                            UpgradeTierTab.FREE -> if (!walletState.hasPremiumLiteOrFull) "Current" else "Included"
-                            UpgradeTierTab.LITE -> if (walletState.hasPremiumLiteOrFull) "Active" else "250c · 183d"
-                            UpgradeTierTab.PRO -> if (walletState.isFullPremium) "Active" else "${upgradeFullCoinCost}c"
+                            UpgradeTierTab.FREE -> if (!effectiveLiteOrFull) "Current" else "Included"
+                            UpgradeTierTab.LITE -> if (effectiveLiteOrFull) "Active" else "250c · 183d"
+                            UpgradeTierTab.PRO -> when {
+                                isOwnerPass -> "OWNER PASS"
+                                effectiveFullPremium -> "Active"
+                                else -> "${upgradeFullCoinCost}c"
+                            }
                         }
                         val statusBadgeColor = when (tier) {
-                            UpgradeTierTab.FREE -> if (!walletState.hasPremiumLiteOrFull) EmeraldSafe else palette.inkSecondary
-                            UpgradeTierTab.LITE -> if (walletState.hasPremiumLiteOrFull) EmeraldSafe else palette.primary
-                            UpgradeTierTab.PRO -> if (walletState.isFullPremium) EmeraldSafe else palette.glow
+                            UpgradeTierTab.FREE -> if (!effectiveLiteOrFull) EmeraldSafe else palette.inkSecondary
+                            UpgradeTierTab.LITE -> if (effectiveLiteOrFull) EmeraldSafe else palette.primary
+                            UpgradeTierTab.PRO -> if (effectiveFullPremium) EmeraldSafe else palette.glow
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -515,7 +572,7 @@ private fun MinimalistUpgradePlanDialog(
                                             .heightIn(min = 48.dp)
                                     ) {
                                         Text(
-                                            text = if (!walletState.hasPremiumLiteOrFull) "Continue with Free" else "Close",
+                                            text = if (!effectiveLiteOrFull) "Continue with Free" else "Close",
                                             color = palette.inkPrimary,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -523,8 +580,8 @@ private fun MinimalistUpgradePlanDialog(
                                 }
 
                                 UpgradeTierTab.LITE -> {
-                                    if (walletState.hasPremiumLiteOrFull) {
-                                        if (!walletState.isFullPremium) {
+                                    if (effectiveLiteOrFull) {
+                                        if (!effectiveFullPremium) {
                                             OutlinedButton(
                                                 onClick = { selectedTier = UpgradeTierTab.PRO },
                                                 shape = RoundedCornerShape(999.dp),
@@ -540,7 +597,7 @@ private fun MinimalistUpgradePlanDialog(
                                             }
                                         } else {
                                             StatusPill(
-                                                text = "INCLUDED IN FULL PREMIUM",
+                                                text = if (isOwnerPass) "INCLUDED IN OWNER PASS" else "INCLUDED IN FULL PREMIUM",
                                                 accentColor = EmeraldSafe
                                             )
                                         }
@@ -601,7 +658,7 @@ private fun MinimalistUpgradePlanDialog(
                                 }
 
                                 UpgradeTierTab.PRO -> {
-                                    if (walletState.isFullPremium) {
+                                    if (effectiveFullPremium) {
                                         OutlinedButton(
                                             onClick = onDismiss,
                                             shape = RoundedCornerShape(999.dp),
@@ -610,7 +667,7 @@ private fun MinimalistUpgradePlanDialog(
                                                 .heightIn(min = 48.dp)
                                         ) {
                                             Text(
-                                                text = if (walletState.isLifetimeOwner) "Owner Lifetime Active" else "Full Premium Active",
+                                                text = if (isOwnerPass) "Owner Pass Active · All Unlocked" else "Full Premium Active",
                                                 color = EmeraldSafe,
                                                 fontWeight = FontWeight.SemiBold
                                             )
@@ -677,6 +734,34 @@ private fun MinimalistUpgradePlanDialog(
                                 }
                             }
 
+                            if (!isGuestMode && walletState.canStartSevenDayTrial && walletState.trialPromptDismissed) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onStartSevenDayTrial()
+                                        onDismiss()
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, palette.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("upgrade_try_seven_day_trial_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WorkspacePremium,
+                                        contentDescription = null,
+                                        tint = palette.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Try 7 days trial",
+                                        color = palette.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
                             if (isGuestMode && !walletState.isFullPremium) {
                                 TextButton(
                                     onClick = onRequireGoogleSignIn,
@@ -695,6 +780,24 @@ private fun MinimalistUpgradePlanDialog(
                     }
                 }
             }
+
+            FloatingActionButton(
+                onClick = {
+                    if (isGuestMode) onRequireGoogleSignIn() else onOpenGiftDialog()
+                },
+                containerColor = if (isGuestMode) palette.cardColor else palette.primary,
+                contentColor = if (isGuestMode) palette.inkSecondary else ctaTextColor,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 20.dp)
+                    .testTag("studio_gift_fab")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = if (isGuestMode) "Sign in to gift a plan" else "Gift a Plan"
+                )
+            }
         }
     }
 }
@@ -711,6 +814,14 @@ private fun AppearanceLogoSection(
     onImportCustomLogoUri: (Uri) -> Unit,
     onGenerateCustomLogoPrompt: (String) -> Unit,
     onClearCustomLogo: () -> Unit,
+    logoErrorMessage: String? = null,
+    onDismissLogoError: () -> Unit = {},
+    onApplyVectorEmblem: (VectorEmblemSpec) -> Unit = {},
+    isGeneratingAiSvg: Boolean = false,
+    aiSvgProgressText: String? = null,
+    generatedAiSvgLogo: com.example.ui.viewmodel.GeneratedAiSvgLogoState? = null,
+    onGenerateAiSvgLogo: (String) -> Unit = {},
+    onApplyGeneratedAiSvgLogo: () -> Unit = {},
     onSwitchToPlans: () -> Unit
 ) {
     val palette = EclipseTheme.palette
@@ -718,7 +829,6 @@ private fun AppearanceLogoSection(
     val currentPreset = CustomThemePreset.fromRaw(preferences.customThemePreset)
     val currentAnim = AnimationStyleSetting.fromRaw(preferences.animationStyle)
     val currentLogoPreset = LauncherLogoPreset.fromId(preferences.launcherLogoPreset)
-    var logoPrompt by remember { mutableStateOf("") }
 
     val logoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -860,34 +970,20 @@ private fun AppearanceLogoSection(
             }
 
             if (isFull) {
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = logoPrompt,
-                    onValueChange = { logoPrompt = it },
-                    label = { Text("Create logo with Uranium AI…") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                Spacer(modifier = Modifier.height(10.dp))
+                DualLogoCreatorCard(
+                    isPremium = isFull,
+                    isGeneratingLogo = isGeneratingLogo,
+                    logoErrorMessage = logoErrorMessage,
+                    onDismissLogoError = onDismissLogoError,
+                    onGenerateCustomLogoPrompt = onGenerateCustomLogoPrompt,
+                    onApplyVectorEmblem = onApplyVectorEmblem,
+                    isGeneratingAiSvg = isGeneratingAiSvg,
+                    aiSvgProgressText = aiSvgProgressText,
+                    generatedAiSvgLogo = generatedAiSvgLogo,
+                    onGenerateAiSvgLogo = onGenerateAiSvgLogo,
+                    onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = { onGenerateCustomLogoPrompt(logoPrompt) },
-                    enabled = !isGeneratingLogo,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.geminiBlueAction,
-                        contentColor = WhitePure
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isGeneratingLogo) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = WhitePure, strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generating with Uranium…")
-                    } else {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Generate Logo with Eclipse AI 5 Uranium")
-                    }
-                }
             }
         }
     }

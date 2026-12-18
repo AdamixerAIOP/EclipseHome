@@ -212,7 +212,7 @@
         "ambientMotionEnabled": { "type": "boolean" },
         "launcherLogoPreset": { "type": "string" },
         "customBadgeBase64": { "type": "string" },
-        "selectedAiModel": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "light_3_5", "radium", "uranium", "light_5_5"] },
+        "selectedAiModel": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "light_3_5", "wave_3_7", "portal_3_9", "radium", "uranium", "light_5_5"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -225,7 +225,7 @@
       "properties": {
         "userId": { "type": "string" },
         "title": { "type": "string" },
-        "modelId": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "light_3_5", "radium", "uranium", "light_5_5"] },
+        "modelId": { "type": "string", "enum": ["carbon", "helium", "hydrogen", "light_3_5", "wave_3_7", "portal_3_9", "radium", "uranium", "light_5_5"] },
         "previewText": { "type": "string" },
         "messagesJson": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -287,6 +287,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "targetUid", "targetEmail", "memberUids", "deviceName", "roleLabel", "latitude", "longitude", "accuracyMeters", "batteryPercent", "deviceAdminActive", "lostModeActive", "lostModeMessage", "ringing", "pendingCommand", "commandNonce", "lastCommandIssuedBy", "createdAt", "updatedAt"]
+    },
+    "AppVersionConfig": {
+      "title": "AppVersionConfig",
+      "description": "Latest published EclipseHome release metadata used for in-app version verification.",
+      "type": "object",
+      "properties": {
+        "latestVersionName": { "type": "string" },
+        "latestVersionCode": { "type": "integer" },
+        "minSupportedVersionCode": { "type": "integer" },
+        "releaseNotes": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["latestVersionName", "latestVersionCode", "minSupportedVersionCode", "releaseNotes", "updatedAt"]
     }
   },
   "firestore": {
@@ -349,6 +362,10 @@
     "/users/{userId}/linkedEcosystems/{ecoId}": {
       "schema": { "$ref": "#/entities/LinkedEcosystemRecord" },
       "description": "Trusted smart-home ecosystem bridge records (SmartThings, Google Home, SmartLife only)."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AppVersionConfig" },
+      "description": "Published app version metadata (signed-in read, verified owner write)."
     }
   }
 }

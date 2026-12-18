@@ -83,9 +83,12 @@ class SmartHomeRepository(
     private fun isDeviceOnlyHousehold(householdId: String): Boolean =
         householdId == GUEST_HOUSEHOLD_ID
 
+    fun isCurrentSignedInUser(uid: String): Boolean =
+        uid != GUEST_USER_ID && auth.currentUser?.uid == uid
+
     private fun requireUserId(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
 
     private fun handleStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String): Nothing {
         val firestoreError = generateSequence(error) { it.cause }
@@ -1530,13 +1533,13 @@ class SmartHomeRepository(
         displayName: String,
         online: Boolean
     ): Result<Unit> {
-        if (uid == GUEST_USER_ID) return Result.success(Unit)
+        if (!isCurrentSignedInUser(uid)) return Result.success(Unit)
         val cleanEmail = normalizeEmail(email)
         if (!cleanEmail.contains("@") || cleanEmail.length < 3) return Result.success(Unit)
         val hash = emailHash(cleanEmail)
         val path = "userDirectory/$hash"
         return try {
-            val signedInUid = requireUserId()
+            val signedInUid = auth.currentUser?.uid
             if (signedInUid != uid) return Result.success(Unit)
             val cleanName = displayName.trim().ifBlank { cleanEmail.substringBefore("@").ifBlank { "Member" } }.take(60)
             val docRef = db.collection("userDirectory").document(hash)
@@ -1567,7 +1570,9 @@ class SmartHomeRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+            if (isCurrentSignedInUser(uid)) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
             Result.failure(e)
         }
     }

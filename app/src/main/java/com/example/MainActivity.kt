@@ -121,7 +121,10 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeviceToolsSheet
 import com.example.ui.screens.DevicesHubScreen
 import com.example.ui.screens.EmergencySosSheet
+import com.example.ui.screens.GiftReceivedPopupDialog
+import com.example.ui.screens.GiftSubscriptionDialog
 import com.example.ui.screens.IncomingAdminInviteDialog
+import com.example.ui.screens.InsufficientCoinsDialog
 import com.example.ui.screens.InvitationRefusedPopupDialog
 import com.example.ui.screens.LostDeviceLocateScreen
 import com.example.ui.screens.MenuHubScreen
@@ -130,6 +133,8 @@ import com.example.ui.screens.OfflineInviteEmailFallbackDialog
 import com.example.ui.screens.PlansAndRewardsSheet
 import com.example.ui.screens.PremiumHomeScreen
 import com.example.ui.screens.StudioSheetSection
+import com.example.ui.screens.TrialExpiredDialog
+import com.example.ui.screens.TrialStartPromptDialog
 import com.example.ui.screens.VirtualHouseMapScreen
 import com.example.ui.screens.buildAdminInviteEmailBody
 import com.example.ui.screens.readBatteryPercent
@@ -139,6 +144,7 @@ import com.example.ui.theme.DarkEclipsePalette
 import com.example.ui.theme.EclipseHomeTheme
 import com.example.ui.theme.resolveEclipsePalette
 import com.example.ui.viewmodel.AiAssistantViewModel
+import com.example.ui.viewmodel.AiInputState
 import com.example.ui.viewmodel.EclipseAccountViewModel
 import com.example.ui.viewmodel.SmartHomeViewModel
 import com.google.firebase.Firebase
@@ -235,12 +241,16 @@ fun AppNavigation(
     }
 
     if (user != null) {
+        val resolvedEmail = user.email?.trim()?.takeIf { it.isNotBlank() }
+            ?: user.providerData.firstNotNullOfOrNull { info ->
+                info.email?.trim()?.takeIf { it.isNotBlank() }
+            }.orEmpty()
         key(user.uid) {
             EclipseHomeShell(
                 currentUserId = user.uid,
-                currentUserEmail = user.email.orEmpty(),
+                currentUserEmail = resolvedEmail,
                 currentUserName = user.displayName.orEmpty().ifBlank {
-                    user.email?.substringBefore("@").orEmpty().ifBlank { "Home Member" }
+                    resolvedEmail.substringBefore("@").ifBlank { "Home Member" }
                 },
                 currentEmailVerified = user.isEmailVerified,
                 isDeviceOnlyMode = false,
@@ -315,7 +325,7 @@ private fun EclipseHomeShell(
     }
 
     val walletStore = remember(context) {
-        EncryptedWalletStore(context.applicationContext)
+        EncryptedWalletStore.getInstance(context.applicationContext)
     }
 
     val cloudRepository = remember(context, walletStore) {
@@ -358,12 +368,16 @@ private fun EclipseHomeShell(
                     cloudRepository = cloudRepository,
                     mediaEngine = mediaEngine,
                     currentUserId = currentUserId,
-                    currentUserEmail = currentUserEmail,
-                    currentEmailVerified = currentEmailVerified
+                    initialUserEmail = currentUserEmail,
+                    initialEmailVerified = currentEmailVerified
                 )
             }
         }
     )
+
+    LaunchedEffect(currentUserId, currentUserEmail, currentEmailVerified) {
+        accountVm.updateSignedInIdentity(currentUserEmail, currentEmailVerified)
+    }
 
     val aiVm: AiAssistantViewModel = viewModel(
         key = "ai_$currentUserId",
@@ -408,12 +422,23 @@ private fun EclipseHomeShell(
     val pendingRoutineConfirmation by smartHomeVm.pendingRoutineConfirmation.collectAsStateWithLifecycle()
 
     val walletState by accountVm.walletState.collectAsStateWithLifecycle()
+    val resolvedUserEmail by accountVm.resolvedUserEmail.collectAsStateWithLifecycle()
+    val effectiveUserEmail = resolvedUserEmail.ifBlank { currentUserEmail }
     val preferences by accountVm.preferences.collectAsStateWithLifecycle()
     val aiThreads by accountVm.aiThreads.collectAsStateWithLifecycle()
     val activityLogs by accountVm.activityLogs.collectAsStateWithLifecycle()
     val linkedEcosystems by accountVm.linkedEcosystems.collectAsStateWithLifecycle()
     val accountFeedback by accountVm.feedbackMessage.collectAsStateWithLifecycle()
     val isGeneratingLogo by accountVm.isGeneratingLogo.collectAsStateWithLifecycle()
+    val logoErrorMessage by accountVm.logoErrorMessage.collectAsStateWithLifecycle()
+    val isGeneratingAiSvg by accountVm.isGeneratingAiSvg.collectAsStateWithLifecycle()
+    val aiSvgProgressText by accountVm.aiSvgProgressText.collectAsStateWithLifecycle()
+    val generatedAiSvgLogo by accountVm.generatedAiSvgLogo.collectAsStateWithLifecycle()
+    val insufficientCoinsPopupVisible by accountVm.insufficientCoinsPopupVisible.collectAsStateWithLifecycle()
+    val isSendingGift by accountVm.isSendingGift.collectAsStateWithLifecycle()
+    val giftDialogError by accountVm.giftDialogError.collectAsStateWithLifecycle()
+    val giftSentSuccessTick by accountVm.giftSentSuccessTick.collectAsStateWithLifecycle()
+    val activeReceivedGiftPopup by accountVm.activeReceivedGiftPopup.collectAsStateWithLifecycle()
     val cloudSyncState by accountVm.cloudSyncState.collectAsStateWithLifecycle()
     val isGeneratingCustomFunction by smartHomeVm.isGeneratingCustomFunction.collectAsStateWithLifecycle()
 
@@ -423,6 +448,16 @@ private fun EclipseHomeShell(
     val aiMessages by aiVm.messages.collectAsStateWithLifecycle()
     val liveMessages by aiVm.liveReplies.collectAsStateWithLifecycle()
     val aiInputState by aiVm.inputState.collectAsStateWithLifecycle()
+    val activeThreadId by aiVm.activeThreadIdFlow.collectAsStateWithLifecycle()
+
+    val experiencePrefs = remember(context) {
+        com.example.core.AppExperiencePrefsStore(context.applicationContext)
+    }
+    LaunchedEffect(currentUserId) {
+        experiencePrefs.loadForUser(currentUserId)
+    }
+    val pinnedThreadIds by experiencePrefs.pinnedThreadIds.collectAsStateWithLifecycle()
+    val chatNotebooks by experiencePrefs.notebooks.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showVirtualHouseMap by remember { mutableStateOf(false) }
@@ -430,11 +465,36 @@ private fun EclipseHomeShell(
     var showCreateRoutineBuilder by remember { mutableStateOf(false) }
     var editingSmartRoutine by remember { mutableStateOf<SmartRoutine?>(null) }
     var showSosSheet by remember { mutableStateOf(false) }
+    var showGiftDialog by remember { mutableStateOf(false) }
+    var showRecentChatsDrawer by remember { mutableStateOf(false) }
+    var showWhatsNewDialog by remember {
+        mutableStateOf(experiencePrefs.shouldShowWhatsNew(BuildConfig.VERSION_CODE))
+    }
+    var showTutorialDialog by remember {
+        mutableStateOf(
+            !experiencePrefs.shouldShowWhatsNew(BuildConfig.VERSION_CODE) &&
+                experiencePrefs.shouldShowTutorialOnFirstLaunch()
+        )
+    }
+    var versionInfo by remember { mutableStateOf(com.example.core.AppVersionInfo()) }
+    var isPublishingVersion by remember { mutableStateOf(false) }
+    var dismissedOutdatedVersionCode by remember { mutableStateOf<Int?>(null) }
     var addDeviceFromSensors by remember { mutableStateOf<Boolean?>(null) }
     var activeToolsDeviceId by remember { mutableStateOf<String?>(null) }
     var fallbackEmailInvite by remember { mutableStateOf<AdminInvitation?>(null) }
     var activeStudioSection by remember { mutableStateOf<StudioSheetSection?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(currentUserId, isDeviceOnlyMode) {
+        versionInfo = versionInfo.copy(status = com.example.core.AppVersionStatus.CHECKING)
+        versionInfo = cloudRepository.checkLatestVersion(isSignedIn = !isDeviceOnlyMode)
+    }
+
+    LaunchedEffect(giftSentSuccessTick) {
+        if (giftSentSuccessTick > 0) {
+            showGiftDialog = false
+        }
+    }
 
     val smartThingsInstalled = remember(linkedEcosystems) {
         TrustedAppChecker.isInstalled(context, TrustedEcosystem.SMARTTHINGS)
@@ -893,6 +953,30 @@ private fun EclipseHomeShell(
                                                 sensors = sensors,
                                                 devices = devices,
                                                 readOnlyOffline = readOnlyOffline,
+                                                isFullPremium = walletState.isFullPremium,
+                                                onGenerateFullRoutine = { prompt ->
+                                                    aiVm.generateFullRoutine(
+                                                        prompt = prompt,
+                                                        devices = devices,
+                                                        existingRoutines = smartRoutines,
+                                                        isFullPremium = walletState.isFullPremium
+                                                    )
+                                                },
+                                                onGenerateAiConditions = { prompt ->
+                                                    aiVm.generateRoutineConditions(
+                                                        prompt = prompt,
+                                                        devices = devices,
+                                                        isFullPremium = walletState.isFullPremium
+                                                    )
+                                                },
+                                                onGenerateAiActions = { prompt ->
+                                                    aiVm.generateRoutineActions(
+                                                        prompt = prompt,
+                                                        devices = devices,
+                                                        existingRoutines = smartRoutines,
+                                                        isFullPremium = walletState.isFullPremium
+                                                    )
+                                                },
                                                 onRunRoutine = smartHomeVm::runRoutine,
                                                 onCreateRoutine = { name, subtitle, actionsSummary, specs ->
                                                     smartHomeVm.createRoutine(name, subtitle, actionsSummary, specs, walletState)
@@ -953,6 +1037,12 @@ private fun EclipseHomeShell(
                                                     }
                                                 },
                                                 onAttachBitmap = aiVm::attachCameraBitmap,
+                                                onAttachAudioFile = { file, name ->
+                                                    aiVm.attachAudioFile(file, name)
+                                                },
+                                                onAttachEditedBitmap = { bmp, label ->
+                                                    aiVm.attachEditedBitmap(bmp, label)
+                                                },
                                                 onRemoveAttachment = aiVm::removeAttachment,
                                                 onNewChat = aiVm::startNewChat,
                                                 onSendPrompt = { prompt ->
@@ -1002,13 +1092,16 @@ private fun EclipseHomeShell(
                                                 onOpenStudioSection = { section ->
                                                     activeStudioSection = section
                                                 },
+                                                onOpenRecentChatsDrawer = {
+                                                    showRecentChatsDrawer = true
+                                                },
                                                 onOpenSettings = { currentTab = AppTab.MENU },
                                                 onOpenVideoEditor = { app -> aiVm.openVideoEditor(app) },
                                                 extraBottomPadding = floatingBarClearance
                                             )
 
                                             AppTab.MENU -> MenuHubScreen(
-                                                currentUserEmail = currentUserEmail,
+                                                currentUserEmail = effectiveUserEmail,
                                                 isGuestMode = isDeviceOnlyMode,
                                                 walletState = walletState,
                                                 preferences = preferences,
@@ -1031,6 +1124,14 @@ private fun EclipseHomeShell(
                                                 onImportCustomLogoUri = accountVm::importCustomLogoFromUri,
                                                 onGenerateCustomLogoPrompt = accountVm::generateCustomLogoWithUranium,
                                                 onClearCustomLogo = accountVm::clearCustomLogoBadge,
+                                                logoErrorMessage = logoErrorMessage,
+                                                onDismissLogoError = accountVm::clearLogoErrorMessage,
+                                                onApplyVectorEmblem = accountVm::createAndApplyVectorEmblem,
+                                                isGeneratingAiSvg = isGeneratingAiSvg,
+                                                aiSvgProgressText = aiSvgProgressText,
+                                                generatedAiSvgLogo = generatedAiSvgLogo,
+                                                onGenerateAiSvgLogo = accountVm::generateAiSvgLogo,
+                                                onApplyGeneratedAiSvgLogo = accountVm::applyGeneratedAiSvgLogo,
                                                 onToggleEcosystem = { eco, link, label ->
                                                     accountVm.toggleTrustedEcosystem(eco, link, label, devices.size)
                                                 },
@@ -1048,6 +1149,44 @@ private fun EclipseHomeShell(
                                                 onToggleAiSkill = accountVm::toggleAiSkill,
                                                 onEnableAllAiSkills = accountVm::enableAllAiSkills,
                                                 onOpenStudioSection = { sec -> activeStudioSection = sec },
+                                                onOpenGiftDialog = {
+                                                    if (isDeviceOnlyMode) {
+                                                        onExitGuest()
+                                                    } else {
+                                                        accountVm.clearGiftDialogError()
+                                                        showGiftDialog = true
+                                                    }
+                                                },
+                                                versionInfo = versionInfo,
+                                                isPublishingVersion = isPublishingVersion,
+                                                onCheckVersionNow = {
+                                                    scope.launch {
+                                                        versionInfo = versionInfo.copy(status = com.example.core.AppVersionStatus.CHECKING)
+                                                        val checked = cloudRepository.checkLatestVersion(isSignedIn = !isDeviceOnlyMode)
+                                                        versionInfo = checked
+                                                        val msg = when {
+                                                            checked.isOutdated -> "Update available: v${checked.latestVersionName} (you have v${checked.installedVersionName})"
+                                                            checked.errorMessage != null -> checked.errorMessage
+                                                            else -> "You're up to date on EclipseHome v${checked.installedVersionName}!"
+                                                        }
+                                                        snackbarHostState.showSnackbar(msg)
+                                                    }
+                                                },
+                                                onPublishCurrentVersion = {
+                                                    scope.launch {
+                                                        isPublishingVersion = true
+                                                        val res = cloudRepository.publishCurrentVersion()
+                                                        isPublishingVersion = false
+                                                        res.onSuccess { published ->
+                                                            versionInfo = published
+                                                            snackbarHostState.showSnackbar("Published v${published.latestVersionName} as the latest cloud release.")
+                                                        }.onFailure { err ->
+                                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to publish version.")
+                                                        }
+                                                    }
+                                                },
+                                                onReplayTutorial = { showTutorialDialog = true },
+                                                onShowWhatsNew = { showWhatsNewDialog = true },
                                                 onClearInviteError = smartHomeVm::clearAdminInviteEmailError,
                                                 onAddAdmin = { name, email, phone, role ->
                                                     smartHomeVm.addAdminContact(
@@ -1158,6 +1297,29 @@ private fun EclipseHomeShell(
                                 devices = devices,
                                 admins = admins,
                                 existingRoutines = smartRoutines,
+                                isFullPremium = walletState.isFullPremium,
+                                onGenerateAiDeviceActions = { prompt ->
+                                    aiVm.generateRoutineDeviceActions(
+                                        prompt = prompt,
+                                        devices = devices,
+                                        isFullPremium = walletState.isFullPremium
+                                    )
+                                },
+                                onGenerateAiConditions = { prompt ->
+                                    aiVm.generateRoutineConditions(
+                                        prompt = prompt,
+                                        devices = devices,
+                                        isFullPremium = walletState.isFullPremium
+                                    )
+                                },
+                                onGenerateAiActions = { prompt ->
+                                    aiVm.generateRoutineActions(
+                                        prompt = prompt,
+                                        devices = devices,
+                                        existingRoutines = smartRoutines,
+                                        isFullPremium = walletState.isFullPremium
+                                    )
+                                },
                                 onCancel = {
                                     showCreateRoutineBuilder = false
                                     editingSmartRoutine = null
@@ -1170,18 +1332,95 @@ private fun EclipseHomeShell(
                             )
                         }
 
+                        if (showRecentChatsDrawer) {
+                            com.example.ui.screens.RecentChatsDrawerOverlay(
+                                threads = aiThreads,
+                                pinnedThreadIds = pinnedThreadIds,
+                                notebooks = chatNotebooks,
+                                activeThreadId = activeThreadId,
+                                isAiBusy = aiInputState is AiInputState.Thinking || aiInputState is AiInputState.Streaming,
+                                isFullPremium = walletState.isFullPremium,
+                                onClose = { showRecentChatsDrawer = false },
+                                onSelectThread = { thread ->
+                                    aiVm.loadSavedThread(thread)
+                                    currentTab = AppTab.AI
+                                },
+                                onNewChat = {
+                                    aiVm.startNewChat()
+                                    currentTab = AppTab.AI
+                                },
+                                onOpenSettings = { currentTab = AppTab.MENU },
+                                onOpenUpgradePlan = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                onOpenLibrary = { activeStudioSection = StudioSheetSection.HISTORY },
+                                onOpenImagesPortal = {
+                                    val portal = com.example.data.model.EclipseAiModel.PORTAL_3_9
+                                    if (walletState.canAccessModel(portal)) {
+                                        aiVm.selectModel(portal)
+                                        accountVm.saveSelectedAiModel(portal)
+                                        currentTab = AppTab.AI
+                                    } else {
+                                        activeStudioSection = StudioSheetSection.PLANS_COINS
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Eclipse AI 3.9 Portal requires Premium-Lite or Full Premium.")
+                                        }
+                                    }
+                                },
+                                onOpenScheduledRoutines = { currentTab = AppTab.ROUTINES },
+                                onOpenCustomize = { activeStudioSection = StudioSheetSection.APPEARANCE },
+                                onOpenAudioVideoWave = {
+                                    val wave = com.example.data.model.EclipseAiModel.WAVE_3_7
+                                    if (walletState.canAccessModel(wave)) {
+                                        aiVm.selectModel(wave)
+                                        accountVm.saveSelectedAiModel(wave)
+                                        currentTab = AppTab.AI
+                                    } else {
+                                        activeStudioSection = StudioSheetSection.PLANS_COINS
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Eclipse AI 3.7 Wave requires Premium-Lite or Full Premium.")
+                                        }
+                                    }
+                                },
+                                onCreateNotebook = { name ->
+                                    val created = experiencePrefs.createNotebook(name)
+                                    if (created != null) {
+                                        scope.launch { snackbarHostState.showSnackbar("Created notebook \"${created.name}\"") }
+                                    }
+                                },
+                                onDeleteNotebook = { nbId ->
+                                    experiencePrefs.deleteNotebook(nbId)
+                                },
+                                onToggleThreadInNotebook = { nbId, threadId ->
+                                    experiencePrefs.toggleThreadInNotebook(nbId, threadId)
+                                },
+                                onTogglePinThread = { threadId ->
+                                    val pinned = experiencePrefs.togglePinThread(threadId)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(if (pinned) "Chat pinned to top" else "Chat unpinned")
+                                    }
+                                },
+                                onRenameThread = { threadId, newTitle ->
+                                    accountVm.renameAiThread(threadId, newTitle)
+                                },
+                                onDeleteThread = { threadId ->
+                                    experiencePrefs.removeThreadMetadata(threadId)
+                                    accountVm.deleteAiThread(threadId)
+                                    aiVm.onThreadDeleted(threadId)
+                                }
+                            )
+                        }
+
                         SnackbarHost(
                             hostState = snackbarHostState,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(
-                                    bottom = if (useRail || isImeVisible || showVirtualHouseMap || showLostDeviceFinder || showCreateRoutineBuilder) 16.dp else floatingBarClearance + 4.dp,
+                                    bottom = if (useRail || isImeVisible || showVirtualHouseMap || showLostDeviceFinder || showCreateRoutineBuilder || showRecentChatsDrawer) 16.dp else floatingBarClearance + 4.dp,
                                     start = 16.dp,
                                     end = 16.dp
                                 )
                         )
 
-                        if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder) {
+                        if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder && !showRecentChatsDrawer) {
                             FloatingLiquidGlassNavBar(
                                 items = floatingNavItems,
                                 selectedIndex = AppTab.entries.indexOf(currentTab),
@@ -1320,7 +1559,7 @@ private fun EclipseHomeShell(
         if (studioSection != null) {
             PlansAndRewardsSheet(
                 initialSection = studioSection,
-                currentUserEmail = currentUserEmail,
+                currentUserEmail = effectiveUserEmail,
                 walletState = walletState,
                 preferences = preferences,
                 aiThreads = aiThreads,
@@ -1336,12 +1575,30 @@ private fun EclipseHomeShell(
                 onImportCustomLogoUri = accountVm::importCustomLogoFromUri,
                 onGenerateCustomLogoPrompt = accountVm::generateCustomLogoWithUranium,
                 onClearCustomLogo = accountVm::clearCustomLogoBadge,
+                logoErrorMessage = logoErrorMessage,
+                onDismissLogoError = accountVm::clearLogoErrorMessage,
+                onApplyVectorEmblem = accountVm::createAndApplyVectorEmblem,
+                isGeneratingAiSvg = isGeneratingAiSvg,
+                aiSvgProgressText = aiSvgProgressText,
+                generatedAiSvgLogo = generatedAiSvgLogo,
+                onGenerateAiSvgLogo = accountVm::generateAiSvgLogo,
+                onApplyGeneratedAiSvgLogo = accountVm::applyGeneratedAiSvgLogo,
                 onToggleEcosystem = { eco, link, label ->
                     accountVm.toggleTrustedEcosystem(eco, link, label, devices.size)
                 },
                 onLoadAiThread = { thread ->
                     aiVm.loadSavedThread(thread)
                     currentTab = AppTab.AI
+                },
+                onStartSevenDayTrial = accountVm::startSevenDayTrial,
+                onOpenGiftDialog = {
+                    if (isDeviceOnlyMode) {
+                        activeStudioSection = null
+                        onExitGuest()
+                    } else {
+                        accountVm.clearGiftDialogError()
+                        showGiftDialog = true
+                    }
                 },
                 onRequireGoogleSignIn = {
                     activeStudioSection = null
@@ -1380,6 +1637,128 @@ private fun EclipseHomeShell(
                     scope.launch {
                         snackbarHostState.showSnackbar("Invitation link copied")
                     }
+                }
+            )
+        }
+
+        if (showWhatsNewDialog) {
+            com.example.ui.screens.WhatsNewDialog(
+                versionName = BuildConfig.VERSION_NAME,
+                onStartTutorial = {
+                    experiencePrefs.markWhatsNewSeen(BuildConfig.VERSION_CODE)
+                    showWhatsNewDialog = false
+                    showTutorialDialog = true
+                },
+                onDismiss = {
+                    experiencePrefs.markWhatsNewSeen(BuildConfig.VERSION_CODE)
+                    showWhatsNewDialog = false
+                    if (experiencePrefs.shouldShowTutorialOnFirstLaunch()) {
+                        showTutorialDialog = true
+                    }
+                }
+            )
+        }
+
+        if (showTutorialDialog && !showWhatsNewDialog) {
+            com.example.ui.screens.FullAppTutorialDialog(
+                onFinish = {
+                    experiencePrefs.markTutorialCompleted()
+                    showTutorialDialog = false
+                },
+                onSkip = {
+                    experiencePrefs.markTutorialCompleted()
+                    showTutorialDialog = false
+                }
+            )
+        }
+
+        if (!isDeviceOnlyMode && walletState.shouldShowInitialTrialPrompt && activeStudioSection == null && !showGiftDialog && !showWhatsNewDialog && !showTutorialDialog && activeReceivedGiftPopup == null) {
+            TrialStartPromptDialog(
+                onStartTrial = accountVm::startSevenDayTrial,
+                onLater = accountVm::dismissTrialPrompt
+            )
+        }
+
+        if (!isDeviceOnlyMode && walletState.shouldShowTrialExpiredPopup && !showWhatsNewDialog && !showTutorialDialog && activeReceivedGiftPopup == null) {
+            TrialExpiredDialog(
+                onOk = accountVm::markTrialExpiredPopupShown,
+                onUpgradeNow = {
+                    accountVm.markTrialExpiredPopupShown()
+                    activeStudioSection = StudioSheetSection.PLANS_COINS
+                }
+            )
+        }
+
+        if (!isDeviceOnlyMode && showGiftDialog) {
+            GiftSubscriptionDialog(
+                senderEmail = effectiveUserEmail,
+                currentCoins = walletState.coins,
+                senderTier = walletState.tier,
+                hasFreeGiftingPass = walletState.hasActiveFreeGiftingPass,
+                senderDisplayName = currentUserName,
+                isFullPremium = walletState.isFullPremium,
+                isSending = isSendingGift,
+                errorMessage = giftDialogError,
+                onClearError = accountVm::clearGiftDialogError,
+                onCalculateGiftQuote = { text, giftType ->
+                    accountVm.calculateGiftDurationQuote(text, giftType)
+                },
+                onSendGift = { email, giftType, duration, quote, hideSenderName ->
+                    accountVm.sendTierGift(
+                        recipientEmail = email,
+                        giftType = giftType,
+                        duration = duration,
+                        quote = quote,
+                        hideSenderName = hideSenderName,
+                        senderDisplayName = currentUserName
+                    )
+                },
+                onDismiss = {
+                    accountVm.clearGiftDialogError()
+                    showGiftDialog = false
+                }
+            )
+        }
+
+        activeReceivedGiftPopup?.let { giftPopup ->
+            GiftReceivedPopupDialog(
+                notification = giftPopup,
+                onDismiss = accountVm::dismissCurrentReceivedGiftPopup,
+                onOpenGiftDialog = if (!isDeviceOnlyMode && giftPopup.giftType == com.example.data.model.GiftType.FREE_GIFTING) {
+                    {
+                        accountVm.dismissCurrentReceivedGiftPopup()
+                        showGiftDialog = true
+                    }
+                } else null
+            )
+        }
+
+        if (insufficientCoinsPopupVisible) {
+            InsufficientCoinsDialog(
+                onOk = accountVm::dismissInsufficientCoinsPopup
+            )
+        }
+
+        if (
+            versionInfo.isOutdated &&
+            dismissedOutdatedVersionCode != versionInfo.latestVersionCode &&
+            activeStudioSection == null &&
+            !showGiftDialog &&
+            !showWhatsNewDialog &&
+            !showTutorialDialog &&
+            !insufficientCoinsPopupVisible &&
+            activeReceivedGiftPopup == null &&
+            !walletState.shouldShowInitialTrialPrompt &&
+            !walletState.shouldShowTrialExpiredPopup
+        ) {
+            com.example.ui.screens.OutdatedVersionDialog(
+                versionInfo = versionInfo,
+                onViewDetails = {
+                    dismissedOutdatedVersionCode = versionInfo.latestVersionCode
+                    currentTab = AppTab.MENU
+                },
+                onDismiss = {
+                    dismissedOutdatedVersionCode = versionInfo.latestVersionCode
                 }
             )
         }

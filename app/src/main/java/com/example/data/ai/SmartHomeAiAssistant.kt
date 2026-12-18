@@ -16,6 +16,7 @@ import com.example.data.model.EclipsePlanLimits
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
 import com.example.data.model.Household
+import com.example.data.model.RoutineAction
 import com.example.data.model.RuleOperator
 import com.example.data.model.SmartDevice
 import com.example.data.remote.SmartHomeRepository
@@ -64,7 +65,10 @@ data class AiReplyResult(
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
-    val videoBlueprint: com.example.data.model.VideoEditorBlueprint? = null,
+    val svgMarkup: String? = null,
+    val svgFilePath: String? = null,
+    val svgTitle: String? = null,
+    val svgRationale: String? = null,
     val canvasArtifact: CanvasArtifact? = null,
     val guidedLesson: GuidedLearningLesson? = null,
     val deepSearchQuery: String? = null,
@@ -79,6 +83,24 @@ private data class SynthesizedFunctionSpec(
     val targetPowerOn: Boolean = true,
     val targetNumericValue: Long? = null,
     val modeOrInput: String = ""
+)
+
+@Serializable
+private data class SynthesizedRoutineActionItem(
+    val deviceId: String = "",
+    val powerOn: Boolean = true,
+    val numericValue: Long? = null,
+    val modeOrPreset: String = ""
+)
+
+@Serializable
+private data class SynthesizedRoutineActionList(
+    val actions: List<SynthesizedRoutineActionItem> = emptyList()
+)
+
+data class RoutineAiActionsResult(
+    val modelLabel: String,
+    val actions: List<RoutineAction.ControlDevice>
 )
 
 class SmartHomeAiAssistant(
@@ -236,7 +258,7 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.LIGHT_3_5 -> """
-                    You are Eclipse AI 3.5 Light (Premium-Lite), the dedicated Video Maker Assistant inside EclipseHome (powered by gemini-4-argon).
+                    You are Eclipse AI 3.5 Light (Premium-Lite), the dedicated Video Maker Assistant inside EclipseHome (powered by gemini-4-hydrogen).
                     Your mission: help users plan, direct, script, and edit high-impact, viral short-form and long-form videos specifically designed for mobile editors like CapCut (com.lemon.lvoverseas) and InShot (com.camerasideas.instashot), as well as Instagram Reels, TikTok, and YouTube Shorts.
                     When users ask for a video, reel, TikTok, product ad, tutorial, or vlog:
                     - Provide a catchy hook script (first 3 seconds) to stop scrolling.
@@ -244,6 +266,24 @@ class SmartHomeAiAssistant(
                     - Specify recommended aspect ratio (9:16 for Reels/Shorts/TikTok, 16:9 for YouTube), target fps (60fps), and export resolution (1080p).
                     - Provide practical CapCut & InShot editing instructions (how to add keyframes, auto-captions, velocity curve, beat marks, and transition effects).
                     Be creative, cinematic, practical, and punchy.$disabledNotice
+                """.trimIndent()
+
+                EclipseAiModel.WAVE_3_7 -> """
+                    You are Eclipse AI 3.7 Wave (Premium-Lite), powered by Gemini 4 Helium inside EclipseHome.
+                    Your specialty is audio and music creation and editing:
+                    - Composing original music tracks, chord progressions, drum grooves, BPM/key maps, lyrics, and melodies.
+                    - Editing, cleaning, remixing, and mastering audio (noise reduction, de-essing, EQ frequencies, compression ratio/threshold/attack/release, stereo imaging, reverb/delay sends, fade curves, and loudness LUFS targets).
+                    - Reviewing attached audio clips or voice memos and giving actionable step-by-step editing presets for mobile/desktop editors.
+                    Be musical, exact with numbers (Hz, dB, ms, BPM, key), and creative.$disabledNotice
+                """.trimIndent()
+
+                EclipseAiModel.PORTAL_3_9 -> """
+                    You are Eclipse AI 3.9 Portal (Premium-Lite), powered by Gemini 4 Helium inside EclipseHome.
+                    Your specialty is image creation, photography coaching, and photo editing:
+                    - Coaching users to take perfect pictures (framing, rule of thirds, lighting direction, shutter speed, ISO, exposure compensation, portrait angle, focus, and lens tips).
+                    - Editing attached or captured photos with concrete adjustments (exposure, contrast, highlights, shadows, saturation, warmth, tint, sharpness, vignette, and color grading presets).
+                    - Crafting rich visual concepts, SVG vector designs, and photorealistic image prompts.
+                    When an image is attached, analyze its actual lighting, framing, subject sharpness, and color balance first.$disabledNotice
                 """.trimIndent()
             }
         )
@@ -405,7 +445,7 @@ class SmartHomeAiAssistant(
                 }
             }
             val primary = Firebase.ai.generativeModel(
-                modelName = "gemini-4-argon",
+                modelName = "gemini-4-hydrogen",
                 generationConfig = blueprintConfig
             )
             val blueprintPrompt = "Create a structured video editor blueprint for mobile video editing in CapCut or InShot: $prompt"
@@ -416,32 +456,20 @@ class SmartHomeAiAssistant(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                try {
-                    val secondary = Firebase.ai.generativeModel(
-                        modelName = "gemini-4-hydrogen",
-                        generationConfig = blueprintConfig
-                    )
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        secondary.generateContent(blueprintPrompt).text.orEmpty().trim()
+                val liteConfig = generationConfig {
+                    responseMimeType = "application/json"
+                    responseSchema = blueprintSchema
+                    maxOutputTokens = 4096
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = ThinkingLevel.MINIMAL
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    val liteConfig = generationConfig {
-                        responseMimeType = "application/json"
-                        responseSchema = blueprintSchema
-                        maxOutputTokens = 4096
-                        thinkingConfig = thinkingConfig {
-                            thinkingLevel = ThinkingLevel.MINIMAL
-                        }
-                    }
-                    val liteFallback = Firebase.ai.generativeModel(
-                        modelName = "gemini-3.5-flash-lite",
-                        generationConfig = liteConfig
-                    )
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        liteFallback.generateContent(blueprintPrompt).text.orEmpty().trim()
-                    }
+                }
+                val liteFallback = Firebase.ai.generativeModel(
+                    modelName = "gemini-3.5-flash-lite",
+                    generationConfig = liteConfig
+                )
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    liteFallback.generateContent(blueprintPrompt).text.orEmpty().trim()
                 }
             }
             jsonParser.decodeFromString<com.example.data.model.VideoEditorBlueprint>(extractJsonObject(jsonText))
@@ -523,6 +551,120 @@ class SmartHomeAiAssistant(
         }
     }
 
+    suspend fun synthesizeRoutineDeviceActions(
+        goalPrompt: String,
+        devices: List<SmartDevice>,
+        isFullPremium: Boolean
+    ): Result<RoutineAiActionsResult> = withContext(Dispatchers.IO) {
+        val modelLabel = if (isFullPremium) "Eclipse AI 5 Uranium" else "Eclipse AI 4 Radium"
+        val cleanPrompt = goalPrompt.trim()
+        if (cleanPrompt.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a prompt describing what your devices should do."))
+        }
+        if (devices.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("No linked smart devices available."))
+        }
+        try {
+            val deviceCatalog = devices.joinToString(separator = "\n") { d ->
+                "- id=\"${d.id}\" name=\"${d.name}\" type=${d.deviceType} room=\"${d.room}\" currentPower=${d.powerOn} currentValue=${d.numericValue} unit=\"${d.unit}\""
+            }
+            val itemSchema = Schema.obj(
+                properties = mapOf(
+                    "deviceId" to Schema.string("Exact id of a device from the list."),
+                    "powerOn" to Schema.boolean("Whether to turn the device ON (true) or OFF (false)."),
+                    "numericValue" to Schema.integer("Optional numeric level: 16-30 for AC/Thermostat, 5-100 for Lights/TV/Speaker/Fan."),
+                    "modeOrPreset" to Schema.string("Optional short mode or preset name (max 24 chars).")
+                ),
+                optionalProperties = listOf("numericValue", "modeOrPreset")
+            )
+            val rootSchema = Schema.obj(
+                properties = mapOf(
+                    "actions" to Schema.array(
+                        items = itemSchema,
+                        description = "List of device-control actions to run in the routine."
+                    )
+                )
+            )
+            val maxActionsHint = if (isFullPremium) "Up to 10 nuanced multi-room actions." else "Up to 6 clear device actions."
+            val prompt = """
+                You are $modelLabel generating smart home routine device-control actions ("Then -> Control devices").
+                Only use exact deviceId values from the catalog below. $maxActionsHint
+                Available devices:
+                $deviceCatalog
+                
+                User request: $cleanPrompt
+            """.trimIndent()
+
+            val primaryConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = rootSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+
+            val respText = try {
+                withTimeout(25_000L) {
+                    Firebase.ai.generativeModel(
+                        modelName = "gemini-4-hydrogen",
+                        generationConfig = primaryConfig
+                    ).generateContent(prompt).text.orEmpty().trim()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                withTimeout(25_000L) {
+                    val fallbackConfig = generationConfig {
+                        responseMimeType = "application/json"
+                        responseSchema = rootSchema
+                        maxOutputTokens = 4096
+                        thinkingConfig = thinkingConfig {
+                            thinkingLevel = ThinkingLevel.MINIMAL
+                        }
+                    }
+                    Firebase.ai.generativeModel(
+                        modelName = "gemini-3.5-flash-lite",
+                        generationConfig = fallbackConfig
+                    ).generateContent(prompt).text.orEmpty().trim()
+                }
+            }
+
+            val parsed = jsonParser.decodeFromString<SynthesizedRoutineActionList>(extractJsonObject(respText))
+            val byId = devices.associateBy { it.id }
+            val mapped = parsed.actions.mapNotNull { item ->
+                val dev = byId[item.deviceId.trim()] ?: return@mapNotNull null
+                val clampedValue = if (!item.powerOn) {
+                    0L
+                } else when (dev.parsedType) {
+                    DeviceType.AIR_CONDITIONER, DeviceType.THERMOSTAT ->
+                        (item.numericValue ?: dev.numericValue).coerceIn(16L, 30L)
+                    DeviceType.LIGHT, DeviceType.SPEAKER, DeviceType.TV, DeviceType.FAN_PURIFIER ->
+                        (item.numericValue ?: dev.numericValue.coerceAtLeast(5L)).coerceIn(5L, 100L)
+                    else -> item.numericValue?.coerceIn(0L, 100L)
+                }
+                RoutineAction.ControlDevice(
+                    deviceId = dev.id,
+                    deviceName = dev.name,
+                    powerOn = item.powerOn,
+                    numericValue = clampedValue,
+                    modeOrPreset = item.modeOrPreset.trim().take(24)
+                )
+            }.distinctBy { "${it.deviceId}_${it.powerOn}_${it.numericValue}_${it.modeOrPreset}" }
+
+            if (mapped.isEmpty()) {
+                Result.failure(IllegalStateException("$modelLabel could not match any devices to that prompt. Try naming a room or device."))
+            } else {
+                Result.success(RoutineAiActionsResult(modelLabel = modelLabel, actions = mapped))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to synthesize routine device actions", e)
+            Result.failure(e)
+        }
+    }
+
     suspend fun sendUserMessage(
         aiModel: EclipseAiModel,
         userMessage: String,
@@ -549,17 +691,132 @@ class SmartHomeAiAssistant(
 
         val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM) disabledSkills else emptySet()
 
+        // Specialized Wave 3.7 Audio & Music Studio workflows (Premium-Lite & Full Premium)
+        if (aiModel == EclipseAiModel.WAVE_3_7 && AiSkill.WAVE_AUDIO_STUDIO.id !in disabledSkills) {
+            val lower = userMessage.lowercase()
+            val wantsWavSynth = listOf(
+                "compose", "generate track", "make a song", "create music", "create a beat",
+                "synthesize", "wav", "make music", "generate music", "lo-fi", "lofi",
+                "synthwave", "beat", "melody", "chime", "ambient track", "soundtrack", "loop"
+            ).any { it in lower } && !listOf("eq ", "compress", "de-ess", "noise reduction", "fix my recording").any { it in lower }
+            if (wantsWavSynth) {
+                try {
+                    onStreamingText("Eclipse AI 3.7 Wave (Gemini 4 Helium) synthesizing playable WAV track…")
+                    val bundle = mediaEngine.generateMusicComposition(userMessage)
+                    return@withContext AiReplyResult(
+                        replyText = bundle.replyText,
+                        executedActions = listOf("Wave 3.7 • Synthesized WAV Track (Gemini 4 Helium)"),
+                        tokensUsed = letterTokens,
+                        audioFilePath = bundle.audioFilePath,
+                        audioTitle = bundle.audioTitle,
+                        audioMetadata = bundle.audioMetadata,
+                        audioLyricsOrScore = bundle.audioLyricsOrScore
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Wave WAV synth failed, continuing with text guidance: ${e.message}")
+                }
+            }
+        }
+
+        // Specialized Portal 3.9 Image & Camera Studio workflows (Premium-Lite & Full Premium)
+        if (aiModel == EclipseAiModel.PORTAL_3_9 && AiSkill.PORTAL_VISUAL_STUDIO.id !in disabledSkills) {
+            val refBmp = attachments.firstNotNullOfOrNull { file ->
+                file.imageBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            } ?: liveCameraBitmap ?: liveScreenBitmap
+            val lower = userMessage.lowercase()
+            val wantsCoachOrFeedback = refBmp != null && listOf(
+                "rate", "coach", "how to", "improve", "better photo", "critique", "tips",
+                "camera", "angle", "lighting", "framing", "perfect picture", "edit settings"
+            ).any { it in lower }
+            val wantsLogoOrSvg = listOf("svg", "vector", "logo", "icon", "badge", "emblem", "monogram", "crest").any { it in lower }
+            val wantsPhotoCreation = listOf(
+                "create photo", "create photos", "generate photo", "generate photos",
+                "make a photo", "take a photo", "photo of", "picture of", "photograph of",
+                "realistic photo", "dslr photo", "portrait of", "photos of"
+            ).any { it in lower }
+            val wantsImageGenOrEdit = !wantsCoachOrFeedback && (
+                wantsPhotoCreation || wantsLogoOrSvg || listOf(
+                    "create image", "generate image", "draw ", "make an image", "make a picture",
+                    "render ", "illustration", "poster", "artwork", "edit this photo", "edit image",
+                    "remove background", "turn this into", "nano banana"
+                ).any { it in lower }
+            )
+            if (wantsImageGenOrEdit) {
+                try {
+                    if (wantsPhotoCreation) {
+                        onStreamingText("Portal 3.9 creating photo with Gemini Nano Banana…")
+                        val bundle = mediaEngine.generateImageOrLogo(
+                            prompt = userMessage,
+                            referenceBitmap = refBmp,
+                            asAppLogo = false,
+                            isPhoto = true,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        val coachingAdvice = "\n\n**Portal 3.9 Camera Coaching:**\n" +
+                            "• Lighting: Utilize soft natural directional lighting or warm key light.\n" +
+                            "• Framing: Align subject along the upper-third intersection grid.\n" +
+                            "• Settings: Recommended shutter 1/125s, f/2.2 aperture, ISO 100 for maximum clarity."
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText + coachingAdvice,
+                            executedActions = listOf("Portal 3.9 • Photo Creation & Camera Coaching (Nano Banana)"),
+                            tokensUsed = letterTokens,
+                            generatedImage = bundle.generatedImage,
+                            generatedImageFilePath = bundle.generatedImageFilePath
+                        )
+                    } else if (wantsLogoOrSvg) {
+                        val bundle = mediaEngine.generateAiSvgLogo(
+                            prompt = userMessage,
+                            asAppLogo = true,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Portal 3.9 • Generated AI SVG (Gemini 4 Helium)"),
+                            tokensUsed = letterTokens,
+                            generatedImage = bundle.generatedImage,
+                            generatedImageFilePath = bundle.generatedImageFilePath
+                        )
+                    } else {
+                        onStreamingText("Portal 3.9 (Gemini 4 Helium) creating image via Nano Banana 2.1…")
+                        val bundle = mediaEngine.generateImageOrLogo(
+                            prompt = userMessage,
+                            referenceBitmap = refBmp,
+                            asAppLogo = false,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Portal 3.9 • Generated Image (Nano Banana)"),
+                            tokensUsed = letterTokens,
+                            generatedImage = bundle.generatedImage,
+                            generatedImageFilePath = bundle.generatedImageFilePath
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@withContext AiReplyResult(
+                        replyText = "Portal 3.9 encountered an issue:\n${e.localizedMessage ?: "Generation failed."}",
+                        executedActions = emptyList(),
+                        tokensUsed = 0
+                    )
+                }
+            }
+        }
+
         // Specialized Uranium Generative Workflows (available ONLY in Eclipse AI 5 Uranium)
         if (aiModel == EclipseAiModel.URANIUM && creationMode != null) {
             val requiredSkill = when (creationMode) {
-                UraniumCreationMode.IMAGE_OR_LOGO -> AiSkill.IMAGE_LOGO_GEN
-                UraniumCreationMode.MUSIC -> AiSkill.MUSIC_GEN
                 UraniumCreationMode.DEEP_RESEARCH -> AiSkill.DEEP_RESEARCH
+                UraniumCreationMode.AI_SVG -> AiSkill.AI_SVG_STUDIO
+                UraniumCreationMode.LYRIA_MUSIC -> AiSkill.LYRIA_MUSIC_STUDIO
                 UraniumCreationMode.AUTO_CHAT, UraniumCreationMode.GUIDED_LEARNING -> null
             }
             if (requiredSkill != null && requiredSkill.id in effectiveDisabled) {
                 return@withContext AiReplyResult(
-                    replyText = "${requiredSkill.label} is currently disabled in Uranium Skills. Re-enable it anytime to use this Uranium mode.",
+                    replyText = "${requiredSkill.label} is currently disabled in Uranium Skills. Re-enable it anytime in Uranium Settings to use this mode.",
                     executedActions = emptyList(),
                     tokensUsed = 0
                 )
@@ -567,43 +824,6 @@ class SmartHomeAiAssistant(
 
             try {
                 when (creationMode) {
-                    UraniumCreationMode.IMAGE_OR_LOGO -> {
-                        onStreamingText("Generating image with Nano Banana 2.1…")
-                        val refBmp = attachments.firstNotNullOfOrNull { file ->
-                            file.imageBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                        } ?: liveCameraBitmap ?: liveScreenBitmap
-                        val isLogoPrompt = userMessage.contains("logo", ignoreCase = true) ||
-                            userMessage.contains("icon", ignoreCase = true) ||
-                            userMessage.contains("badge", ignoreCase = true)
-                        val bundle = mediaEngine.generateImageOrLogo(
-                            prompt = userMessage,
-                            referenceBitmap = refBmp,
-                            asAppLogo = isLogoPrompt,
-                            onProgress = { status -> onStreamingText(status) }
-                        )
-                        return@withContext AiReplyResult(
-                            replyText = bundle.replyText,
-                            executedActions = listOf("Generated Nano Banana Image (Uranium)"),
-                            tokensUsed = letterTokens,
-                            generatedImage = bundle.generatedImage,
-                            generatedImageFilePath = bundle.generatedImageFilePath
-                        )
-                    }
-
-                    UraniumCreationMode.MUSIC -> {
-                        onStreamingText("Composing & synthesizing polyphonic WAV track…")
-                        val bundle = mediaEngine.generateMusicComposition(userMessage)
-                        return@withContext AiReplyResult(
-                            replyText = bundle.replyText,
-                            executedActions = listOf("Synthesized WAV Music Track (Uranium)"),
-                            tokensUsed = letterTokens,
-                            audioFilePath = bundle.audioFilePath,
-                            audioTitle = bundle.audioTitle,
-                            audioMetadata = bundle.audioMetadata,
-                            audioLyricsOrScore = bundle.audioLyricsOrScore
-                        )
-                    }
-
                     UraniumCreationMode.DEEP_RESEARCH -> {
                         val searchEngineName = DeviceSearchEngineHelper.resolveDefaultSearchEngineName(context)
                         onStreamingText("Querying $searchEngineName and fetching top live pages in background…")
@@ -646,6 +866,43 @@ class SmartHomeAiAssistant(
                             canvasArtifact = bundle.canvasArtifact
                         )
                     }
+
+                    UraniumCreationMode.AI_SVG -> {
+                        onStreamingText("Designing vector graphic SVG with Gemini 4 Hydrogen…")
+                        val bundle = mediaEngine.generateAiSvgLogo(
+                            prompt = userMessage,
+                            asAppLogo = false,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("AI SVG Studio • Generated Vector Graphic"),
+                            tokensUsed = letterTokens,
+                            generatedImage = bundle.generatedImage,
+                            generatedImageFilePath = bundle.generatedImageFilePath,
+                            svgMarkup = bundle.svgMarkup,
+                            svgFilePath = bundle.svgFilePath,
+                            svgTitle = bundle.svgTitle,
+                            svgRationale = bundle.svgRationale
+                        )
+                    }
+
+                    UraniumCreationMode.LYRIA_MUSIC -> {
+                        onStreamingText("Synthesizing 48kHz stereo track with Lyria Realtime…")
+                        val bundle = mediaEngine.generateLyriaRealtimeTrack(
+                            prompt = userMessage,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Lyria Realtime • Generated 48kHz Stereo Track"),
+                            tokensUsed = letterTokens,
+                            audioFilePath = bundle.audioFilePath,
+                            audioTitle = bundle.audioTitle,
+                            audioMetadata = bundle.audioMetadata,
+                            audioLyricsOrScore = bundle.audioLyricsOrScore
+                        )
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Uranium creation mode $creationMode timed out", e)
@@ -672,6 +929,55 @@ class SmartHomeAiAssistant(
                 throw IllegalStateException(
                     "${creationMode.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }} mode failed ($detail).",
                     e
+                )
+            }
+        }
+
+        // Direct conversational skill routing in Uranium (checking individual skill switches)
+        if (aiModel == EclipseAiModel.URANIUM && creationMode == null) {
+            val lower = userMessage.lowercase()
+            val wantsMusic = listOf("create music", "generate music", "compose music", "lyria track", "make a track", "generate a song", "compose a track").any { it in lower }
+            val wantsSvg = listOf("create svg", "generate svg", "ai svg", "vector graphic", "logo", "emblem", "illustration", "svg").any { it in lower }
+
+            if (wantsMusic) {
+                if (AiSkill.LYRIA_MUSIC_STUDIO.id in effectiveDisabled) {
+                    return@withContext AiReplyResult(
+                        replyText = "Lyria Music Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to compose 48kHz audio tracks.",
+                        executedActions = emptyList(),
+                        tokensUsed = 0
+                    )
+                }
+                onStreamingText("Synthesizing 48kHz stereo track with Lyria Realtime…")
+                val bundle = mediaEngine.generateLyriaRealtimeTrack(userMessage)
+                return@withContext AiReplyResult(
+                    replyText = bundle.replyText,
+                    executedActions = listOf("Lyria Realtime • Generated 48kHz Stereo Track"),
+                    tokensUsed = letterTokens,
+                    audioFilePath = bundle.audioFilePath,
+                    audioTitle = bundle.audioTitle,
+                    audioMetadata = bundle.audioMetadata,
+                    audioLyricsOrScore = bundle.audioLyricsOrScore
+                )
+            } else if (wantsSvg) {
+                if (AiSkill.AI_SVG_STUDIO.id in effectiveDisabled) {
+                    return@withContext AiReplyResult(
+                        replyText = "AI SVG Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to generate vector graphics.",
+                        executedActions = emptyList(),
+                        tokensUsed = 0
+                    )
+                }
+                onStreamingText("Designing vector graphic SVG with Gemini 4 Hydrogen…")
+                val bundle = mediaEngine.generateAiSvgLogo(userMessage)
+                return@withContext AiReplyResult(
+                    replyText = bundle.replyText,
+                    executedActions = listOf("AI SVG Studio • Generated Vector Graphic"),
+                    tokensUsed = letterTokens,
+                    generatedImage = bundle.generatedImage,
+                    generatedImageFilePath = bundle.generatedImageFilePath,
+                    svgMarkup = bundle.svgMarkup,
+                    svgFilePath = bundle.svgFilePath,
+                    svgTitle = bundle.svgTitle,
+                    svgRationale = bundle.svgRationale
                 )
             }
         }
@@ -784,16 +1090,10 @@ class SmartHomeAiAssistant(
                 }
             }
 
-            val videoBlueprint = if (aiModel == EclipseAiModel.LIGHT_3_5 && shouldSynthesizeVideoBlueprint(userMessage)) {
-                onStreamingText("Planning CapCut / InShot video blueprint…")
-                synthesizeVideoBlueprint(userMessage).getOrNull()
-            } else null
-
             AiReplyResult(
                 replyText = text,
                 executedActions = executedActions,
-                tokensUsed = letterTokens,
-                videoBlueprint = videoBlueprint
+                tokensUsed = letterTokens
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "${aiModel.displayName} timed out", e)

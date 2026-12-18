@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Cloud
@@ -39,7 +40,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,7 +64,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -318,6 +323,9 @@ fun RoutineCategoryRow(
 
 @Composable
 fun IfConditionMenuScreen(
+    isFullPremium: Boolean = false,
+    onGenerateAiConditions: (suspend (String) -> Result<List<RoutineCondition>>)? = null,
+    onAddGeneratedConditions: ((List<RoutineCondition>) -> Unit)? = null,
     onBack: () -> Unit,
     onSelectManual: () -> Unit,
     onSelectTime: () -> Unit,
@@ -332,6 +340,13 @@ fun IfConditionMenuScreen(
         title = stringResource(R.string.routines_section_if),
         onBack = onBack
     ) {
+        if (onGenerateAiConditions != null && onAddGeneratedConditions != null) {
+            RoutineAiConditionsCard(
+                isFullPremium = isFullPremium,
+                onGenerate = onGenerateAiConditions,
+                onAddSelected = onAddGeneratedConditions
+            )
+        }
         RoutineCardContainer {
             RoutineCategoryRow(
                 icon = Icons.Rounded.PlayArrow,
@@ -606,6 +621,9 @@ fun WeatherConditionEditorScreen(
 
 @Composable
 fun ThenActionMenuScreen(
+    isFullPremium: Boolean = false,
+    onGenerateAiActions: (suspend (String) -> Result<List<RoutineAction>>)? = null,
+    onAddGeneratedActions: ((List<RoutineAction>) -> Unit)? = null,
     onBack: () -> Unit,
     onSelectControlDevices: () -> Unit,
     onSelectDelay: () -> Unit,
@@ -618,6 +636,13 @@ fun ThenActionMenuScreen(
         title = stringResource(R.string.routines_section_then),
         onBack = onBack
     ) {
+        if (onGenerateAiActions != null && onAddGeneratedActions != null) {
+            RoutineAiActionsCard(
+                isFullPremium = isFullPremium,
+                onGenerate = onGenerateAiActions,
+                onAddSelected = onAddGeneratedActions
+            )
+        }
         RoutineCardContainer {
             RoutineCategoryRow(
                 icon = Icons.Rounded.Tune,
@@ -675,9 +700,20 @@ fun ThenActionMenuScreen(
 @Composable
 fun ControlDeviceActionEditorScreen(
     devices: List<SmartDevice>,
+    isFullPremium: Boolean = false,
+    onGenerateAiActions: (suspend (String) -> Result<List<RoutineAction.ControlDevice>>)? = null,
+    onConfirmMultiple: ((List<RoutineAction.ControlDevice>) -> Unit)? = null,
     onCancel: () -> Unit,
     onConfirm: (RoutineAction.ControlDevice) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val aiModelLabel = if (isFullPremium) "Eclipse AI 5 Uranium" else "Eclipse AI 4 Radium"
+    var aiPrompt by remember { mutableStateOf("") }
+    var aiLoading by remember { mutableStateOf(false) }
+    var aiError by remember { mutableStateOf<String?>(null) }
+    var aiGeneratedActions by remember { mutableStateOf<List<RoutineAction.ControlDevice>>(emptyList()) }
+    val selectedAiIds = remember { mutableStateListOf<String>() }
+
     var selectedDevice by remember { mutableStateOf(devices.firstOrNull()) }
     var powerOn by remember { mutableStateOf(true) }
     var level by remember(selectedDevice?.id) {
@@ -706,6 +742,192 @@ fun ControlDeviceActionEditorScreen(
             }
         }
     ) {
+        if (devices.isNotEmpty() && onGenerateAiActions != null) {
+            RoutineCardContainer {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = aiModelLabel,
+                                tint = EclipseTheme.palette.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "AI Action Generator",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = EclipseTheme.palette.inkPrimary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = EclipseTheme.palette.accent.copy(alpha = 0.16f),
+                            modifier = Modifier.testTag("routine_ai_model_badge")
+                        ) {
+                            Text(
+                                text = aiModelLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EclipseTheme.palette.accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isFullPremium) {
+                            "Premium uses Eclipse AI 5 Uranium for multi-room actions."
+                        } else {
+                            "Free & Lite use Eclipse AI 4 Radium. Upgrade to Premium for Uranium."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EclipseTheme.palette.inkSecondary
+                    )
+                    OutlinedTextField(
+                        value = aiPrompt,
+                        onValueChange = {
+                            aiPrompt = it
+                            aiError = null
+                        },
+                        placeholder = {
+                            Text("e.g. Dim living room lights to 25% and set AC to 22°C")
+                        },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("routine_ai_prompt_input")
+                    )
+                    Button(
+                        onClick = {
+                            if (aiPrompt.isBlank()) {
+                                aiError = "Enter a prompt first."
+                                return@Button
+                            }
+                            aiLoading = true
+                            aiError = null
+                            scope.launch {
+                                val res = onGenerateAiActions(aiPrompt.trim())
+                                aiLoading = false
+                                res.onSuccess { generated ->
+                                    aiGeneratedActions = generated
+                                    selectedAiIds.clear()
+                                    selectedAiIds.addAll(generated.map { it.id })
+                                }.onFailure { err ->
+                                    aiError = err.message ?: "Could not generate actions."
+                                }
+                            }
+                        },
+                        enabled = !aiLoading && aiPrompt.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("routine_ai_generate_btn")
+                    ) {
+                        if (aiLoading) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Generating with $aiModelLabel…")
+                        } else {
+                            Text("Generate Actions")
+                        }
+                    }
+                    if (!aiError.isNullOrBlank()) {
+                        Text(
+                            text = aiError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (aiGeneratedActions.isNotEmpty()) {
+                        HorizontalDivider(color = EclipseTheme.palette.hairline)
+                        Text(
+                            text = "Suggested Actions",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = EclipseTheme.palette.inkPrimary
+                        )
+                        aiGeneratedActions.forEach { act ->
+                            val isChecked = act.id in selectedAiIds
+                            val matchedDevice = devices.firstOrNull { it.id == act.deviceId }
+                            val unit = when (matchedDevice?.parsedType) {
+                                DeviceType.AIR_CONDITIONER, DeviceType.THERMOSTAT -> "°C"
+                                DeviceType.LIGHT, DeviceType.SPEAKER, DeviceType.TV, DeviceType.FAN_PURIFIER -> "%"
+                                else -> ""
+                            }
+                            val summary = buildString {
+                                append(if (act.powerOn) "ON" else "OFF")
+                                if (act.powerOn && act.numericValue != null && unit.isNotEmpty()) {
+                                    append(" • ${act.numericValue}$unit")
+                                }
+                                if (act.modeOrPreset.isNotBlank()) {
+                                    append(" • ${act.modeOrPreset}")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isChecked) selectedAiIds.remove(act.id) else selectedAiIds.add(act.id)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checked ->
+                                        if (checked && act.id !in selectedAiIds) selectedAiIds.add(act.id)
+                                        if (!checked) selectedAiIds.remove(act.id)
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = act.deviceName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = EclipseTheme.palette.inkPrimary
+                                    )
+                                    Text(
+                                        text = summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EclipseTheme.palette.inkSecondary
+                                    )
+                                }
+                            }
+                        }
+                        val chosen = aiGeneratedActions.filter { it.id in selectedAiIds }
+                        Button(
+                            onClick = {
+                                if (chosen.isNotEmpty()) {
+                                    if (onConfirmMultiple != null) {
+                                        onConfirmMultiple(chosen)
+                                    } else {
+                                        onConfirm(chosen.first())
+                                    }
+                                }
+                            },
+                            enabled = chosen.isNotEmpty(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("routine_ai_add_selected_btn")
+                        ) {
+                            Text("Add Selected Actions (${chosen.size})")
+                        }
+                    }
+                }
+            }
+        }
         if (devices.isEmpty()) {
             RoutineCardContainer {
                 Text(

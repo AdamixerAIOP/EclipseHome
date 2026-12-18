@@ -54,7 +54,10 @@ data class AiChatMessage(
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
-    val videoBlueprint: VideoEditorBlueprint? = null,
+    val svgMarkup: String? = null,
+    val svgFilePath: String? = null,
+    val svgTitle: String? = null,
+    val svgRationale: String? = null,
     val canvasArtifact: CanvasArtifact? = null,
     val guidedLesson: GuidedLearningLesson? = null,
     val deepSearchQuery: String? = null,
@@ -76,7 +79,10 @@ private data class SerializedAiMessage(
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
-    val videoBlueprint: VideoEditorBlueprint? = null,
+    val svgMarkup: String? = null,
+    val svgFilePath: String? = null,
+    val svgTitle: String? = null,
+    val svgRationale: String? = null,
     val canvasArtifact: CanvasArtifact? = null,
     val guidedLesson: GuidedLearningLesson? = null,
     val defaultSearchEngineName: String? = null,
@@ -122,6 +128,8 @@ class AiAssistantViewModel(
     val liveReplies: StateFlow<List<AiChatMessage>> = _liveReplies.asStateFlow()
 
     private var activeThreadId: String = loadInitialThreadId()
+    private val _activeThreadIdFlow = MutableStateFlow(activeThreadId)
+    val activeThreadIdFlow: StateFlow<String> = _activeThreadIdFlow.asStateFlow()
 
     init {
         if (isGuestSession && cacheDao != null) {
@@ -134,6 +142,54 @@ class AiAssistantViewModel(
             }
         }
     }
+
+    suspend fun generateRoutineDeviceActions(
+        prompt: String,
+        devices: List<com.example.data.model.SmartDevice>,
+        isFullPremium: Boolean
+    ): Result<List<com.example.data.model.RoutineAction.ControlDevice>> =
+        assistant.synthesizeRoutineDeviceActions(
+            goalPrompt = prompt,
+            devices = devices,
+            isFullPremium = isFullPremium
+        ).map { it.actions }
+
+    suspend fun generateRoutineConditions(
+        prompt: String,
+        devices: List<com.example.data.model.SmartDevice>,
+        isFullPremium: Boolean
+    ): Result<List<com.example.data.model.RoutineCondition>> =
+        com.example.data.ai.RoutineAndGiftAiEngine.synthesizeConditions(
+            goalPrompt = prompt,
+            devices = devices,
+            isFullPremium = isFullPremium
+        )
+
+    suspend fun generateRoutineActions(
+        prompt: String,
+        devices: List<com.example.data.model.SmartDevice>,
+        existingRoutines: List<com.example.data.model.SmartRoutine>,
+        isFullPremium: Boolean
+    ): Result<List<com.example.data.model.RoutineAction>> =
+        com.example.data.ai.RoutineAndGiftAiEngine.synthesizeActions(
+            goalPrompt = prompt,
+            devices = devices,
+            existingRoutines = existingRoutines,
+            isFullPremium = isFullPremium
+        )
+
+    suspend fun generateFullRoutine(
+        prompt: String,
+        devices: List<com.example.data.model.SmartDevice>,
+        existingRoutines: List<com.example.data.model.SmartRoutine>,
+        isFullPremium: Boolean
+    ): Result<com.example.data.model.SmartRoutine> =
+        com.example.data.ai.RoutineAndGiftAiEngine.synthesizeFullRoutine(
+            goalPrompt = prompt,
+            devices = devices,
+            existingRoutines = existingRoutines,
+            isFullPremium = isFullPremium
+        )
 
     private fun loadInitialThreadId(): String {
         if (isGuestSession) {
@@ -167,12 +223,20 @@ class AiAssistantViewModel(
         _attachments.value = emptyList()
         _inputState.value = AiInputState.Idle
         activeThreadId = newThreadId()
+        _activeThreadIdFlow.value = activeThreadId
         saveActiveThreadIdIfGuest(activeThreadId)
+    }
+
+    fun onThreadDeleted(threadId: String) {
+        if (activeThreadId == threadId) {
+            startNewChat()
+        }
     }
 
     fun loadSavedThread(entity: CachedAiThreadEntity) {
         assistant.resetSession()
         activeThreadId = entity.id
+        _activeThreadIdFlow.value = activeThreadId
         saveActiveThreadIdIfGuest(activeThreadId)
         val restoredModel = EclipseAiModel.fromId(entity.modelId)
         _selectedModel.value = if (walletStore.walletState.value.canAccessModel(restoredModel)) {
@@ -206,7 +270,10 @@ class AiAssistantViewModel(
                         audioTitle = item.audioTitle,
                         audioMetadata = item.audioMetadata,
                         audioLyricsOrScore = item.audioLyricsOrScore,
-                        videoBlueprint = item.videoBlueprint,
+                        svgMarkup = item.svgMarkup,
+                        svgFilePath = item.svgFilePath,
+                        svgTitle = item.svgTitle,
+                        svgRationale = item.svgRationale,
                         canvasArtifact = item.canvasArtifact,
                         guidedLesson = item.guidedLesson,
                         defaultSearchEngineName = item.defaultSearchEngineName,
@@ -271,6 +338,42 @@ class AiAssistantViewModel(
         }
     }
 
+    fun attachEditedBitmap(bitmap: Bitmap, label: String = "Portal Edited Photo.jpg") {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.Default) {
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                val bytes = out.toByteArray()
+                AttachedAiFile(
+                    id = UUID.randomUUID().toString(),
+                    displayName = label,
+                    mimeType = "image/jpeg",
+                    sizeBytes = bytes.size.toLong(),
+                    previewLabel = "Edited Photo • ${bytes.size / 1024}KB",
+                    imageBytes = bytes
+                )
+            }
+            _attachments.value = (_attachments.value + file).take(5)
+        }
+    }
+
+    fun attachAudioFile(audioFile: java.io.File, displayName: String = "Wave Recording.m4a", mimeType: String = "audio/mp4") {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                val bytes = runCatching { audioFile.readBytes() }.getOrNull() ?: return@withContext null
+                AttachedAiFile(
+                    id = UUID.randomUUID().toString(),
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    sizeBytes = bytes.size.toLong(),
+                    previewLabel = "Audio Clip • ${(bytes.size / 1024).coerceAtLeast(1)}KB",
+                    audioBytes = bytes.take(16 * 1024 * 1024).toByteArray()
+                )
+            } ?: return@launch
+            _attachments.value = (_attachments.value + file).take(5)
+        }
+    }
+
     fun removeAttachment(id: String) {
         _attachments.value = _attachments.value.filterNot { it.id == id }
     }
@@ -300,7 +403,7 @@ class AiAssistantViewModel(
                     "EclipseHome Premium-Lite (250 coins or 183-day streak) or Full Premium is needed to unlock ${model.displayName}."
                 }
             }
-            model == EclipseAiModel.LIGHT_3_5 && effRem != null && effRem <= 0L ->
+            model.isCreativeLiteModel && effRem != null && effRem <= 0L ->
                 "${model.displayName} stopped: Premium-Lite cap of 1,000,000 tokens reached. Upgrade to Full Premium for unlimited access."
             model.usesSharedFreePool && (freeTokensRemaining <= 0 || (effRem != null && effRem <= 0L)) ->
                 "${model.displayName} stopped: token limit reached (1 token = 1 letter). Resets hourly to $poolCap tokens, or upgrade to Premium."
@@ -405,7 +508,10 @@ class AiAssistantViewModel(
                     audioTitle = result.audioTitle,
                     audioMetadata = result.audioMetadata,
                     audioLyricsOrScore = result.audioLyricsOrScore,
-                    videoBlueprint = result.videoBlueprint,
+                    svgMarkup = result.svgMarkup,
+                    svgFilePath = result.svgFilePath,
+                    svgTitle = result.svgTitle,
+                    svgRationale = result.svgRationale,
                     canvasArtifact = result.canvasArtifact,
                     guidedLesson = result.guidedLesson,
                     deepSearchQuery = result.deepSearchQuery,
@@ -416,7 +522,7 @@ class AiAssistantViewModel(
                 _messages.value = updatedMessages
                 _inputState.value = AiInputState.Idle
 
-                val canSaveHistory = isGuestSession || wallet.hasPremiumLiteOrFull || effectivePremium
+                val canSaveHistory = true
                 if (canSaveHistory) {
                     val threadTitle = updatedMessages.firstOrNull { it.fromUser }?.text?.take(48) ?: model.displayName
                     val encoded = encodeMessages(updatedMessages)
@@ -581,7 +687,10 @@ class AiAssistantViewModel(
                 audioTitle = it.audioTitle,
                 audioMetadata = it.audioMetadata,
                 audioLyricsOrScore = it.audioLyricsOrScore?.take(1000),
-                videoBlueprint = it.videoBlueprint,
+                svgMarkup = it.svgMarkup,
+                svgFilePath = it.svgFilePath,
+                svgTitle = it.svgTitle,
+                svgRationale = it.svgRationale,
                 canvasArtifact = it.canvasArtifact,
                 guidedLesson = it.guidedLesson,
                 defaultSearchEngineName = it.defaultSearchEngineName,

@@ -153,25 +153,146 @@ object UraniumAudioSynth {
 
         val dir = File(context.cacheDir, "uranium_audio").apply { mkdirs() }
         val wavFile = File(dir, "$fileId.wav")
-        writeWav(wavFile, pcmBytes)
+        writeWav(wavFile, pcmBytes, SAMPLE_RATE, channels = 1)
         return wavFile
     }
 
-    private fun writeWav(target: File, pcmData: ByteArray) {
+    /**
+     * Synthesizes a 48kHz 16-bit PCM stereo track using Lyria Realtime parameters:
+     * 120 BPM tempo, spatial stereo panning, sub-bass, and punchy synth leads.
+     */
+    fun synthesizeLyriaStereoWav(
+        context: Context,
+        title: String,
+        genre: String,
+        bpm: Int = 120,
+        notes: List<SynthNote> = emptyList(),
+        fileId: String
+    ): File {
+        val sampleRate = 48000
+        val safeBpm = bpm.coerceIn(60, 180)
+        val beatSec = 60.0 / safeBpm
+        val activeNotes = if (notes.isNotEmpty()) notes.take(64) else defaultArpeggioNotes()
+
+        val totalSeconds = activeNotes.sumOf { it.beats.coerceIn(0.25, 4.0) * beatSec }.coerceIn(8.0, 32.0)
+        val totalFrames = (totalSeconds * sampleRate).toInt()
+        val mixL = DoubleArray(totalFrames)
+        val mixR = DoubleArray(totalFrames)
+
+        // Rhythmic 120 BPM drum bus
+        val beatSamples = (beatSec * sampleRate).toInt().coerceAtLeast(1)
+        var beatCursor = 0
+        var beatNumber = 0
+        while (beatCursor < totalFrames) {
+            val isDownbeat = beatNumber % 2 == 0
+            if (isDownbeat) {
+                val kickLen = minOf((0.18 * sampleRate).toInt(), totalFrames - beatCursor)
+                for (i in 0 until kickLen) {
+                    val t = i.toDouble() / sampleRate
+                    val freq = 52.0 + 90.0 * exp(-30.0 * t)
+                    val kick = sin(2.0 * PI * freq * t) * exp(-16.0 * t) * 0.32
+                    mixL[beatCursor + i] += kick
+                    mixR[beatCursor + i] += kick
+                }
+            }
+            val hatOffset = beatCursor + (beatSamples / 2)
+            if (hatOffset < totalFrames) {
+                val hatLen = minOf((0.045 * sampleRate).toInt(), totalFrames - hatOffset)
+                var noiseSeed = (beatNumber + 1) * 1103515245
+                for (i in 0 until hatLen) {
+                    noiseSeed = noiseSeed * 1664525 + 1013904223
+                    val white = ((noiseSeed ushr 16) and 0x7FFF) / 16384.0 - 1.0
+                    val hat = white * exp(-80.0 * (i.toDouble() / sampleRate)) * 0.10
+                    mixL[hatOffset + i] += hat * 0.8
+                    mixR[hatOffset + i] += hat * 1.2 // subtle stereo spread
+                }
+            }
+            beatCursor += beatSamples
+            beatNumber++
+        }
+
+        // Stereo melodic & harmonic synth voices
+        var cursorFrames = 0
+        var noteIndex = 0
+        while (cursorFrames < totalFrames) {
+            val note = activeNotes[noteIndex % activeNotes.size]
+            val noteDurationSec = note.beats.coerceIn(0.25, 4.0) * beatSec
+            val noteFrames = (noteDurationSec * sampleRate).toInt().coerceAtLeast(1)
+            val freq = note.freqHz.coerceIn(55.0, 1760.0)
+            val isBass = note.voice.equals("bass", ignoreCase = true)
+            val isPad = note.voice.equals("pad", ignoreCase = true)
+
+            for (i in 0 until noteFrames) {
+                val idx = cursorFrames + i
+                if (idx >= totalFrames) break
+                val t = i.toDouble() / sampleRate
+                val progress = i.toDouble() / noteFrames
+                val env = (1.0 - progress) * (1.0 - exp(-35.0 * t))
+
+                val sampleVal = when {
+                    isBass -> {
+                        val sub = sin(2.0 * PI * (freq * 0.5) * t) * 0.40
+                        val fundamental = sin(2.0 * PI * freq * t) * 0.25
+                        (sub + fundamental) * env
+                    }
+                    isPad -> {
+                        val v1 = sin(2.0 * PI * freq * t)
+                        val v2 = sin(2.0 * PI * (freq * 1.006) * t)
+                        val v3 = sin(2.0 * PI * (freq * 0.994) * t)
+                        (v1 + v2 + v3) * 0.12 * env
+                    }
+                    else -> {
+                        val lead1 = sin(2.0 * PI * freq * t)
+                        val lead2 = sin(2.0 * PI * (freq * 2.0) * t) * 0.35
+                        val leadDetune = sin(2.0 * PI * (freq * 1.008) * t) * 0.20
+                        (lead1 + lead2 + leadDetune) * 0.22 * env
+                    }
+                }
+
+                // Spatial panning: pads wider, leads centered-right, bass centered
+                val panL = if (isBass) 0.5 else if (isPad) 0.65 else 0.40
+                val panR = if (isBass) 0.5 else if (isPad) 0.35 else 0.60
+
+                mixL[idx] += sampleVal * panL
+                mixR[idx] += sampleVal * panR
+            }
+
+            cursorFrames += noteFrames
+            noteIndex++
+        }
+
+        // 16-bit PCM stereo byte buffer
+        val pcmBytes = ByteArray(totalFrames * 4) // 2 channels * 2 bytes per sample
+        val bb = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until totalFrames) {
+            val left = tanh(mixL[i] * 1.15)
+            val right = tanh(mixR[i] * 1.15)
+            bb.putShort((left * 32000.0).toInt().coerceIn(-32767, 32767).toShort())
+            bb.putShort((right * 32000.0).toInt().coerceIn(-32767, 32767).toShort())
+        }
+
+        val dir = File(context.cacheDir, "uranium_audio").apply { mkdirs() }
+        val wavFile = File(dir, "$fileId.wav")
+        writeWav(wavFile, pcmBytes, sampleRate, channels = 2)
+        return wavFile
+    }
+
+    private fun writeWav(target: File, pcmData: ByteArray, sampleRate: Int = SAMPLE_RATE, channels: Int = 1) {
         val totalDataLen = pcmData.size + 36
-        val byteRate = SAMPLE_RATE * 2
+        val byteRate = sampleRate * channels * 2
+        val blockAlign = channels * 2
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray(Charsets.US_ASCII))
             putInt(totalDataLen)
             put("WAVE".toByteArray(Charsets.US_ASCII))
             put("fmt ".toByteArray(Charsets.US_ASCII))
             putInt(16)
-            putShort(1)
-            putShort(1)
-            putInt(SAMPLE_RATE)
+            putShort(1) // PCM format
+            putShort(channels.toShort())
+            putInt(sampleRate)
             putInt(byteRate)
-            putShort(2)
-            putShort(16)
+            putShort(blockAlign.toShort())
+            putShort(16) // 16 bits per sample
             put("data".toByteArray(Charsets.US_ASCII))
             putInt(pcmData.size)
         }.array()

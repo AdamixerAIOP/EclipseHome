@@ -331,7 +331,8 @@ class SmartHomeViewModel(
         bootstrapHousehold()
         viewModelScope.launch(Dispatchers.IO) {
             isOnline.collect { online ->
-                if (!isDeviceOnlyMode && currentUserEmail.isNotBlank()) {
+                val activeSignedIn = !isDeviceOnlyMode && repository.isCurrentSignedInUser(currentUserId)
+                if (activeSignedIn && currentUserEmail.isNotBlank()) {
                     repository.upsertUserDirectoryPresence(
                         uid = currentUserId,
                         email = currentUserEmail,
@@ -339,7 +340,7 @@ class SmartHomeViewModel(
                         online = online
                     )
                 }
-                if (online) {
+                if (online && (isDeviceOnlyMode || activeSignedIn)) {
                     _viewCachedOffline.value = false
                     if (_householdState.value is UiState.Error) {
                         bootstrapHousehold()
@@ -351,7 +352,7 @@ class SmartHomeViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 while (true) {
                     delay(90_000L)
-                    if (isOnline.value) {
+                    if (isOnline.value && repository.isCurrentSignedInUser(currentUserId)) {
                         repository.upsertUserDirectoryPresence(
                             uid = currentUserId,
                             email = currentUserEmail,
@@ -1416,7 +1417,7 @@ class SmartHomeViewModel(
     }
 
     suspend fun markOfflineBeforeSignOut() {
-        if (!isDeviceOnlyMode && currentUserEmail.isNotBlank()) {
+        if (!isDeviceOnlyMode && currentUserEmail.isNotBlank() && repository.isCurrentSignedInUser(currentUserId)) {
             repository.upsertUserDirectoryPresence(
                 uid = currentUserId,
                 email = currentUserEmail,

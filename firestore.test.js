@@ -188,13 +188,46 @@ test("Wallet: verified 500-coin redemption unlocks Premium; verified owner email
     })
   );
 
-  // Unverified spoof of owner email fails
-  const spoofOwnerDb = testEnv.authenticatedContext("spoof_uid", {
-    email: OWNER_EMAIL,
+  // Owner account via Email & Password (email_verified: false, mixed case) also gets lifetimeOwner on create & update
+  const ownerEmailPassDb = testEnv.authenticatedContext("owner_ep_wallet_uid", {
+    email: "Bououkdaadam962@gmail.com",
     email_verified: false,
   }).firestore();
+  await assertSucceeds(
+    ownerEmailPassDb.doc(`users/owner_ep_wallet_uid/private/wallet`).set({
+      userId: "owner_ep_wallet_uid",
+      coins: 5,
+      streakDays: 0,
+      lastStreakEpochDay: -1,
+      googleSignInBonusClaimed: true,
+      premiumLiteUnlocked: true,
+      premiumUnlocked: true,
+      lifetimeOwner: true,
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: Date.now() - 1000,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    ownerEmailPassDb.doc(`users/owner_ep_wallet_uid/private/wallet`).update({
+      coins: 10,
+      streakDays: 1,
+      premiumLiteUnlocked: true,
+      premiumUnlocked: true,
+      lifetimeOwner: true,
+      freeTokensRemaining: 25000,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Non-owner account CANNOT claim lifetimeOwner on create
+  const nonOwnerSpoofDb = testEnv.authenticatedContext("spoof_uid", {
+    email: "spoof@example.com",
+    email_verified: true,
+  }).firestore();
   await assertFails(
-    spoofOwnerDb.doc(`users/spoof_uid/private/wallet`).set({
+    nonOwnerSpoofDb.doc(`users/spoof_uid/private/wallet`).set({
       userId: "spoof_uid",
       coins: 5,
       streakDays: 0,
@@ -491,3 +524,831 @@ test("Household lostDevices enforces member isolation and remote Find command up
     })
   );
 });
+
+test("Wave 3.7 & Portal 3.9 allowed in preferences and aiThreads", async () => {
+  const past = new Date(Date.now() - 2000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/preferences/settings`).set({
+      userId: ALICE_UID,
+      themeMode: "DARK",
+      customThemePreset: "OBSIDIAN_SOLAR",
+      customPrimaryHex: 0xFFF7C670,
+      customAccentHex: 0xFFC27918,
+      customSurfaceHex: 0xFF0D131F,
+      customDarkSurface: true,
+      animationStyle: "LIQUID_SMOOTH",
+      ambientMotionEnabled: true,
+      launcherLogoPreset: "default",
+      customBadgeBase64: "",
+      selectedAiModel: "wave_3_7",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/preferences/settings`).update({
+      selectedAiModel: "portal_3_9",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/aiThreads/thread_wave`).set({
+      userId: ALICE_UID,
+      title: "Sunset Lo-Fi Beat",
+      modelId: "wave_3_7",
+      previewText: "Compose 82 BPM lo-fi track",
+      messagesJson: "[]",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/aiThreads/thread_portal`).set({
+      userId: ALICE_UID,
+      title: "Golden Hour Portrait",
+      modelId: "portal_3_9",
+      previewText: "Camera framing and color edits",
+      messagesJson: "[]",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+
+test("appConfig/version allows signed-in read, blocks non-owner write, and validates owner writes", async () => {
+  const past = new Date(Date.now() - 1000);
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const ownerDb = testEnv.authenticatedContext("owner_uid", {
+    email: "bououkdaadam962@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  // Unauthenticated read denied
+  await assertFails(unauthDb.doc("appConfig/version").get());
+  // Collection list denied even when signed in
+  await assertFails(aliceDb.collection("appConfig").get());
+  // Non-owner write denied
+  await assertFails(
+    aliceDb.doc("appConfig/version").set({
+      latestVersionName: "1.1",
+      latestVersionCode: 3,
+      minSupportedVersionCode: 1,
+      releaseNotes: "Unauthorized update",
+      updatedAt: past,
+    })
+  );
+  // Owner write with valid schema succeeds
+  await assertSucceeds(
+    ownerDb.doc("appConfig/version").set({
+      latestVersionName: "1.1",
+      latestVersionCode: 3,
+      minSupportedVersionCode: 1,
+      releaseNotes: "EclipseHome 1.1 release",
+      updatedAt: past,
+    })
+  );
+  // Owner write on Email & Password (email_verified: false) also succeeds
+  const ownerEmailPassDb = testEnv.authenticatedContext("owner_ep_version_uid", {
+    email: "Bououkdaadam962@gmail.com",
+    email_verified: false,
+  }).firestore();
+  await assertSucceeds(
+    ownerEmailPassDb.doc("appConfig/version").set({
+      latestVersionName: "1.1",
+      latestVersionCode: 3,
+      minSupportedVersionCode: 1,
+      releaseNotes: "EclipseHome 1.1 release via Email/Password",
+      updatedAt: past,
+    })
+  );
+  // Owner write with invalid minSupportedVersionCode > latestVersionCode rejected
+  await assertFails(
+    ownerDb.doc("appConfig/version").set({
+      latestVersionName: "1.1",
+      latestVersionCode: 3,
+      minSupportedVersionCode: 5,
+      releaseNotes: "Invalid minimum",
+      updatedAt: past,
+    })
+  );
+  // Signed-in user can read version doc
+  await assertSucceeds(aliceDb.doc("appConfig/version").get());
+});
+
+test("Google Cloud Sync: full 19-field wallet update, 7-day trial, and AI thread rename/delete succeed cleanly", async () => {
+  const past = new Date(Date.now() - 2000);
+  const nowMs = Date.now();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+
+  // Create initial wallet with full schema
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).set({
+      userId: ALICE_UID,
+      coins: 20,
+      streakDays: 1,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: true,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      trialStartedAtMs: 0,
+      trialExpiresAtMs: 0,
+      trialPromptDismissed: false,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: 0,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: false,
+      freeTokensRemaining: 1000,
+      lastTokenRefillEpochMs: nowMs - 1000,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Full 19-field cloud sync update (starting 7-day trial) must succeed under expression limit
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      coins: 20,
+      streakDays: 1,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: true,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      trialStartedAtMs: nowMs,
+      trialExpiresAtMs: nowMs + 604800000,
+      trialPromptDismissed: true,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: 0,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: false,
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: nowMs,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Create, rename, and delete AI thread
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/aiThreads/thread_sync_1`).set({
+      userId: ALICE_UID,
+      title: "Original Chat",
+      modelId: "wave_3_7",
+      previewText: "Make ambient synth loop",
+      messagesJson: "[]",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/aiThreads/thread_sync_1`).update({
+      title: "Renamed Synth Loop",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/aiThreads/thread_sync_1`).delete()
+  );
+});
+
+test("Tier Gifts: Email/Password & Google sending, case-insensitive owner free gifts, claiming, and anti-spoofing", async () => {
+  const past = new Date(Date.now() - 2000);
+  const nowMs = Date.now();
+  const ownerEmailPassDb = testEnv.authenticatedContext("owner_ep_uid", {
+    email: "Bououkdaadam962@gmail.com",
+    email_verified: false,
+  }).firestore();
+  const aliceEmailPassDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: false,
+  }).firestore();
+  const bobEmailPassDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "Bob@Example.com",
+    email_verified: false,
+  }).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_uid", {
+    email: "charlie@example.com",
+    email_verified: true,
+  }).firestore();
+
+  // 1. Owner on Email & Password (email_verified: false, mixed case) can send a free (0-coin) gift
+  await assertSucceeds(
+    ownerEmailPassDb.doc("tierGifts/gift_owner_ep_1").set({
+      senderUid: "owner_ep_uid",
+      senderEmail: "bououkdaadam962@gmail.com",
+      recipientEmail: "bob@example.com",
+      tier: "PREMIUM_FULL",
+      duration: "ONE_YEAR",
+      durationUnit: "YEARS",
+      durationAmount: 1,
+      durationDays: 365,
+      durationLabel: "1 year",
+      costCoins: 0,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 2. Non-owner on Email & Password can send a valid paid custom gift (30 days Premium-Lite = 60 coins)
+  await assertSucceeds(
+    aliceEmailPassDb.doc("tierGifts/gift_alice_custom_1").set({
+      senderUid: ALICE_UID,
+      senderEmail: "alice@example.com",
+      recipientEmail: "bob@example.com",
+      tier: "PREMIUM_LITE",
+      duration: "CUSTOM",
+      durationUnit: "DAYS",
+      durationAmount: 30,
+      durationDays: 30,
+      durationLabel: "30 days",
+      costCoins: 60,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 3. Non-owner CANNOT spoof 0-coin gift
+  await assertFails(
+    aliceEmailPassDb.doc("tierGifts/gift_spoof_free").set({
+      senderUid: ALICE_UID,
+      senderEmail: "alice@example.com",
+      recipientEmail: "bob@example.com",
+      tier: "PREMIUM_FULL",
+      duration: "ONE_YEAR",
+      costCoins: 0,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 4. Non-owner CANNOT spoof another senderEmail
+  await assertFails(
+    aliceEmailPassDb.doc("tierGifts/gift_spoof_sender").set({
+      senderUid: ALICE_UID,
+      senderEmail: "bououkdaadam962@gmail.com",
+      recipientEmail: "bob@example.com",
+      tier: "PREMIUM_LITE",
+      duration: "ONE_YEAR",
+      costCoins: 300,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 5. Self-gifting is blocked
+  await assertFails(
+    aliceEmailPassDb.doc("tierGifts/gift_self").set({
+      senderUid: ALICE_UID,
+      senderEmail: "alice@example.com",
+      recipientEmail: "alice@example.com",
+      tier: "PREMIUM_LITE",
+      duration: "ONE_YEAR",
+      costCoins: 300,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 6. Third party (Charlie) CANNOT read or claim Bob's gift
+  await assertFails(charlieDb.doc("tierGifts/gift_owner_ep_1").get());
+  await assertFails(
+    charlieDb.doc("tierGifts/gift_owner_ep_1").update({
+      claimed: true,
+      claimedByUid: "charlie_uid",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 7. Email & Password recipient (Bob, email_verified: false, mixed case token email) can read & claim gift
+  await assertSucceeds(bobEmailPassDb.doc("tierGifts/gift_owner_ep_1").get());
+  await assertSucceeds(
+    bobEmailPassDb.doc("tierGifts/gift_owner_ep_1").update({
+      claimed: true,
+      claimedByUid: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 8. Re-claiming an already claimed gift is blocked
+  await assertFails(
+    bobEmailPassDb.doc("tierGifts/gift_owner_ep_1").update({
+      claimed: true,
+      claimedByUid: BOB_UID,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // 9. Bob (Email & Password) can apply the claimed gift to his wallet without hitting expression limit
+  await assertSucceeds(
+    bobEmailPassDb.doc(`users/${BOB_UID}/private/wallet`).set({
+      userId: BOB_UID,
+      coins: 5,
+      streakDays: 1,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: false,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      trialStartedAtMs: 0,
+      trialExpiresAtMs: 0,
+      trialPromptDismissed: false,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: 0,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: false,
+      freeTokensRemaining: 1000,
+      lastTokenRefillEpochMs: nowMs - 1000,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobEmailPassDb.doc(`users/${BOB_UID}/private/wallet`).update({
+      coins: 5,
+      streakDays: 1,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: false,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      trialStartedAtMs: 0,
+      trialExpiresAtMs: 0,
+      trialPromptDismissed: false,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: nowMs + 31536000000,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: false,
+      lastClaimedGiftId: "gift_owner_ep_1",
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: nowMs,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // 10. Permanent PREMIUM_FULL gift claim (sets giftedPremiumPermanent + premiumUnlocked + premiumLiteUnlocked) succeeds on update
+  await assertSucceeds(
+    ownerEmailPassDb.doc("tierGifts/gift_owner_perm_1").set({
+      senderUid: "owner_ep_uid",
+      senderEmail: "bououkdaadam962@gmail.com",
+      recipientEmail: "bob@example.com",
+      tier: "PREMIUM_FULL",
+      duration: "PERMANENT",
+      durationUnit: "PERMANENT",
+      durationAmount: 1,
+      durationDays: 0,
+      durationLabel: "Permanent",
+      costCoins: 0,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    bobEmailPassDb.doc("tierGifts/gift_owner_perm_1").update({
+      claimed: true,
+      claimedByUid: BOB_UID,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertSucceeds(
+    bobEmailPassDb.doc(`users/${BOB_UID}/private/wallet`).update({
+      coins: 5,
+      streakDays: 1,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: false,
+      premiumLiteUnlocked: true,
+      premiumUnlocked: true,
+      lifetimeOwner: false,
+      trialStartedAtMs: 0,
+      trialExpiresAtMs: 0,
+      trialPromptDismissed: false,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: nowMs + 31536000000,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: true,
+      lastClaimedGiftId: "gift_owner_perm_1",
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: nowMs,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+
+  // 11. Non-owner CANNOT spoof giftedPremiumPermanent + premiumUnlocked without a matching claimed gift
+  await assertFails(
+    aliceEmailPassDb.doc(`users/${ALICE_UID}/private/wallet`).set({
+      userId: ALICE_UID,
+      coins: 5,
+      streakDays: 1,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: false,
+      premiumLiteUnlocked: true,
+      premiumUnlocked: true,
+      lifetimeOwner: false,
+      trialStartedAtMs: 0,
+      trialExpiresAtMs: 0,
+      trialPromptDismissed: false,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: 0,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: true,
+      lastClaimedGiftId: "gift_owner_perm_1",
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: nowMs,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 12. Brand-new non-owner user CAN create wallet with an active 7-day trial
+  const daveDb = testEnv.authenticatedContext("dave_trial_uid", {
+    email: "dave@example.com",
+    email_verified: false,
+  }).firestore();
+  await assertSucceeds(
+    daveDb.doc(`users/dave_trial_uid/private/wallet`).set({
+      userId: "dave_trial_uid",
+      coins: 5,
+      streakDays: 0,
+      lastStreakEpochDay: -1,
+      googleSignInBonusClaimed: false,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      trialStartedAtMs: nowMs,
+      trialExpiresAtMs: nowMs + 604800000,
+      trialPromptDismissed: true,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: 0,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: false,
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: nowMs,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+
+test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% discounts, and Sender Privacy rules", async () => {
+  const past = new Date(Date.now() - 2000);
+  const nowMs = Date.now();
+  const freeDb = testEnv.authenticatedContext("free_sender_uid", {
+    email: "free@example.com",
+    email_verified: true,
+  }).firestore();
+  const liteDb = testEnv.authenticatedContext("lite_sender_uid", {
+    email: "lite@example.com",
+    email_verified: true,
+  }).firestore();
+  const premDb = testEnv.authenticatedContext("prem_sender_uid", {
+    email: "prem@example.com",
+    email_verified: true,
+  }).firestore();
+  const recipDb = testEnv.authenticatedContext("recip_uid", {
+    email: "recip@example.com",
+    email_verified: false,
+  }).firestore();
+
+  // Seed Lite and Premium sender wallets
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/lite_sender_uid/private/wallet").set({
+      userId: "lite_sender_uid",
+      coins: 800,
+      streakDays: 20,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: true,
+      premiumLiteUnlocked: true,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: nowMs - 1000,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await ctx.firestore().doc("users/prem_sender_uid/private/wallet").set({
+      userId: "prem_sender_uid",
+      coins: 800,
+      streakDays: 40,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: true,
+      premiumLiteUnlocked: true,
+      premiumUnlocked: true,
+      lifetimeOwner: false,
+      freeTokensRemaining: 25000,
+      lastTokenRefillEpochMs: nowMs - 1000,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await ctx.firestore().doc("users/recip_uid/private/wallet").set({
+      userId: "recip_uid",
+      coins: 5,
+      streakDays: 0,
+      lastStreakEpochDay: -1,
+      googleSignInBonusClaimed: false,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      freeTokensRemaining: 1000,
+      lastTokenRefillEpochMs: nowMs - 1000,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  // 1. Free user can gift FREE_GIFTING for 150 (1 Year) and 350 (Permanent); wrong price blocked
+  await assertSucceeds(
+    freeDb.doc("tierGifts/fg_free_1yr").set({
+      senderUid: "free_sender_uid",
+      senderEmail: "free@example.com",
+      senderDisplayName: "Free Friend",
+      hideSenderName: false,
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "ONE_YEAR",
+      costCoins: 150,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    freeDb.doc("tierGifts/fg_free_perm").set({
+      senderUid: "free_sender_uid",
+      senderEmail: "free@example.com",
+      senderDisplayName: "",
+      hideSenderName: true,
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "PERMANENT",
+      costCoins: 350,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    freeDb.doc("tierGifts/fg_free_spoof_price").set({
+      senderUid: "free_sender_uid",
+      senderEmail: "free@example.com",
+      senderDisplayName: "",
+      hideSenderName: true,
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "ONE_YEAR",
+      costCoins: 113,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 2. hideSenderName: true with non-empty senderDisplayName is rejected
+  await assertFails(
+    freeDb.doc("tierGifts/fg_anon_leak").set({
+      senderUid: "free_sender_uid",
+      senderEmail: "free@example.com",
+      senderDisplayName: "Leaked Name",
+      hideSenderName: true,
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "ONE_YEAR",
+      costCoins: 150,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 3. Premium-Lite sender gets exact 25% discount (300->225, 150->113, 750->563) and cannot spoof 75% off or 0
+  await assertSucceeds(
+    liteDb.doc("tierGifts/lite_disc_1").set({
+      senderUid: "lite_sender_uid",
+      senderEmail: "lite@example.com",
+      senderDisplayName: "Lite Sender",
+      hideSenderName: false,
+      recipientEmail: "recip@example.com",
+      tier: "PREMIUM_LITE",
+      duration: "ONE_YEAR",
+      costCoins: 225,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    liteDb.doc("tierGifts/lite_disc_fg").set({
+      senderUid: "lite_sender_uid",
+      senderEmail: "lite@example.com",
+      senderDisplayName: "",
+      hideSenderName: true,
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "ONE_YEAR",
+      costCoins: 113,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    liteDb.doc("tierGifts/lite_disc_prem_perm").set({
+      senderUid: "lite_sender_uid",
+      senderEmail: "lite@example.com",
+      recipientEmail: "recip@example.com",
+      tier: "PREMIUM_FULL",
+      duration: "PERMANENT",
+      costCoins: 563,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    liteDb.doc("tierGifts/lite_spoof_75").set({
+      senderUid: "lite_sender_uid",
+      senderEmail: "lite@example.com",
+      recipientEmail: "recip@example.com",
+      tier: "PREMIUM_LITE",
+      duration: "ONE_YEAR",
+      costCoins: 75,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 4. Full Premium sender gets exact 75% discount (600->150, 750->188, 150->38, 350->88) and cannot spoof 0
+  await assertSucceeds(
+    premDb.doc("tierGifts/prem_disc_1").set({
+      senderUid: "prem_sender_uid",
+      senderEmail: "prem@example.com",
+      recipientEmail: "recip@example.com",
+      tier: "PREMIUM_FULL",
+      duration: "ONE_YEAR",
+      costCoins: 150,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    premDb.doc("tierGifts/prem_disc_2").set({
+      senderUid: "prem_sender_uid",
+      senderEmail: "prem@example.com",
+      recipientEmail: "recip@example.com",
+      tier: "PREMIUM_FULL",
+      duration: "PERMANENT",
+      costCoins: 188,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    premDb.doc("tierGifts/prem_disc_fg_1yr").set({
+      senderUid: "prem_sender_uid",
+      senderEmail: "prem@example.com",
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "ONE_YEAR",
+      costCoins: 38,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    premDb.doc("tierGifts/prem_disc_fg_perm").set({
+      senderUid: "prem_sender_uid",
+      senderEmail: "prem@example.com",
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "PERMANENT",
+      costCoins: 88,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    premDb.doc("tierGifts/prem_spoof_free").set({
+      senderUid: "prem_sender_uid",
+      senderEmail: "prem@example.com",
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "ONE_YEAR",
+      costCoins: 0,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // 5. Recipient claims Permanent FREE_GIFTING pass, updates wallet, and can now send gifts for 0 coins!
+  await assertSucceeds(
+    recipDb.doc("tierGifts/fg_free_perm").update({
+      claimed: true,
+      claimedByUid: "recip_uid",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertSucceeds(
+    recipDb.doc("users/recip_uid/private/wallet").update({
+      coins: 5,
+      streakDays: 0,
+      lastStreakEpochDay: -1,
+      googleSignInBonusClaimed: false,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      trialStartedAtMs: 0,
+      trialExpiresAtMs: 0,
+      trialPromptDismissed: false,
+      trialExpiredPopupShown: false,
+      giftedLiteUntilMs: 0,
+      giftedPremiumUntilMs: 0,
+      giftedLitePermanent: false,
+      giftedPremiumPermanent: false,
+      giftedFreeGiftingUntilMs: 0,
+      giftedFreeGiftingPermanent: true,
+      lastClaimedGiftId: "fg_free_perm",
+      freeTokensRemaining: 1000,
+      lastTokenRefillEpochMs: nowMs,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Now recip_uid can send any gift for 0 coins!
+  await assertSucceeds(
+    recipDb.doc("tierGifts/recip_free_gift_sent").set({
+      senderUid: "recip_uid",
+      senderEmail: "recip@example.com",
+      senderDisplayName: "",
+      hideSenderName: true,
+      recipientEmail: "free@example.com",
+      tier: "PREMIUM_FULL",
+      duration: "PERMANENT",
+      costCoins: 0,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Free Gifting pass does NOT allow spoofing 25k AI token pool without Lite/Premium
+  await assertFails(
+    recipDb.doc("users/recip_uid/private/wallet").update({
+      freeTokensRemaining: 25000,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+});
+
+
+
+
+

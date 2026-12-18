@@ -35,9 +35,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -121,6 +123,7 @@ import com.example.data.model.VideoEditorApp
 import com.example.ui.components.UraniumCanvasPreviewCard
 import com.example.ui.components.UraniumGuidedLearningCard
 import com.example.ui.components.UraniumMusicPlayerCard
+import com.example.ui.components.AiSvgPreviewCard
 import com.example.ui.components.VideoMakerBlueprintCard
 import com.example.ui.components.shareGeneratedMediaFile
 import com.example.ui.theme.AmberWarning
@@ -130,6 +133,7 @@ import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.WhitePure
 import com.example.ui.viewmodel.AiChatMessage
 import com.example.ui.viewmodel.AiInputState
+import java.io.File
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -155,12 +159,15 @@ fun AiAssistantScreen(
     onToggleSkill: (AiSkill, Boolean) -> Unit = { _, _ -> },
     onAttachFileUri: (Uri) -> Unit,
     onAttachBitmap: (Bitmap) -> Unit = {},
+    onAttachAudioFile: (File, String) -> Unit = { _, _ -> },
+    onAttachEditedBitmap: (Bitmap, String) -> Unit = { _, _ -> },
     onRemoveAttachment: (String) -> Unit,
     onNewChat: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onSendLiveTurn: (String, Bitmap?, Bitmap?, (String) -> Unit) -> Unit,
     onSetGeneratedLogoBadge: (Bitmap) -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
+    onOpenRecentChatsDrawer: () -> Unit = { onOpenStudioSection(StudioSheetSection.HISTORY) },
     onOpenSettings: () -> Unit = {},
     onOpenVideoEditor: (VideoEditorApp) -> Unit = {},
     extraBottomPadding: Dp = 12.dp,
@@ -178,6 +185,7 @@ fun AiAssistantScreen(
     var pendingGateReason by remember { mutableStateOf<Pair<EclipseAiModel, String>?>(null) }
     var showLiveDialog by remember { mutableStateOf(false) }
     var micListening by remember { mutableStateOf(false) }
+    var showMediaDeckInChat by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val effectiveBottomPadding = if (isImeVisible) 2.dp else extraBottomPadding
@@ -288,12 +296,12 @@ fun AiAssistantScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     IconButton(
-                        onClick = { onOpenStudioSection(StudioSheetSection.HISTORY) },
+                        onClick = onOpenRecentChatsDrawer,
                         modifier = Modifier.testTag("ai_menu_drawer_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DragHandle,
-                            contentDescription = "Menu, Themes & History",
+                            contentDescription = "Recent Chats & Tools",
                             tint = palette.inkPrimary
                         )
                     }
@@ -309,6 +317,12 @@ fun AiAssistantScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                             ) {
+                                AiModelLogoAvatar(
+                                    model = selectedModel,
+                                    size = 24.dp,
+                                    modifier = Modifier.testTag("selected_model_logo")
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = selectedModel.shortTitle,
                                     style = MaterialTheme.typography.titleMedium,
@@ -327,12 +341,12 @@ fun AiAssistantScreen(
                             }
                         }
 
-                        // 5-Model Dropdown Menu matching Screenshot #2
+                        // 8-Model Dropdown Menu with custom AI logos
                         DropdownMenu(
                             expanded = showModelMenu,
                             onDismissRequest = { showModelMenu = false },
                             modifier = Modifier
-                                .width(320.dp)
+                                .width(332.dp)
                                 .background(palette.geminiMenuBg)
                         ) {
                             if (!walletState.isPremium) {
@@ -366,14 +380,21 @@ fun AiAssistantScreen(
                                 val modelRem = walletState.remainingModelCurrency(model)
                                 val modelUsed = walletState.usedForModel(model)
                                 val capacityText = when {
-                                    walletState.isFullPremium -> "Unlimited (Premium)"
+                                    walletState.isFullPremium -> {
+                                        if (model.displayEngineBadge.isNotBlank()) "Unlimited (Premium) • ${model.displayEngineBadge}"
+                                        else "Unlimited (Premium)"
+                                    }
                                     model == EclipseAiModel.CARBON -> model.statedCapacityBadge
-                                    model == EclipseAiModel.LIGHT_3_5 && walletState.hasPremiumLiteOrFull -> {
+                                    model.isCreativeLiteModel && walletState.hasPremiumLiteOrFull -> {
                                         val remFmt = modelRem?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
-                                        "$remFmt left • Premium-Lite"
+                                        val engineSuffix = if (model.displayEngineBadge.isNotBlank()) " • ${model.displayEngineBadge}" else ""
+                                        "$remFmt left • Lite$engineSuffix"
                                     }
                                     model.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL -> "Requires Full Premium"
-                                    model.requiresPremium -> "Requires Premium-Lite or Pro"
+                                    model.requiresPremium -> {
+                                        val engineSuffix = if (model.displayEngineBadge.isNotBlank()) " • ${model.displayEngineBadge}" else ""
+                                        "Requires Premium-Lite or Pro$engineSuffix"
+                                    }
                                     modelRem != null && modelUsed > 0L ->
                                         "${NumberFormat.getIntegerInstance(Locale.US).format(modelRem)} left • ${model.statedCapacityBadge}"
                                     else -> model.statedCapacityBadge
@@ -381,18 +402,32 @@ fun AiAssistantScreen(
                                 DropdownMenuItem(
                                     modifier = Modifier.testTag("model_option_${model.id}"),
                                     leadingIcon = {
-                                        when {
-                                            isSelected -> Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = "Selected",
-                                                tint = palette.inkPrimary
+                                        Box(modifier = Modifier.size(38.dp)) {
+                                            AiModelLogoAvatar(
+                                                model = model,
+                                                size = 34.dp,
+                                                modifier = Modifier
+                                                    .align(Alignment.Center)
+                                                    .testTag("model_logo_${model.id}")
                                             )
-                                            locked -> Icon(
-                                                imageVector = Icons.Rounded.Lock,
-                                                contentDescription = "Locked",
-                                                tint = palette.inkSecondary
-                                            )
-                                            else -> Spacer(modifier = Modifier.size(20.dp))
+                                            if (isSelected || locked) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .align(Alignment.BottomEnd)
+                                                        .clip(CircleShape)
+                                                        .background(if (isSelected) EmeraldSafe else palette.sheetSurface)
+                                                        .border(1.dp, palette.hairline, CircleShape),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.Lock,
+                                                        contentDescription = if (isSelected) "Selected" else "Locked",
+                                                        tint = if (isSelected) WhitePure else palette.inkSecondary,
+                                                        modifier = Modifier.size(10.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     },
                                     text = {
@@ -406,7 +441,9 @@ fun AiAssistantScreen(
                                             Text(
                                                 text = model.subtitle,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = palette.inkSecondary
+                                                color = palette.inkSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = if (locked && model.usesSharedFreePool && !walletState.isFullPremium && walletState.freeTokensRemaining <= 0) {
@@ -523,32 +560,68 @@ fun AiAssistantScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 24.dp),
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        GeminiFourPointStar(
-                            colors = listOf(Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05), Color(0xFFEA4335)),
-                            modifier = Modifier.size(48.dp)
+                        AiModelLogoAvatar(
+                            model = selectedModel,
+                            size = 64.dp,
+                            modifier = Modifier.testTag("empty_state_model_logo")
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = "Ask anything, $shortName!",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 27.sp),
+                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp),
                             fontWeight = FontWeight.Normal,
                             color = palette.inkPrimary,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.testTag("ai_zero_greeting")
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val engineTag = if (selectedModel.displayEngineBadge.isNotBlank()) " • ${selectedModel.displayEngineBadge}" else ""
                         Text(
-                            text = "${selectedModel.displayName} • ${selectedModel.statedCapacityBadge}",
+                            text = "${selectedModel.displayName} • ${selectedModel.statedCapacityBadge}$engineTag",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkSecondary,
                             textAlign = TextAlign.Center
                         )
 
-                        Spacer(modifier = Modifier.height(20.dp))
+                        if (selectedModel == EclipseAiModel.WAVE_3_7) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            WaveAudioStudioDeck(
+                                onPickAudioFile = { anyFilePicker.launch(arrayOf("audio/*")) },
+                                onAttachRecordedAudio = onAttachAudioFile,
+                                onUsePrompt = { prompt ->
+                                    if (!readOnlyOffline) onSendPrompt(prompt)
+                                }
+                            )
+                        } else if (selectedModel == EclipseAiModel.PORTAL_3_9) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            PortalVisualStudioDeck(
+                                attachments = attachments,
+                                onLaunchCamera = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) cameraPreviewLauncher.launch(null)
+                                    else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                },
+                                onPickPhoto = {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onAttachEditedBitmap = onAttachEditedBitmap,
+                                onUsePrompt = { prompt ->
+                                    if (!readOnlyOffline) onSendPrompt(prompt)
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
                         val starters = remember(selectedModel) {
                             when (selectedModel) {
                                 EclipseAiModel.CARBON -> listOf(
@@ -564,19 +637,29 @@ fun AiAssistantScreen(
                                     "Create a comfort automation rule",
                                     "Optimize my energy usage"
                                 )
+                                EclipseAiModel.LIGHT_3_5 -> listOf(
+                                    "Plan a 15s viral CapCut travel reel with beat cuts",
+                                    "Build an InShot product showcase timeline",
+                                    "Write a hook script with quick transitions"
+                                )
+                                EclipseAiModel.WAVE_3_7 -> listOf(
+                                    "Compose a warm sunset lo-fi WAV beat",
+                                    "Suggest EQ & compression for voiceovers",
+                                    "Design an ambient smart-home chime sequence"
+                                )
+                                EclipseAiModel.PORTAL_3_9 -> listOf(
+                                    "Coach me on framing a golden-hour photo",
+                                    "Create a vector SVG cosmic eclipse illustration",
+                                    "Suggest color edits for the attached image"
+                                )
                                 EclipseAiModel.RADIUM -> listOf(
                                     "Open Quick Settings on my phone",
                                     "Check my visible screen and smart home"
                                 )
                                 EclipseAiModel.URANIUM -> listOf(
                                     "Add a custom function to a device",
-                                    "Generate a futuristic EclipseHome logo",
-                                    "Compose a chill synthwave track"
-                                )
-                                EclipseAiModel.LIGHT_3_5 -> listOf(
-                                    "Plan a 15s viral CapCut travel reel with beat cuts",
-                                    "Build an InShot product showcase timeline",
-                                    "Write a hook script with quick transitions"
+                                    "Run Deep Research on Matter smart bulbs",
+                                    "Launch a Guided Learning automation lesson"
                                 )
                             }
                         }
@@ -691,6 +774,79 @@ fun AiAssistantScreen(
                             TextButton(onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) }) {
                                 Text("Upgrade", color = palette.glow)
                             }
+                        }
+                    }
+                }
+            }
+
+            // Mid-chat toggleable Wave / Portal Media Studio Deck
+            if (messages.isNotEmpty() && (selectedModel == EclipseAiModel.WAVE_3_7 || selectedModel == EclipseAiModel.PORTAL_3_9)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = { showMediaDeckInChat = !showMediaDeckInChat },
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.cardColor,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier.testTag("toggle_media_studio_deck_btn")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            AiModelLogoAvatar(model = selectedModel, size = 18.dp, showBorder = false)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (showMediaDeckInChat) "Hide Studio Tools" else "${selectedModel.shortTitle} Tools",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.inkPrimary
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (showMediaDeckInChat) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                                contentDescription = null,
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = showMediaDeckInChat) {
+                        if (selectedModel == EclipseAiModel.WAVE_3_7) {
+                            WaveAudioStudioDeck(
+                                onPickAudioFile = { anyFilePicker.launch(arrayOf("audio/*")) },
+                                onAttachRecordedAudio = onAttachAudioFile,
+                                onUsePrompt = { prompt ->
+                                    showMediaDeckInChat = false
+                                    if (!readOnlyOffline) onSendPrompt(prompt)
+                                }
+                            )
+                        } else {
+                            PortalVisualStudioDeck(
+                                attachments = attachments,
+                                onLaunchCamera = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) cameraPreviewLauncher.launch(null)
+                                    else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                },
+                                onPickPhoto = {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onAttachEditedBitmap = onAttachEditedBitmap,
+                                onUsePrompt = { prompt ->
+                                    showMediaDeckInChat = false
+                                    if (!readOnlyOffline) onSendPrompt(prompt)
+                                }
+                            )
                         }
                     }
                 }
@@ -911,7 +1067,8 @@ private fun AiMessageCard(
     onOpenVideoEditor: (VideoEditorApp) -> Unit = {}
 ) {
     val palette = EclipseTheme.palette
-    val modelLabel = EclipseAiModel.fromId(msg.modelId).displayName
+    val msgModel = EclipseAiModel.fromId(msg.modelId)
+    val modelLabel = msgModel.displayName
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -924,11 +1081,19 @@ private fun AiMessageCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = if (msg.fromUser) "YOU" else modelLabel.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (msg.failed) CrimsonSos else palette.glow
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!msg.fromUser) {
+                        AiModelLogoAvatar(model = msgModel, size = 18.dp, showBorder = false)
+                    }
+                    Text(
+                        text = if (msg.fromUser) "YOU" else modelLabel.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (msg.failed) CrimsonSos else palette.glow
+                    )
+                }
                 if (msg.failed) {
                     val lowerErr = msg.text.lowercase()
                     val badgeLabel = when {
@@ -1036,10 +1201,11 @@ private fun AiMessageCard(
                 )
             }
 
-            if (msg.videoBlueprint != null) {
-                VideoMakerBlueprintCard(
-                    blueprint = msg.videoBlueprint,
-                    onOpenEditor = onOpenVideoEditor
+            if (msg.svgFilePath != null) {
+                AiSvgPreviewCard(
+                    filePath = msg.svgFilePath,
+                    title = msg.svgTitle ?: "AI Vector Emblem",
+                    rationale = msg.svgRationale ?: ""
                 )
             }
 
@@ -1355,7 +1521,7 @@ private fun AiComposerSection(
                 "Carbon • $typedTokens letters • Unlimited app guide"
             selectedModel.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL ->
                 "${selectedModel.shortTitle} • Full Premium required"
-            selectedModel == EclipseAiModel.LIGHT_3_5 && walletState.hasPremiumLiteOrFull -> {
+            selectedModel.isCreativeLiteModel && walletState.hasPremiumLiteOrFull -> {
                 val remFmt = availableTokens?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
                 val capFmt = "1,000,000"
                 if (isStoppedByLimit) {
@@ -1534,6 +1700,8 @@ private fun AiComposerSection(
                                 isStoppedByLimit -> "${selectedModel.shortTitle} stopped — 0 tokens left"
                                 selectedModel == EclipseAiModel.URANIUM -> uraniumComposerPlaceholder(activeComposerMode, defaultSearchEngineName)
                                 selectedModel == EclipseAiModel.LIGHT_3_5 -> "Describe your video project for CapCut or InShot…"
+                                selectedModel == EclipseAiModel.WAVE_3_7 -> "Describe audio to edit, mix, or compose with Wave…"
+                                selectedModel == EclipseAiModel.PORTAL_3_9 -> "Create an image, coach a photo, or edit with Portal…"
                                 else -> "Ask ${selectedModel.shortTitle} • Try @ for devices…"
                             },
                             style = MaterialTheme.typography.bodyLarge,

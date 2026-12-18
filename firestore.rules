@@ -39,13 +39,6 @@ service cloud.firestore {
              request.auth.uid in get(/databases/$(database)/documents/households/$(householdId)).data.memberUids;
     }
 
-    function hasAcceptedAdminInvite(householdId, uid) {
-      return exists(/databases/$(database)/documents/adminInvitations/$(householdId + '_' + uid)) &&
-             get(/databases/$(database)/documents/adminInvitations/$(householdId + '_' + uid)).data.status == 'ACCEPTED' &&
-             get(/databases/$(database)/documents/adminInvitations/$(householdId + '_' + uid)).data.inviteeUid == uid &&
-             get(/databases/$(database)/documents/adminInvitations/$(householdId + '_' + uid)).data.householdId == householdId;
-    }
-
     function isValidTimestamp(ts) {
       return ts != null;
     }
@@ -59,11 +52,10 @@ service cloud.firestore {
              listVal[0].size() <= 128;
     }
 
-    function isOwnerEmailVerified() {
+    function isOwnerEmailSignedIn() {
       return isSignedIn() &&
              request.auth.token.email != null &&
-             request.auth.token.email_verified == true &&
-             request.auth.token.email == 'bououkdaadam962@gmail.com';
+             request.auth.token.email.lower() == 'bououkdaadam962@gmail.com';
     }
 
     function isValidUserDirectory(data) {
@@ -530,25 +522,246 @@ service cloud.firestore {
       }
     }
 
+    function walletHasFullPremium(data) {
+      let nowMs = request.time.toMillis();
+      return data.premiumUnlocked == true ||
+             data.lifetimeOwner == true ||
+             data.get('giftedPremiumPermanent', false) == true ||
+             data.get('trialExpiresAtMs', 0) > nowMs ||
+             data.get('giftedPremiumUntilMs', 0) > nowMs;
+    }
+
+    function walletHasFreeGifting(data) {
+      let nowMs = request.time.toMillis();
+      return data.get('giftedFreeGiftingPermanent', false) == true ||
+             data.get('giftedFreeGiftingUntilMs', 0) > nowMs;
+    }
+
     function walletHasLiteAccess(data) {
-      return (('premiumLiteUnlocked' in data) && data.premiumLiteUnlocked == true) ||
+      let nowMs = request.time.toMillis();
+      return data.get('premiumLiteUnlocked', false) == true ||
              data.premiumUnlocked == true ||
              data.lifetimeOwner == true ||
+             data.get('giftedLitePermanent', false) == true ||
+             data.get('giftedPremiumPermanent', false) == true ||
+             data.get('trialExpiresAtMs', 0) > nowMs ||
+             data.get('giftedLiteUntilMs', 0) > nowMs ||
+             data.get('giftedPremiumUntilMs', 0) > nowMs ||
              data.streakDays >= 183;
     }
 
+    function isAuthorizedGiftClaim(next, prev) {
+      let giftId = next.get('lastClaimedGiftId', '');
+      let email = request.auth.token.email;
+      let giftPath = /databases/$(database)/documents/tierGifts/$(giftId);
+      return giftId is string &&
+             giftId.size() >= 1 && giftId.size() <= 128 &&
+             email != null &&
+             exists(giftPath) &&
+             checkGiftDocMatches(get(giftPath).data, email.lower(), next, prev);
+    }
+
+    function checkGiftDocMatches(gift, emailLower, next, prev) {
+      return gift.recipientEmail == emailLower &&
+             gift.claimed == true &&
+             gift.claimedByUid == request.auth.uid &&
+             (!(next.get('giftedLiteUntilMs', 0) > prev.get('giftedLiteUntilMs', 0)) || (gift.tier == 'PREMIUM_LITE' && gift.duration in ['ONE_YEAR', 'CUSTOM'])) &&
+             (!(next.get('giftedPremiumUntilMs', 0) > prev.get('giftedPremiumUntilMs', 0)) || (gift.tier == 'PREMIUM_FULL' && gift.duration in ['ONE_YEAR', 'CUSTOM'])) &&
+             (!(next.get('giftedLitePermanent', false) && !prev.get('giftedLitePermanent', false)) || (gift.tier == 'PREMIUM_LITE' && gift.duration == 'PERMANENT')) &&
+             (!(next.get('giftedPremiumPermanent', false) && !prev.get('giftedPremiumPermanent', false)) || (gift.tier == 'PREMIUM_FULL' && gift.duration == 'PERMANENT')) &&
+             (!(next.get('giftedFreeGiftingUntilMs', 0) > prev.get('giftedFreeGiftingUntilMs', 0)) || (gift.tier == 'FREE_GIFTING' && gift.duration in ['ONE_YEAR', 'CUSTOM'])) &&
+             (!(next.get('giftedFreeGiftingPermanent', false) && !prev.get('giftedFreeGiftingPermanent', false)) || (gift.tier == 'FREE_GIFTING' && gift.duration == 'PERMANENT'));
+    }
+
+    function isValidGiftWalletUpdate(next, prev) {
+      let giftChanged = next.get('giftedLiteUntilMs', 0) > prev.get('giftedLiteUntilMs', 0) ||
+                        next.get('giftedPremiumUntilMs', 0) > prev.get('giftedPremiumUntilMs', 0) ||
+                        (next.get('giftedLitePermanent', false) && !prev.get('giftedLitePermanent', false)) ||
+                        (next.get('giftedPremiumPermanent', false) && !prev.get('giftedPremiumPermanent', false)) ||
+                        next.get('giftedFreeGiftingUntilMs', 0) > prev.get('giftedFreeGiftingUntilMs', 0) ||
+                        (next.get('giftedFreeGiftingPermanent', false) && !prev.get('giftedFreeGiftingPermanent', false));
+      return !giftChanged || isAuthorizedGiftClaim(next, prev);
+    }
+
+    function isValidNonOwnerWalletCreate(next) {
+      let tStart = next.get('trialStartedAtMs', 0);
+      let tExp = next.get('trialExpiresAtMs', 0);
+      let liteP = next.get('giftedLitePermanent', false);
+      let premP = next.get('giftedPremiumPermanent', false);
+      let hasGift = next.get('giftedLiteUntilMs', 0) > 0 ||
+                    next.get('giftedPremiumUntilMs', 0) > 0 ||
+                    liteP == true ||
+                    premP == true ||
+                    next.get('giftedFreeGiftingUntilMs', 0) > 0 ||
+                    next.get('giftedFreeGiftingPermanent', false) == true;
+      return next.lifetimeOwner == false &&
+             next.coins <= 20 &&
+             next.streakDays <= 1 &&
+             (
+               (tStart == 0 && tExp == 0) ||
+               (tStart > 0 && tExp >= tStart && tExp <= tStart + 604860000)
+             ) &&
+             (!hasGift || isAuthorizedGiftClaim(next, {})) &&
+             (!next.premiumUnlocked || (premP == true && hasGift)) &&
+             (!next.get('premiumLiteUnlocked', false) || ((liteP == true || premP == true) && hasGift));
+    }
+
+    function isValidNonOwnerWalletUpdate() {
+      let next = request.resource.data;
+      let prev = resource.data;
+      let prevTrialStart = prev.get('trialStartedAtMs', 0);
+      let nextTrialStart = next.get('trialStartedAtMs', 0);
+      let nextTrialExp = next.get('trialExpiresAtMs', 0);
+      let nextPremPerm = next.get('giftedPremiumPermanent', false);
+      let nextLitePerm = next.get('giftedLitePermanent', false);
+      return (!next.lifetimeOwner || prev.lifetimeOwner) &&
+             next.coins <= prev.coins + 20 &&
+             (
+               !next.premiumUnlocked ||
+               prev.premiumUnlocked ||
+               nextPremPerm == true ||
+               next.coins <= prev.coins - 500 ||
+               (next.coins <= prev.coins - 250 && walletHasLiteAccess(prev))
+             ) &&
+             (
+               !next.get('premiumLiteUnlocked', false) ||
+               prev.get('premiumLiteUnlocked', false) ||
+               nextLitePerm == true ||
+               nextPremPerm == true ||
+               next.coins <= prev.coins - 250 ||
+               next.streakDays >= 183 ||
+               prev.premiumUnlocked
+             ) &&
+             (
+               (nextTrialStart == prevTrialStart && nextTrialExp == prev.get('trialExpiresAtMs', 0)) ||
+               (prevTrialStart == 0 && nextTrialStart > 0 && nextTrialExp >= nextTrialStart && nextTrialExp <= nextTrialStart + 604860000)
+             ) &&
+             isValidGiftWalletUpdate(next, prev);
+    }
+
     function isValidWalletRecord(data, userId) {
+      let tokens = data.freeTokensRemaining;
+      let tStart = data.get('trialStartedAtMs', 0);
+      let tExp = data.get('trialExpiresAtMs', 0);
+      let gLiteU = data.get('giftedLiteUntilMs', 0);
+      let gPremU = data.get('giftedPremiumUntilMs', 0);
+      let gFreeGU = data.get('giftedFreeGiftingUntilMs', 0);
+      let gId = data.get('lastClaimedGiftId', '');
       return data.userId == userId &&
              data.coins is int && data.coins >= 0 && data.coins <= 1000000 &&
              data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500 &&
              data.lastStreakEpochDay is int && data.lastStreakEpochDay >= -1 && data.lastStreakEpochDay <= 100000 &&
              data.googleSignInBonusClaimed is bool &&
-             (!('premiumLiteUnlocked' in data) || data.premiumLiteUnlocked is bool) &&
+             data.get('premiumLiteUnlocked', false) is bool &&
              data.premiumUnlocked is bool &&
              data.lifetimeOwner is bool &&
-             data.freeTokensRemaining is int && data.freeTokensRemaining >= 0 &&
-             data.freeTokensRemaining <= (walletHasLiteAccess(data) ? 25000 : 1000) &&
+             tStart is int && tStart >= 0 &&
+             tExp is int && tExp >= 0 &&
+             data.get('trialPromptDismissed', false) is bool &&
+             data.get('trialExpiredPopupShown', false) is bool &&
+             gLiteU is int && gLiteU >= 0 && gLiteU <= 4102444800000 &&
+             gPremU is int && gPremU >= 0 && gPremU <= 4102444800000 &&
+             gFreeGU is int && gFreeGU >= 0 && gFreeGU <= 4102444800000 &&
+             data.get('giftedLitePermanent', false) is bool &&
+             data.get('giftedPremiumPermanent', false) is bool &&
+             data.get('giftedFreeGiftingPermanent', false) is bool &&
+             gId is string && gId.size() <= 128 &&
+             tokens is int && tokens >= 0 &&
+             (tokens <= 1000 || (tokens <= 25000 && walletHasLiteAccess(data))) &&
              data.lastTokenRefillEpochMs is int && data.lastTokenRefillEpochMs >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function capGiftCost(val, maxVal) {
+      return val > maxVal ? maxVal : val;
+    }
+
+    function expectedCustomGiftCost(tier, unit, amount) {
+      let yearRate = tier == 'PREMIUM_LITE' ? 300 : (tier == 'FREE_GIFTING' ? 150 : 600);
+      let permRate = tier == 'PREMIUM_LITE' ? 400 : (tier == 'FREE_GIFTING' ? 350 : 750);
+      let monthRate = tier == 'PREMIUM_LITE' ? 30 : (tier == 'FREE_GIFTING' ? 15 : 60);
+      let weekRate = tier == 'PREMIUM_LITE' ? 12 : (tier == 'FREE_GIFTING' ? 6 : 24);
+      let dayRate = tier == 'PREMIUM_LITE' ? 2 : (tier == 'FREE_GIFTING' ? 1 : 4);
+      return unit == 'PERMANENT'
+        ? permRate
+        : unit == 'YEARS'
+          ? amount * yearRate
+          : unit == 'MONTHS'
+            ? capGiftCost(amount * monthRate, yearRate)
+            : unit == 'WEEKS'
+              ? capGiftCost(amount * weekRate, yearRate)
+              : capGiftCost(amount * dayRate, yearRate);
+    }
+
+    function expectedBaseGiftCost(data) {
+      return data.duration == 'ONE_YEAR'
+        ? (data.tier == 'PREMIUM_LITE' ? 300 : (data.tier == 'FREE_GIFTING' ? 150 : 600))
+        : data.duration == 'PERMANENT'
+          ? (data.tier == 'PREMIUM_LITE' ? 400 : (data.tier == 'FREE_GIFTING' ? 350 : 750))
+          : expectedCustomGiftCost(data.tier, data.durationUnit, data.durationAmount);
+    }
+
+    function applyGiftDiscount(baseCost, payPercent) {
+      let raw = math.floor((baseCost * payPercent + 50) / 100.0);
+      return raw < 1 ? 1 : raw;
+    }
+
+    function senderWalletExpectedGiftCost(walletData, baseCost) {
+      return walletHasFreeGifting(walletData)
+        ? 0
+        : walletHasFullPremium(walletData)
+          ? applyGiftDiscount(baseCost, 25)
+          : walletHasLiteAccess(walletData)
+            ? applyGiftDiscount(baseCost, 75)
+            : baseCost;
+    }
+
+    function isValidGiftCostForSender(data) {
+      let baseCost = expectedBaseGiftCost(data);
+      let walletPath = /databases/$(database)/documents/users/$(request.auth.uid)/private/wallet;
+      return isOwnerEmailSignedIn()
+        ? data.costCoins == 0
+        : exists(walletPath)
+          ? data.costCoins == senderWalletExpectedGiftCost(get(walletPath).data, baseCost)
+          : data.costCoins == baseCost;
+    }
+
+    function isValidCustomGiftUnitAndAmount(unit, amount) {
+      return (unit == 'DAYS' && amount is int && amount >= 1 && amount <= 365) ||
+             (unit == 'WEEKS' && amount is int && amount >= 1 && amount <= 52) ||
+             (unit == 'MONTHS' && amount is int && amount >= 1 && amount <= 12) ||
+             (unit == 'YEARS' && amount is int && amount >= 1 && amount <= 10) ||
+             (unit == 'PERMANENT' && amount is int && amount == 1);
+    }
+
+    function isValidTierGiftRecord(data) {
+      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderEmail is string && data.senderEmail.size() >= 3 && data.senderEmail.size() <= 200 &&
+             (!('hideSenderName' in data) || data.hideSenderName is bool) &&
+             (!('senderDisplayName' in data) || (
+               data.senderDisplayName is string &&
+               data.senderDisplayName.size() <= 60 &&
+               (data.get('hideSenderName', false) == false || data.senderDisplayName == '')
+             )) &&
+             data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 200 &&
+             data.recipientEmail == data.recipientEmail.lower() &&
+             data.tier in ['PREMIUM_LITE', 'PREMIUM_FULL', 'FREE_GIFTING'] &&
+             data.duration in ['ONE_YEAR', 'PERMANENT', 'CUSTOM'] &&
+             (!('durationLabel' in data) || (data.durationLabel is string && data.durationLabel.size() <= 40)) &&
+             (!('durationDays' in data) || (data.durationDays is int && data.durationDays >= 0 && data.durationDays <= 3650)) &&
+             (
+               data.duration != 'CUSTOM' ||
+               (
+                 ('durationUnit' in data) &&
+                 ('durationAmount' in data) &&
+                 isValidCustomGiftUnitAndAmount(data.durationUnit, data.durationAmount)
+               )
+             ) &&
+             data.costCoins is int &&
+             isValidGiftCostForSender(data) &&
+             data.claimed is bool &&
+             data.claimedByUid is string && data.claimedByUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -565,7 +778,7 @@ service cloud.firestore {
              data.ambientMotionEnabled is bool &&
              data.launcherLogoPreset is string && data.launcherLogoPreset.size() >= 1 && data.launcherLogoPreset.size() <= 32 &&
              data.customBadgeBase64 is string && data.customBadgeBase64.size() <= 25000 &&
-             data.selectedAiModel in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'radium', 'uranium', 'light_5_5'] &&
+             data.selectedAiModel in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'uranium', 'light_5_5'] &&
              (!('disabledSkills' in data) || (
                data.disabledSkills is list &&
                data.disabledSkills.size() <= 20 &&
@@ -578,11 +791,19 @@ service cloud.firestore {
     function isValidAiThreadRecord(data, userId) {
       return data.userId == userId &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
-             data.modelId in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'radium', 'uranium', 'light_5_5'] &&
+             data.modelId in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'uranium', 'light_5_5'] &&
              data.previewText is string && data.previewText.size() <= 180 &&
              data.messagesJson is string && data.messagesJson.size() <= 50000 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppVersionConfig(data) {
+      return data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 32 &&
+             data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000 &&
+             data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= data.latestVersionCode &&
+             data.releaseNotes is string && data.releaseNotes.size() <= 400 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidActivityLogRecord(data, userId) {
@@ -604,6 +825,44 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    match /tierGifts/{giftId} {
+      allow get, list: if isSignedIn() && (
+        existing().senderUid == request.auth.uid ||
+        (
+          request.auth.token.email != null &&
+          request.auth.token.email.lower() == existing().recipientEmail
+        )
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(giftId) &&
+        isValidTierGiftRecord(incoming()) &&
+        incoming().keys().hasAll(['senderUid', 'senderEmail', 'recipientEmail', 'tier', 'duration', 'costCoins', 'claimed', 'claimedByUid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['senderUid', 'senderEmail', 'senderDisplayName', 'hideSenderName', 'recipientEmail', 'tier', 'duration', 'durationUnit', 'durationAmount', 'durationDays', 'durationLabel', 'costCoins', 'claimed', 'claimedByUid', 'createdAt', 'updatedAt']) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().claimed == false &&
+        incoming().claimedByUid == '' &&
+        (
+          request.auth.token.email == null ||
+          (
+            incoming().senderEmail == request.auth.token.email.lower() &&
+            incoming().recipientEmail != request.auth.token.email.lower()
+          )
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(giftId) &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == existing().recipientEmail &&
+        existing().claimed == false &&
+        incoming().claimed == true &&
+        incoming().claimedByUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'claimedByUid', 'updatedAt']) &&
+        isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if false;
+    }
+
     match /users/{userId} {
       allow read, write: if false;
 
@@ -615,43 +874,20 @@ service cloud.firestore {
           walletDocId == 'wallet' &&
           isValidWalletRecord(incoming(), userId) &&
           incoming().keys().hasAll(['userId', 'coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumUnlocked', 'lifetimeOwner', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumLiteUnlocked', 'premiumUnlocked', 'lifetimeOwner', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumLiteUnlocked', 'premiumUnlocked', 'lifetimeOwner', 'trialStartedAtMs', 'trialExpiresAtMs', 'trialPromptDismissed', 'trialExpiredPopupShown', 'giftedLiteUntilMs', 'giftedPremiumUntilMs', 'giftedLitePermanent', 'giftedPremiumPermanent', 'giftedFreeGiftingUntilMs', 'giftedFreeGiftingPermanent', 'lastClaimedGiftId', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'createdAt', 'updatedAt']) &&
           (
-            isOwnerEmailVerified() ||
-            (
-              incoming().lifetimeOwner == false &&
-              incoming().premiumUnlocked == false &&
-              (!('premiumLiteUnlocked' in incoming()) || incoming().premiumLiteUnlocked == false) &&
-              incoming().coins <= 20 &&
-              incoming().streakDays <= 1
-            )
+            isOwnerEmailSignedIn() ||
+            isValidNonOwnerWalletCreate(incoming())
           );
 
         allow update: if isSignedIn() &&
           request.auth.uid == userId &&
           walletDocId == 'wallet' &&
-          isValidWalletRecord(incoming(), userId) &&
-          incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumLiteUnlocked', 'premiumUnlocked', 'lifetimeOwner', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'updatedAt']) &&
-          (!incoming().lifetimeOwner || existing().lifetimeOwner || isOwnerEmailVerified()) &&
-          (isOwnerEmailVerified() || incoming().coins <= existing().coins + 20) &&
-          (
-            !incoming().premiumUnlocked ||
-            existing().premiumUnlocked ||
-            isOwnerEmailVerified() ||
-            (walletHasLiteAccess(existing()) && incoming().coins <= existing().coins - 250) ||
-            (!walletHasLiteAccess(existing()) && incoming().coins <= existing().coins - 500)
-          ) &&
-          (
-            !(('premiumLiteUnlocked' in incoming()) && incoming().premiumLiteUnlocked == true) ||
-            (('premiumLiteUnlocked' in existing()) && existing().premiumLiteUnlocked == true) ||
-            isOwnerEmailVerified() ||
-            incoming().coins <= existing().coins - 250 ||
-            incoming().streakDays >= 183 ||
-            existing().premiumUnlocked ||
-            (incoming().premiumUnlocked && incoming().coins <= existing().coins - 500)
-          );
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coins', 'streakDays', 'lastStreakEpochDay', 'googleSignInBonusClaimed', 'premiumLiteUnlocked', 'premiumUnlocked', 'lifetimeOwner', 'trialStartedAtMs', 'trialExpiresAtMs', 'trialPromptDismissed', 'trialExpiredPopupShown', 'giftedLiteUntilMs', 'giftedPremiumUntilMs', 'giftedLitePermanent', 'giftedPremiumPermanent', 'giftedFreeGiftingUntilMs', 'giftedFreeGiftingPermanent', 'lastClaimedGiftId', 'freeTokensRemaining', 'lastTokenRefillEpochMs', 'updatedAt']) &&
+          isValidWalletRecord(request.resource.data, userId) &&
+          (isOwnerEmailSignedIn() || isValidNonOwnerWalletUpdate());
 
         allow delete: if false;
       }
@@ -736,6 +972,18 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(ecoId);
       }
+    }
+
+    // Remote app version configuration (signed-in read, owner-verified write)
+    match /appConfig/{docId} {
+      allow list: if false;
+      allow get: if isSignedIn() && docId == 'version';
+      allow create, update: if isOwnerEmailSignedIn() &&
+        docId == 'version' &&
+        isValidAppVersionConfig(incoming()) &&
+        incoming().keys().hasAll(['latestVersionName', 'latestVersionCode', 'minSupportedVersionCode', 'releaseNotes', 'updatedAt']) &&
+        incoming().keys().hasOnly(['latestVersionName', 'latestVersionCode', 'minSupportedVersionCode', 'releaseNotes', 'updatedAt']);
+      allow delete: if false;
     }
   }
 }

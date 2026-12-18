@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -682,6 +684,169 @@ fun UraniumMusicPlayerCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary,
                         modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AiSvgPreviewCard(
+    filePath: String,
+    title: String,
+    rationale: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val palette = EclipseTheme.palette
+    var downloadNotice by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(downloadNotice) {
+        if (downloadNotice != null) {
+            delay(2200L)
+            downloadNotice = null
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = palette.cardHighlightedColor,
+        border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.45f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("ai_svg_preview_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Brush,
+                        contentDescription = null,
+                        tint = palette.glow,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = palette.geminiBlueAction.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, palette.geminiBlueAction.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "Vector SVG",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.glow,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.cardColor),
+                contentAlignment = Alignment.Center
+            ) {
+                val bitmap = remember(filePath) {
+                    runCatching {
+                        android.graphics.BitmapFactory.decodeFile(filePath)
+                    }.getOrNull()
+                }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Brush,
+                            contentDescription = null,
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = "Vector Graphic Ready",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+            }
+
+            if (rationale.isNotBlank()) {
+                Text(
+                    text = rationale,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkSecondary
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        val file = File(filePath)
+                        if (file.exists()) {
+                            shareGeneratedMediaFile(context, file, "image/svg+xml")
+                            downloadNotice = "SVG downloaded & shared successfully!"
+                        } else {
+                            downloadNotice = "SVG file not found."
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("download_svg_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Download SVG")
+                }
+            }
+
+            downloadNotice?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = EmeraldSafe.copy(alpha = 0.15f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSafe,
+                        modifier = Modifier.padding(8.dp)
                     )
                 }
             }

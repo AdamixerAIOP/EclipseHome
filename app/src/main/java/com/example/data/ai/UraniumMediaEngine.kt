@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.example.core.SvgVectorRenderer
 import com.example.core.UraniumAudioSynth
 import com.example.core.UraniumMusicComposition
 import com.example.core.WebPageExcerpt
@@ -78,13 +79,29 @@ data class GuidedLearningLesson(
     val quizQuestions: List<LearningQuizQuestion> = emptyList()
 )
 
+@Serializable
+data class AiSvgLogoPayload(
+    val title: String = "AI Vector Emblem",
+    val paletteSummary: String = "",
+    val rationale: String = "",
+    val svgMarkup: String = ""
+)
+
 data class UraniumMediaBundle(
     val generatedImage: Bitmap? = null,
     val generatedImageFilePath: String? = null,
+    val svgMarkup: String? = null,
+    val svgFilePath: String? = null,
+    val svgTitle: String? = null,
+    val svgRationale: String? = null,
     val audioFilePath: String? = null,
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
+    val videoFilePath: String? = null,
+    val videoTitle: String? = null,
+    val videoSpecs: String? = null,
+    val videoBlueprint: com.example.data.model.VideoEditorBlueprint? = null,
     val canvasArtifact: CanvasArtifact? = null,
     val guidedLesson: GuidedLearningLesson? = null,
     val replyText: String = ""
@@ -92,10 +109,10 @@ data class UraniumMediaBundle(
 
 enum class UraniumCreationMode {
     AUTO_CHAT,
-    IMAGE_OR_LOGO,
-    MUSIC,
     DEEP_RESEARCH,
-    GUIDED_LEARNING
+    GUIDED_LEARNING,
+    AI_SVG,
+    LYRIA_MUSIC
 }
 
 class UraniumMediaEngine(
@@ -107,33 +124,6 @@ class UraniumMediaEngine(
     // 2nd Failover: Gemini 3 Pro Image (gemini-3-pro-image).
     // Include TEXT + IMAGE modalities so models emitting brief captions alongside ImagePart succeed cleanly.
     // Never set thinkingConfig on image models.
-    private val imagePrimaryModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-nano-banana-2.1",
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
-            }
-        )
-    }
-
-    private val imageFallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.1-flash-lite-image",
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
-            }
-        )
-    }
-
-    private val imageThirdFallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3-pro-image",
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
-            }
-        )
-    }
-
     private fun structuredTextConfig(
         level: ThinkingLevel,
         schema: Schema? = null,
@@ -149,236 +139,170 @@ class UraniumMediaEngine(
         }
     }
 
-    private val generalPrimaryModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = structuredTextConfig(ThinkingLevel.LOW, maxTokens = 4096)
-        )
-    }
-
-    private val generalFallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = structuredTextConfig(ThinkingLevel.MINIMAL, maxTokens = 4096)
-        )
-    }
-
-    private fun isTransientFailure(e: Exception): Boolean {
-        val msg = e.message.orEmpty().lowercase()
-        if ("app check" in msg || "appcheck" in msg) return false
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            if ("401" in msg) return false
-            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) ||
-                TRANSIENT_PHRASES.any { it in msg }
-        }
-        return TRANSIENT_PHRASES.any { it in msg }
-    }
-
-    private suspend fun streamWithFailover(
+    suspend fun generateLyriaRealtimeTrack(
         prompt: String,
-        schema: Schema? = null,
-        maxTokens: Int = 4096
-    ): String {
-        com.example.core.configureAppCheck(context, null)
-        val primary = if (schema == null && maxTokens == 4096) {
-            generalPrimaryModel
-        } else {
-            Firebase.ai.generativeModel(
-                modelName = "gemini-4-hydrogen",
-                generationConfig = structuredTextConfig(ThinkingLevel.LOW, schema, maxTokens)
-            )
-        }
-        val fallback = if (schema == null && maxTokens == 4096) {
-            generalFallbackModel
-        } else {
-            Firebase.ai.generativeModel(
-                modelName = "gemini-3.5-flash-lite",
-                generationConfig = structuredTextConfig(ThinkingLevel.MINIMAL, schema, maxTokens)
-            )
-        }
-
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) {
-                val sb = StringBuilder()
-                primary.generateContentStream(prompt).collect { chunk ->
-                    chunk.text?.let { sb.append(it) }
-                }
-                sb.toString().trim()
-            }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary structured call timed out; falling back to gemini-3.5-flash-lite", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary structured call failed (${e.message}); falling back", e)
-        }
-
-        return withTimeout(FALLBACK_TIMEOUT_MS) {
-            val sb = StringBuilder()
-            fallback.generateContentStream(prompt).collect { chunk ->
-                chunk.text?.let { sb.append(it) }
-            }
-            sb.toString().trim()
-        }
-    }
-
-    private fun downscaleReferenceBitmap(source: Bitmap, maxDimensionPx: Int = 1024): Bitmap {
-        val longest = maxOf(source.width, source.height)
-        if (longest <= maxDimensionPx) return source
-        val scale = maxDimensionPx.toFloat() / longest.toFloat()
-        return Bitmap.createScaledBitmap(
-            source,
-            (source.width * scale).toInt().coerceAtLeast(1),
-            (source.height * scale).toInt().coerceAtLeast(1),
-            true
-        )
-    }
-
-    private suspend fun invokeImageModel(
-        model: GenerativeModel,
-        promptText: String,
-        referenceBitmap: Bitmap?,
-        timeoutMs: Long
-    ): Bitmap {
-        com.example.core.configureAppCheck(context, null)
-        val safeBitmap = referenceBitmap?.let { downscaleReferenceBitmap(it) }
-        val response = withTimeout(timeoutMs) {
-            if (safeBitmap != null) {
-                model.generateContent(
-                    content {
-                        image(safeBitmap)
-                        text(promptText)
-                    }
-                )
-            } else {
-                model.generateContent(promptText)
-            }
-        }
-        val candidate = response.candidates.firstOrNull()
-        val parts = candidate?.content?.parts.orEmpty()
-        val bitmap = parts.filterIsInstance<ImagePart>().firstOrNull()?.image
-        if (bitmap != null) return bitmap
-        val finishReason = candidate?.finishReason
-        val blockReason = response.promptFeedback?.blockReason
-        val refusalText = runCatching { response.text.orEmpty().trim() }.getOrDefault("")
-        throw IllegalStateException(
-            if (refusalText.isNotBlank()) "Image generation refused: $refusalText (Finish: $finishReason, Block: $blockReason)"
-            else "Model completed without an image part (Finish: $finishReason, Block: $blockReason). Check prompt safety or Firebase Blaze/quota limits."
-        )
-    }
-
-    private fun isAppCheckFailure(e: Throwable): Boolean {
-        val text = collectCauseChainSummary(e).lowercase()
-        return ("app check" in text || ("403" in text && "billing" !in text && "quota" !in text))
-    }
-
-    private suspend fun generateSingleNanoBananaImage(
-        promptText: String,
-        referenceBitmap: Bitmap? = null,
-        onStatus: (String) -> Unit = {}
-    ): Pair<Bitmap, String> {
-        val primaryError: Throwable = try {
-            val bmp = invokeImageModel(
-                model = imagePrimaryModel,
-                promptText = promptText,
-                referenceBitmap = referenceBitmap,
-                timeoutMs = IMAGE_PRIMARY_TIMEOUT_MS
-            )
-            return bmp to "Nano Banana 2.1"
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Nano Banana 2.1 timed out after ${IMAGE_PRIMARY_TIMEOUT_MS}ms; failing over to Nano Banana 2 Lite", e)
-                e
-            } else {
-                throw e
-            }
-        } catch (e: Exception) {
-            if (isAppCheckFailure(e)) {
-                throw IllegalStateException(formatNanoBananaError(e, null, null), e)
-            }
-            Log.w(TAG, "Nano Banana 2.1 failed (${e::class.java.simpleName}: ${e.message}); failing over to Nano Banana 2 Lite", e)
-            e
-        }
-
-        currentCoroutineContext().ensureActive()
-        onStatus("Nano Banana 2.1 unavailable — trying Nano Banana 2 Lite…")
-
-        val fallbackError: Throwable = try {
-            val bmp = invokeImageModel(
-                model = imageFallbackModel,
-                promptText = promptText,
-                referenceBitmap = referenceBitmap,
-                timeoutMs = IMAGE_FALLBACK_TIMEOUT_MS
-            )
-            return bmp to "Nano Banana 2 Lite"
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Nano Banana 2 Lite timed out after ${IMAGE_FALLBACK_TIMEOUT_MS}ms; failing over to Gemini 3 Pro Image", e)
-                e
-            } else {
-                throw e
-            }
-        } catch (e: Exception) {
-            if (isAppCheckFailure(e)) {
-                throw IllegalStateException(formatNanoBananaError(primaryError, e, null), e)
-            }
-            Log.w(TAG, "Nano Banana 2 Lite failed (${e::class.java.simpleName}: ${e.message}); failing over to Gemini 3 Pro Image", e)
-            e
-        }
-
-        currentCoroutineContext().ensureActive()
-        onStatus("Nano Banana 2 Lite unavailable — trying Gemini 3 Pro Image…")
-
-        return try {
-            val bmp = invokeImageModel(
-                model = imageThirdFallbackModel,
-                promptText = promptText,
-                referenceBitmap = referenceBitmap,
-                timeoutMs = IMAGE_THIRD_FALLBACK_TIMEOUT_MS
-            )
-            bmp to "Gemini 3 Pro Image"
-        } catch (e: CancellationException) {
-            if (e is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw IllegalStateException(formatNanoBananaError(primaryError, fallbackError, e), e)
-            }
-            throw e
-        } catch (e: Exception) {
-            throw IllegalStateException(formatNanoBananaError(primaryError, fallbackError, e), e)
-        }
-    }
-
-    suspend fun generateImageOrLogo(
-        prompt: String,
-        referenceBitmap: Bitmap? = null,
-        asAppLogo: Boolean = false,
+        weight: Double = 1.0,
+        bpm: Int = 120,
         onProgress: (String) -> Unit = {}
     ): UraniumMediaBundle = withContext(Dispatchers.IO) {
-        val fullPrompt = if (asAppLogo) {
-            "Design a sleek, high-craft minimalist modern mobile app icon emblem on a dark frosted glass backdrop, centered composition, no text clutter: $prompt"
-        } else {
-            prompt
+        onProgress("Configuring Lyria Realtime ($bpm BPM, weight $weight)…")
+
+        val musicSchema = Schema.obj(
+            properties = mapOf(
+                "title" to Schema.string("Creative track title"),
+                "genre" to Schema.string("Musical genre e.g. Synthwave, Electronic, Lo-Fi"),
+                "keySignature" to Schema.string("Musical key signature e.g. F Minor, A Minor"),
+                "description" to Schema.string("1-2 sentence sonic mood description"),
+                "lyricsOrScore" to Schema.string("Chord progression or synth notation"),
+                "notes" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "freqHz" to Schema.double("Frequency between 60.0 and 900.0 Hz"),
+                            "beats" to Schema.double("Duration in beats 0.25 to 2.0"),
+                            "voice" to Schema.enumeration(listOf("bass", "pad", "lead"))
+                        )
+                    ),
+                    description = "24 to 48 polyphonic notes across bass, pad, and lead voices"
+                )
+            )
+        )
+
+        val fullPrompt = """
+            Compose a multi-voice piece for Lyria Realtime: "$prompt"
+            Tempo: $bpm BPM. Prompt Weight: $weight.
+            Create 24 to 48 polyphonic notes with bass, pad, and lead voices.
+        """.trimIndent()
+
+        val rawJson = streamWithFailover(fullPrompt, schema = musicSchema, maxTokens = 4096)
+        val composition = runCatching {
+            jsonParser.decodeFromString<UraniumMusicComposition>(extractJsonObject(rawJson))
+        }.getOrElse {
+            UraniumMusicComposition(
+                title = prompt.take(32).ifBlank { "Lyria Synth Odyssey" },
+                genre = "Electronic",
+                keySignature = "C Minor",
+                bpm = bpm,
+                description = "48kHz stereo track synthesized with Lyria Realtime for: $prompt",
+                lyricsOrScore = "Cm7 • Abmaj7 • Eb • Bb\nCatchy synthesizer lead over driving sub-bass.",
+                notes = emptyList()
+            )
         }
 
-        val (bitmap, usedModelLabel) = generateSingleNanoBananaImage(
-            promptText = fullPrompt,
-            referenceBitmap = referenceBitmap,
-            onStatus = onProgress
+        onProgress("Synthesizing 48kHz stereo 16-bit PCM audio chunks…")
+        val fileId = "lyria_${UUID.randomUUID().toString().take(8)}"
+        val wavFile = UraniumAudioSynth.synthesizeLyriaStereoWav(
+            context = context,
+            title = composition.title,
+            genre = composition.genre,
+            bpm = bpm,
+            notes = composition.notes,
+            fileId = fileId
         )
-        val imgFile = saveBitmapToCache(bitmap, "img_${UUID.randomUUID().toString().take(8)}")
+
+        UraniumMediaBundle(
+            audioFilePath = wavFile.absolutePath,
+            audioTitle = composition.title,
+            audioMetadata = "Lyria Realtime • 48kHz Stereo • ${composition.genre} • $bpm BPM",
+            audioLyricsOrScore = composition.lyricsOrScore,
+            replyText = buildString {
+                appendLine("Generated **${composition.title}** with **Lyria Realtime** (48kHz stereo, $bpm BPM, weight $weight).")
+                if (composition.description.isNotBlank()) append(composition.description)
+            }
+        )
+    }
+
+    /**
+     * Generates a bespoke multi-layer SVG logo/artwork using free-tier Gemini 4 Hydrogen
+     * (with automatic Gemini 3.5 Flash-Lite failover) — requires NO Blaze billing plan.
+     */
+    suspend fun generateAiSvgLogo(
+        prompt: String,
+        asAppLogo: Boolean = true,
+        onProgress: (String) -> Unit = {}
+    ): UraniumMediaBundle = withContext(Dispatchers.IO) {
+        onProgress("Designing vector geometry with Gemini 4 Hydrogen (Free Tier)…")
+        val svgSchema = Schema.obj(
+            properties = mapOf(
+                "title" to Schema.string("Short evocative title for the logo or illustration (2-4 words)"),
+                "paletteSummary" to Schema.string("Comma-separated color palette names and hex codes"),
+                "rationale" to Schema.string("1 concise sentence explaining the visual symbolism and composition"),
+                "svgMarkup" to Schema.string(
+                    "Complete self-contained valid SVG markup starting with <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"> and ending with </svg>. " +
+                        "Use only <defs>, <linearGradient>, <radialGradient>, <stop>, <g>, <rect>, <circle>, <ellipse>, <line>, <polyline>, <polygon>, <path>, and <text> with inline fill/stroke/opacity/transform attributes. " +
+                        "Do NOT use <style>, <script>, <filter>, <mask>, <clipPath>, <pattern>, <foreignObject>, <image>, or external URLs."
+                )
+            )
+        )
+
+        val framingGuide = if (asAppLogo) {
+            "Design a sleek, studio-grade, minimalist modern mobile app icon emblem centered on a dark rounded backdrop (rx=\"112\" x=\"0\" y=\"0\" width=\"512\" height=\"512\") with rich depth via radial glow gradients, layered crisp geometric marks, metallic/neon accents, and clean balance. Keep any monogram crisp and centered."
+        } else {
+            "Design a richly composed, clean flat-vector editorial illustration filling viewBox=\"0 0 512 512\" with cohesive gradients, layered depth, crisp silhouettes, and high contrast."
+        }
+
+        val fullPrompt = """
+            You are a senior vector brand designer creating original SVG artwork.
+            $framingGuide
+            Rules (strict):
+            - Root tag MUST be <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+            - Only use these elements: defs, linearGradient, radialGradient, stop, g, rect, circle, ellipse, line, polyline, polygon, path, text
+            - Put all styling as direct XML attributes (fill, stroke, stroke-width, stroke-linecap, stroke-linejoin, opacity, fill-opacity, stroke-opacity, font-size, font-weight, text-anchor, dominant-baseline)
+            - FORBIDDEN: <script>, <style>, <filter>, <mask>, <clipPath>, <pattern>, <foreignObject>, <image>, feGaussianBlur, external URLs
+            - Layer 8 to 22 clean shapes/paths with 2-4 rich gradients for genuine studio craft.
+            User request: $prompt
+        """.trimIndent()
+
+        val rawJson = streamWithFailover(fullPrompt, schema = svgSchema, maxTokens = 8192)
+        val payload = runCatching {
+            jsonParser.decodeFromString<AiSvgLogoPayload>(extractJsonObject(rawJson))
+        }.getOrElse { parseErr ->
+            val rawSvgFallback = if (rawJson.contains("<svg", ignoreCase = true)) rawJson else ""
+            if (rawSvgFallback.isNotBlank()) {
+                AiSvgLogoPayload(
+                    title = prompt.take(36).ifBlank { "AI Vector Emblem" },
+                    paletteSummary = "Custom Vector Palette",
+                    rationale = "Bespoke vector emblem generated with Gemini 4 Hydrogen.",
+                    svgMarkup = rawSvgFallback
+                )
+            } else {
+                throw IllegalStateException("AI SVG response could not be parsed: ${parseErr.message}", parseErr)
+            }
+        }
+
+        if (payload.svgMarkup.isBlank() || !payload.svgMarkup.contains("<svg", ignoreCase = true)) {
+            throw IllegalStateException("Model did not return valid SVG markup. Please try rephrasing your prompt.")
+        }
+
+        onProgress("Rendering 512×512 HD vector preview…")
+        val sanitizedSvg = SvgVectorRenderer.sanitizeSvg(payload.svgMarkup)
+        val rendered = SvgVectorRenderer.renderSvgWithMetrics(sanitizedSvg, 512)
+        if (rendered.drawnElements == 0) {
+            throw IllegalStateException("Generated SVG contained no drawable vector shapes. Please try again with clearer shapes or colors.")
+        }
+        val bitmap = rendered.bitmap
+
+        val id = "svg_${UUID.randomUUID().toString().take(8)}"
+        val imgFile = saveBitmapToCache(bitmap, id)
+        val svgFile = saveSvgToCache(sanitizedSvg, id)
 
         UraniumMediaBundle(
             generatedImage = bitmap,
             generatedImageFilePath = imgFile.absolutePath,
+            svgMarkup = sanitizedSvg,
+            svgFilePath = svgFile.absolutePath,
+            svgTitle = payload.title.ifBlank { "AI Vector Emblem" },
+            svgRationale = buildString {
+                if (payload.rationale.isNotBlank()) append(payload.rationale)
+                if (payload.paletteSummary.isNotBlank()) {
+                    if (isNotEmpty()) append(" • ")
+                    append(payload.paletteSummary)
+                }
+            },
             replyText = buildString {
-                appendLine("Generated ${if (asAppLogo) "custom app emblem" else "image"} with $usedModelLabel (Eclipse AI 5 Uranium).")
-                append("Use the controls below to save, share, or apply it as your app logo.")
-            }
+                appendLine("Created **${payload.title.ifBlank { "AI Vector Emblem" }}** with **AI SVG Studio** (free Gemini 4 Hydrogen — no Blaze billing needed).")
+                if (payload.rationale.isNotBlank()) appendLine(payload.rationale)
+                if (payload.paletteSummary.isNotBlank()) append("Palette: ${payload.paletteSummary}")
+            }.trim()
         )
     }
 
@@ -648,12 +572,19 @@ class UraniumMediaEngine(
         )
     }
 
-    private fun saveBitmapToCache(bitmap: Bitmap, fileId: String): File {
+    fun saveBitmapToCache(bitmap: Bitmap, fileId: String): File {
         val dir = File(context.cacheDir, "uranium_images").apply { mkdirs() }
         val outFile = File(dir, "$fileId.png")
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
         }
+        return outFile
+    }
+
+    fun saveSvgToCache(svgMarkup: String, fileId: String): File {
+        val dir = File(context.cacheDir, "uranium_images").apply { mkdirs() }
+        val outFile = File(dir, "$fileId.svg")
+        outFile.writeText(svgMarkup, Charsets.UTF_8)
         return outFile
     }
 

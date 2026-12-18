@@ -327,8 +327,13 @@ object EclipseLiveCoordinator {
                 val routines = repo.observeCachedRoutines(uid).first()
                 val rules = repo.observeCachedRules(uid).first()
 
-                val walletStore = EncryptedWalletStore(appCtx)
-                val wallet = walletStore.loadForUser(uid, email, user?.isEmailVerified ?: false)
+                val walletStore = EncryptedWalletStore.getInstance(appCtx)
+                val resolvedEmail = email.trim().ifBlank {
+                    user?.providerData?.firstNotNullOfOrNull { info ->
+                        info.email?.trim()?.takeIf { it.isNotBlank() }
+                    }.orEmpty()
+                }
+                val wallet = walletStore.loadForUser(uid, resolvedEmail, user?.isEmailVerified ?: false)
                 val activeModel = if (wallet.isFullPremium) EclipseAiModel.URANIUM else EclipseAiModel.RADIUM
 
                 val res = assistant.sendUserMessage(

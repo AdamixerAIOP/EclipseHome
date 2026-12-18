@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
@@ -46,7 +47,9 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material.icons.rounded.Tune
@@ -57,6 +60,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +99,8 @@ import com.example.core.EclipseAccessibilityService
 import com.example.core.EclipseLiveCoordinator
 import com.example.core.LocationPermissionLevel
 import com.example.core.TrustedAppChecker
+import com.example.core.VectorEmblemSpec
+import com.example.core.getAppCheckStatus
 import com.example.data.model.AiSkill
 import com.example.data.model.AnimationStyleSetting
 import com.example.data.model.CloudSyncUiState
@@ -117,6 +123,7 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonSos
 import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
+import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.WhitePure
 import java.text.DateFormat
 import java.util.Date
@@ -139,11 +146,26 @@ fun SettingsScreen(
     onImportCustomLogoUri: (Uri) -> Unit,
     onGenerateCustomLogoPrompt: (String) -> Unit,
     onClearCustomLogo: () -> Unit,
+    logoErrorMessage: String? = null,
+    onDismissLogoError: () -> Unit = {},
+    onApplyVectorEmblem: (VectorEmblemSpec) -> Unit = {},
+    isGeneratingAiSvg: Boolean = false,
+    aiSvgProgressText: String? = null,
+    generatedAiSvgLogo: com.example.ui.viewmodel.GeneratedAiSvgLogoState? = null,
+    onGenerateAiSvgLogo: (String) -> Unit = {},
+    onApplyGeneratedAiSvgLogo: () -> Unit = {},
     onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit,
     onImportEcosystemDevices: (TrustedEcosystem, List<EcosystemDeviceTemplate>) -> Unit,
     onToggleAiSkill: (AiSkill, Boolean) -> Unit,
     onEnableAllAiSkills: () -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
+    onOpenGiftDialog: () -> Unit = {},
+    versionInfo: com.example.core.AppVersionInfo = com.example.core.AppVersionInfo(),
+    isPublishingVersion: Boolean = false,
+    onCheckVersionNow: () -> Unit = {},
+    onPublishCurrentVersion: () -> Unit = {},
+    onReplayTutorial: () -> Unit = {},
+    onShowWhatsNew: () -> Unit = {},
     onRequireGoogleSignIn: () -> Unit,
     extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
@@ -217,8 +239,9 @@ fun SettingsScreen(
         }
     }
 
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -257,8 +280,10 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = palette.glow, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
+                    val isOwnerAccount = walletState.isLifetimeOwner || EclipsePlanLimits.isOwnerEmail(currentUserEmail)
                     Text(
                         text = when {
+                            isOwnerAccount -> "Owner • ${walletState.coins}c"
                             isPremium -> "Pro • ${walletState.coins}c"
                             hasLiteOrFull -> "Lite • ${walletState.coins}c"
                             else -> "${walletState.coins}c"
@@ -716,33 +741,35 @@ fun SettingsScreen(
                         }
                     }
                     if (isPremium) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = logoPrompt,
-                            onValueChange = { logoPrompt = it },
-                            label = { Text("Describe custom logo for Uranium AI…") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        DualLogoCreatorCard(
+                            isPremium = isPremium,
+                            isGeneratingLogo = isGeneratingLogo,
+                            logoErrorMessage = logoErrorMessage,
+                            onDismissLogoError = onDismissLogoError,
+                            onGenerateCustomLogoPrompt = onGenerateCustomLogoPrompt,
+                            onApplyVectorEmblem = onApplyVectorEmblem,
+                            isGeneratingAiSvg = isGeneratingAiSvg,
+                            aiSvgProgressText = aiSvgProgressText,
+                            generatedAiSvgLogo = generatedAiSvgLogo,
+                            onGenerateAiSvgLogo = onGenerateAiSvgLogo,
+                            onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { onGenerateCustomLogoPrompt(logoPrompt) },
-                            enabled = !isGeneratingLogo,
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.geminiBlueAction, contentColor = WhitePure),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_generate_logo_button")
-                        ) {
-                            if (isGeneratingLogo) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = WhitePure, strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Generating with Eclipse AI 5 Uranium…")
-                            } else {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Create Logo with Eclipse AI 5 Uranium")
-                            }
-                        }
+                    }
+                    val appCheckInfo = remember { getAppCheckStatus() }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = EmeraldSafe,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = appCheckInfo.summary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkSecondary
+                        )
                     }
                 }
             }
@@ -1111,17 +1138,79 @@ fun SettingsScreen(
         }
 
         item {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_guide_whats_new_card")
+            ) {
+                Text(
+                    text = "App Guide & Release Notes",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Replay the interactive 7-step EclipseHome tour or review everything new in v${BuildConfig.VERSION_NAME}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkSecondary
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onReplayTutorial,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_replay_tutorial_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.School,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("App Tutorial", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onShowWhatsNew,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_whats_new_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NewReleases,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("What's New", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = "EclipseHome v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.inkSecondary
+                AppVersionStatusCard(
+                    versionInfo = versionInfo,
+                    isOwner = walletState.isLifetimeOwner || EclipsePlanLimits.isOwnerEmail(currentUserEmail),
+                    isGuestMode = isGuestMode,
+                    isPublishing = isPublishingVersion,
+                    onCheckNow = onCheckVersionNow,
+                    onPublishCurrentVersion = onPublishCurrentVersion
                 )
                 Text(
                     text = "Eclipse AI 5 Uranium • End-to-End Encrypted Cloud",
@@ -1131,7 +1220,25 @@ fun SettingsScreen(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(24.dp)) }
+        item { Spacer(modifier = Modifier.height(76.dp)) }
+    }
+
+    FloatingActionButton(
+        onClick = {
+            if (isGuestMode) onRequireGoogleSignIn() else onOpenGiftDialog()
+        },
+        containerColor = if (isGuestMode) palette.cardColor else palette.primary,
+        contentColor = if (isGuestMode) palette.inkSecondary else (if (palette.isDark) ObsidianVoid else WhitePure),
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(end = 16.dp, bottom = extraBottomPadding + 12.dp)
+            .testTag("settings_gift_fab")
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CardGiftcard,
+            contentDescription = if (isGuestMode) "Sign in to gift a plan" else "Gift a Plan"
+        )
+    }
     }
 
     val ecoToImport = importDialogEcosystem

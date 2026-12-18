@@ -57,7 +57,7 @@ class ExampleRobolectricTest {
     assertEquals("EclipseHome", appName)
     assertEquals("gemini-4-hydrogen", EclipseAiModel.URANIUM.backendModelName)
     assertEquals("gemini-4-hydrogen", EclipseAiModel.RADIUM.backendModelName)
-    assertEquals("gemini-4-argon", EclipseAiModel.LIGHT_3_5.backendModelName)
+    assertEquals("gemini-4-hydrogen", EclipseAiModel.LIGHT_3_5.backendModelName)
     assertEquals("Eclipse AI 3.5 Light", EclipseAiModel.LIGHT_3_5.displayName)
     assertEquals(
       EclipseAiModel.entries.indexOf(EclipseAiModel.HYDROGEN) + 1,

@@ -32,8 +32,10 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraEnhance
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LibraryAdd
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,47 +95,47 @@ data class UraniumModeRecommendation(
 )
 
 fun uraniumModeIcon(mode: UraniumCreationMode?): ImageVector = when (mode) {
-    UraniumCreationMode.IMAGE_OR_LOGO -> Icons.Rounded.Image
-    UraniumCreationMode.MUSIC -> Icons.Rounded.MusicNote
     UraniumCreationMode.AUTO_CHAT -> Icons.Rounded.LibraryAdd
     UraniumCreationMode.DEEP_RESEARCH -> Icons.Rounded.Science
     UraniumCreationMode.GUIDED_LEARNING -> Icons.AutoMirrored.Rounded.MenuBook
+    UraniumCreationMode.AI_SVG -> Icons.Rounded.Brush
+    UraniumCreationMode.LYRIA_MUSIC -> Icons.Rounded.Headphones
     null -> Icons.Rounded.Tune
 }
 
 fun uraniumModeSheetTitle(mode: UraniumCreationMode): String = when (mode) {
-    UraniumCreationMode.IMAGE_OR_LOGO -> "Create Images"
-    UraniumCreationMode.MUSIC -> "Create Music"
     UraniumCreationMode.AUTO_CHAT -> "Canvas"
     UraniumCreationMode.DEEP_RESEARCH -> "Deep Research"
     UraniumCreationMode.GUIDED_LEARNING -> "Guided Learning"
+    UraniumCreationMode.AI_SVG -> "AI SVG Studio"
+    UraniumCreationMode.LYRIA_MUSIC -> "Lyria Music"
 }
 
 fun uraniumModeShortLabel(mode: UraniumCreationMode): String = when (mode) {
-    UraniumCreationMode.IMAGE_OR_LOGO -> "Images"
-    UraniumCreationMode.MUSIC -> "Music"
     UraniumCreationMode.AUTO_CHAT -> "Canvas"
     UraniumCreationMode.DEEP_RESEARCH -> "Deep Research"
     UraniumCreationMode.GUIDED_LEARNING -> "Guided Learning"
+    UraniumCreationMode.AI_SVG -> "AI SVG"
+    UraniumCreationMode.LYRIA_MUSIC -> "Lyria Music"
 }
 
 fun uraniumModeSubtitle(mode: UraniumCreationMode, defaultSearchEngineName: String): String = when (mode) {
-    UraniumCreationMode.IMAGE_OR_LOGO -> "Generate & edit images via Nano Banana 2.1"
-    UraniumCreationMode.MUSIC -> "Compose playable WAV tracks with scrubber"
     UraniumCreationMode.AUTO_CHAT -> "Interactive HTML previews, code & slide decks"
     UraniumCreationMode.DEEP_RESEARCH -> "Detailed reports via $defaultSearchEngineName"
     UraniumCreationMode.GUIDED_LEARNING -> "Step-by-step lessons & interactive quizzes"
+    UraniumCreationMode.AI_SVG -> "Scalable vector graphics & custom vector illustrations"
+    UraniumCreationMode.LYRIA_MUSIC -> "48kHz stereo tracks & weighted prompts"
 }
 
 fun uraniumComposerPlaceholder(
     mode: UraniumCreationMode?,
     defaultSearchEngineName: String
 ): String = when (mode) {
-    UraniumCreationMode.IMAGE_OR_LOGO -> "Describe your image"
-    UraniumCreationMode.MUSIC -> "Describe your music track"
     UraniumCreationMode.AUTO_CHAT -> "Code, write, or design in Canvas"
     UraniumCreationMode.DEEP_RESEARCH -> "Research via $defaultSearchEngineName"
     UraniumCreationMode.GUIDED_LEARNING -> "What do you want to learn?"
+    UraniumCreationMode.AI_SVG -> "Describe vector artwork or logo to create with AI…"
+    UraniumCreationMode.LYRIA_MUSIC -> "Describe a track to compose with Lyria Realtime…"
     null -> "Try @ for devices or describe anything…"
 }
 
@@ -140,9 +143,11 @@ private fun skillIcon(skill: AiSkill): ImageVector = when (skill) {
     AiSkill.SMART_HOME_CONTROL -> Icons.Rounded.Home
     AiSkill.CUSTOM_DEVICE_FUNCTIONS -> Icons.Rounded.AutoAwesome
     AiSkill.VOICE_ACCESS_PHONE -> Icons.Rounded.AccessibilityNew
-    AiSkill.IMAGE_LOGO_GEN -> Icons.Rounded.Image
-    AiSkill.MUSIC_GEN -> Icons.Rounded.GraphicEq
+    AiSkill.WAVE_AUDIO_STUDIO -> Icons.Rounded.GraphicEq
+    AiSkill.PORTAL_VISUAL_STUDIO -> Icons.Rounded.Image
     AiSkill.DEEP_RESEARCH -> Icons.Rounded.Science
+    AiSkill.AI_SVG_STUDIO -> Icons.Rounded.Brush
+    AiSkill.LYRIA_MUSIC_STUDIO -> Icons.Rounded.Headphones
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,11 +228,11 @@ fun UraniumComposerBottomSheet(
 
                 // Uranium Modes List WITHOUT checkmarks (Photo 1 layout)
                 val modes = listOf(
-                    UraniumCreationMode.IMAGE_OR_LOGO,
-                    UraniumCreationMode.MUSIC,
                     UraniumCreationMode.AUTO_CHAT,
                     UraniumCreationMode.DEEP_RESEARCH,
-                    UraniumCreationMode.GUIDED_LEARNING
+                    UraniumCreationMode.GUIDED_LEARNING,
+                    UraniumCreationMode.AI_SVG,
+                    UraniumCreationMode.LYRIA_MUSIC
                 )
                 modes.forEach { mode ->
                     val isActive = creationMode == mode
@@ -688,114 +693,6 @@ private fun recommendationsForMode(
     mode: UraniumCreationMode,
     defaultSearchEngineName: String
 ): List<UraniumModeRecommendation> = when (mode) {
-    UraniumCreationMode.IMAGE_OR_LOGO -> listOf(
-        UraniumModeRecommendation(
-            id = "img_technicolor",
-            title = "Technicolor",
-            subtitle = "Bold neon editorial lighting",
-            category = "Style",
-            prompt = "Generate a vibrant technicolor editorial artwork of a futuristic glass smart home interior with warm coral and cyan rim lights.",
-            colors = listOf(Color(0xFF0EA5E9), Color(0xFFEC4899), Color(0xFFF59E0B)),
-            motif = 0,
-            icon = Icons.Rounded.Image
-        ),
-        UraniumModeRecommendation(
-            id = "img_soft_portrait",
-            title = "Soft Daylight",
-            subtitle = "Warm window architecture",
-            category = "Style",
-            prompt = "Create a calm sunlit Nordic living room scene with natural oak furniture, smart ambient lamps, and soft afternoon window light.",
-            colors = listOf(Color(0xFF334155), Color(0xFFD97706), Color(0xFF1E293B)),
-            motif = 1,
-            icon = Icons.Rounded.Image
-        ),
-        UraniumModeRecommendation(
-            id = "img_app_logo",
-            title = "Glass Orb Logo",
-            subtitle = "Custom EclipseHome emblem",
-            category = "Logos",
-            prompt = "Design a minimal luxury EclipseHome app icon badge featuring a luminous sapphire and emerald eclipse orb on obsidian glass.",
-            colors = listOf(Color(0xFF1E3A8A), Color(0xFF06B6D4), Color(0xFF0F172A)),
-            motif = 3,
-            icon = Icons.Rounded.AutoAwesome
-        ),
-        UraniumModeRecommendation(
-            id = "img_isometric",
-            title = "Isometric Villa",
-            subtitle = "3D miniature cutaway",
-            category = "Smart Home",
-            prompt = "Render an isometric 3D diorama of a two-story smart villa showing glowing smart lights, rooftop solar panels, and climate sensors.",
-            colors = listOf(Color(0xFF059669), Color(0xFF0D9488), Color(0xFF134E4A)),
-            motif = 0,
-            icon = Icons.Rounded.Home
-        ),
-        UraniumModeRecommendation(
-            id = "img_enamel_pin",
-            title = "Metallic Emblem",
-            subtitle = "Clean vector crest",
-            category = "Logos",
-            prompt = "Create a brushed titanium enamel-style geometric shield logo for a smart home sanctuary with subtle gold highlights.",
-            colors = listOf(Color(0xFF475569), Color(0xFFCA8A04), Color(0xFF1E293B)),
-            motif = 3,
-            icon = Icons.Rounded.AutoAwesome
-        ),
-        UraniumModeRecommendation(
-            id = "img_top_view",
-            title = "Top-Down Plan",
-            subtitle = "Architectural floor view",
-            category = "Smart Home",
-            prompt = "Create a sleek overhead architectural concept render of a modern smart apartment with warm recessed lighting zones.",
-            colors = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFF1E1B4B)),
-            motif = 1,
-            icon = Icons.Rounded.Home
-        )
-    )
-
-
-
-    UraniumCreationMode.MUSIC -> listOf(
-        UraniumModeRecommendation(
-            id = "mus_lofi",
-            title = "Midnight Lo-Fi",
-            subtitle = "Warm Rhodes & chill beat",
-            category = "Focus",
-            prompt = "Compose a warm midnight lo-fi instrumental track with mellow electric chords and soft rain ambiance for evening reading.",
-            colors = listOf(Color(0xFF6D28D9), Color(0xFFDB2777), Color(0xFF1E1B4B)),
-            motif = 2,
-            icon = Icons.Rounded.MusicNote
-        ),
-        UraniumModeRecommendation(
-            id = "mus_synthwave",
-            title = "Synthwave Drive",
-            subtitle = "Retro analog pulse",
-            category = "Electronic",
-            prompt = "Synthesize an energetic 112 BPM retro synthwave track with shimmering arpeggios and deep neon bassline.",
-            colors = listOf(Color(0xFFEC4899), Color(0xFF6366F1), Color(0xFF0F172A)),
-            motif = 2,
-            icon = Icons.Rounded.GraphicEq
-        ),
-        UraniumModeRecommendation(
-            id = "mus_sunrise",
-            title = "Acoustic Morning",
-            subtitle = "Gentle home wake-up chime",
-            category = "Ambient",
-            prompt = "Create an uplifting gentle morning chime and acoustic harmonic melody ideal for a smart home Good Morning routine.",
-            colors = listOf(Color(0xFFD97706), Color(0xFF10B981), Color(0xFF1F2937)),
-            motif = 1,
-            icon = Icons.Rounded.MusicNote
-        ),
-        UraniumModeRecommendation(
-            id = "mus_deep_focus",
-            title = "Deep Focus Pulse",
-            subtitle = "Minimal binaural calm",
-            category = "Focus",
-            prompt = "Generate a smooth minimalist ambient synthesizer pad at 72 BPM designed for deep work and zero distractions.",
-            colors = listOf(Color(0xFF0EA5E9), Color(0xFF14B8A6), Color(0xFF0F172A)),
-            motif = 3,
-            icon = Icons.Rounded.GraphicEq
-        )
-    )
-
     UraniumCreationMode.AUTO_CHAT -> listOf(
         UraniumModeRecommendation(
             id = "can_night_spec",
@@ -922,6 +819,52 @@ private fun recommendationsForMode(
             colors = listOf(Color(0xFFD97706), Color(0xFFEA580C), Color(0xFF1F2937)),
             motif = 0,
             icon = Icons.AutoMirrored.Rounded.MenuBook
+        )
+    )
+
+    UraniumCreationMode.AI_SVG -> listOf(
+        UraniumModeRecommendation(
+            id = "svg_smart_home_emblem",
+            title = "Smart Home Emblem",
+            subtitle = "Vector SVG App Icon",
+            category = "Vector Logos",
+            prompt = "A sleek modern smart home hub emblem badge with glowing connection node and shield in vector SVG style",
+            colors = listOf(Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF0F172A)),
+            motif = 0,
+            icon = Icons.Rounded.Brush
+        ),
+        UraniumModeRecommendation(
+            id = "svg_cyber_fox",
+            title = "Geometric Fox",
+            subtitle = "Low-Poly Vector Illustration",
+            category = "Illustrations",
+            prompt = "A geometric low-poly vector illustration of a futuristic cyber fox head with neon cyan and magenta gradients",
+            colors = listOf(Color(0xFF06B6D4), Color(0xFFEC4899), Color(0xFF0F172A)),
+            motif = 1,
+            icon = Icons.Rounded.Brush
+        )
+    )
+
+    UraniumCreationMode.LYRIA_MUSIC -> listOf(
+        UraniumModeRecommendation(
+            id = "lyria_upbeat_synth",
+            title = "Heavy Synth Anthem",
+            subtitle = "120 BPM • 48kHz Stereo",
+            category = "Electronic",
+            prompt = "Upbeat electronic track with heavy bass and catchy synth melody at 120 BPM.",
+            colors = listOf(Color(0xFF3B82F6), Color(0xFF8B5CF6), Color(0xFF030712)),
+            motif = 3,
+            icon = Icons.Rounded.Headphones
+        ),
+        UraniumModeRecommendation(
+            id = "lyria_lofi_evening",
+            title = "Evening Ambient Lounge",
+            subtitle = "84 BPM • 48kHz Stereo",
+            category = "Ambient",
+            prompt = "Warm lo-fi ambient track with Rhodes electric piano, mellow sub-bass, and gentle analog vinyl warmth.",
+            colors = listOf(Color(0xFF10B981), Color(0xFF0D9488), Color(0xFF064E3B)),
+            motif = 1,
+            icon = Icons.Rounded.Headphones
         )
     )
 }
