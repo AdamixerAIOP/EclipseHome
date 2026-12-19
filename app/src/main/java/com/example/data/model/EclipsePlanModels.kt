@@ -448,7 +448,7 @@ enum class EclipseAiModel(
         id = "portal_3_9",
         displayName = "Eclipse AI 3.9 Portal",
         shortTitle = "3.9 Portal",
-        subtitle = "Create images, camera coaching & photo editing (Gemini 4 Helium)",
+        subtitle = "Create AI SVG art, camera coaching & photo editing (Gemini 4 Helium)",
         statedCapacityBadge = "1,000,000 Lite • Unlimited Pro",
         maxCurrencyTokens = EclipsePlanLimits.LITE_PORTAL_3_9_TOKEN_CAP,
         backendModelName = "gemini-4-hydrogen",
@@ -618,8 +618,8 @@ enum class AiSkill(
     ),
     PORTAL_VISUAL_STUDIO(
         id = "portal_visual_studio",
-        label = "Portal 3.9 Image & Camera",
-        description = "Create images, coach camera shots, and edit photos (Gemini 4 Helium)",
+        label = "Portal 3.9 SVG & Camera",
+        description = "Create advanced AI SVG art, coach camera shots, and edit photos (Gemini 4 Helium)",
         requiresPremium = true
     ),
     DEEP_RESEARCH(
@@ -631,13 +631,25 @@ enum class AiSkill(
     AI_SVG_STUDIO(
         id = "ai_svg_studio",
         label = "AI SVG Studio",
-        description = "Generate scalable vector graphic (SVG) illustrations with AI and download actions",
+        description = "Multi-layer HD SVG graphics with style presets, code inspector, quick edits & SVG/PNG downloads",
+        requiresPremium = true
+    ),
+    VEO_VIDEO_STUDIO(
+        id = "veo_video_studio",
+        label = "Veo 3.1 Video Studio",
+        description = "Generate short MP4 clips with 16:9 / 9:16 aspect & 720p / 1080p resolution options",
         requiresPremium = true
     ),
     LYRIA_MUSIC_STUDIO(
         id = "lyria_music_studio",
         label = "Lyria Music Studio",
         description = "Stream 48kHz stereo tracks with weighted prompts and tempo tuning via Lyria Realtime",
+        requiresPremium = true
+    ),
+    FILE_STUDIO(
+        id = "file_studio",
+        label = "All Files & File Studio",
+        description = "Multi-file picker, read/create/edit any extension, previews, PDF, ZIP & source bundles",
         requiresPremium = true
     );
 
@@ -646,9 +658,76 @@ enum class AiSkill(
             "music_gen" -> WAVE_AUDIO_STUDIO
             "image_logo_gen" -> PORTAL_VISUAL_STUDIO
             "svg", "ai_svg", "vector_svg", "svg_gen" -> AI_SVG_STUDIO
+            "veo", "veo_video", "video_gen" -> VEO_VIDEO_STUDIO
             "lyria", "lyria_music", "music_creator" -> LYRIA_MUSIC_STUDIO
+            "files", "all_files", "file_explorer", "file_creator" -> FILE_STUDIO
             else -> entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) }
         }
+    }
+}
+
+enum class AiSvgStylePreset(
+    val id: String,
+    val label: String,
+    val guidance: String
+) {
+    LOGO(
+        id = "logo",
+        label = "Logo",
+        guidance = "Sleek, minimalist modern mobile app icon emblem centered on a rounded backdrop (rx=\"112\"), rich radial glow, crisp geometric mark, balanced negative space, metallic/neon accents."
+    ),
+    ICON(
+        id = "icon",
+        label = "Icon",
+        guidance = "Crisp UI vector icon with bold rounded strokes (stroke-width 14-22), clean geometric symmetry, cohesive 2-tone gradient fill, high legibility at small sizes."
+    ),
+    ILLUSTRATION(
+        id = "illustration",
+        label = "Illustration",
+        guidance = "Richly composed multi-layer flat-vector editorial illustration filling viewBox=\"0 0 512 512\" with cohesive gradients, foreground/midground/background depth, crisp silhouettes, and high contrast."
+    ),
+    BADGE(
+        id = "badge",
+        label = "Badge",
+        guidance = "Circular emblem badge/crest with concentric outer rings, balanced heraldic or geometric centerpiece, crisp accent strokes, and optional clean bottom label."
+    ),
+    MINIMAL(
+        id = "minimal",
+        label = "Minimal",
+        guidance = "Ultra-clean Swiss minimalist vector mark using 3-7 deliberate geometric primitives, generous breathing room, and a single striking gradient accent."
+    ),
+    ISOMETRIC(
+        id = "isometric",
+        label = "Isometric",
+        guidance = "Crisp 30-degree isometric 3D vector composition with clearly shaded top/left/right faces, subtle specular highlights, and layered geometric depth."
+    );
+
+    companion object {
+        fun fromId(raw: String?): AiSvgStylePreset =
+            entries.firstOrNull {
+                it.id.equals(raw?.trim(), ignoreCase = true) ||
+                    it.label.equals(raw?.trim(), ignoreCase = true)
+            } ?: ILLUSTRATION
+    }
+}
+
+enum class VeoAspectRatio(val id: String, val label: String) {
+    LANDSCAPE_16_9("16:9", "16:9"),
+    PORTRAIT_9_16("9:16", "9:16");
+
+    companion object {
+        fun fromId(raw: String?): VeoAspectRatio =
+            entries.firstOrNull { it.id == raw?.trim() } ?: LANDSCAPE_16_9
+    }
+}
+
+enum class VeoResolution(val id: String, val label: String) {
+    HD_720P("720p", "720p"),
+    FHD_1080P("1080p", "1080p");
+
+    companion object {
+        fun fromId(raw: String?): VeoResolution =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: HD_720P
     }
 }
 
@@ -1086,7 +1165,9 @@ data class AttachedAiFile(
     val imageBytes: ByteArray? = null,
     val extractedText: String? = null,
     val audioBytes: ByteArray? = null,
-    val genericBytesBase64Summary: String? = null
+    val genericBytesBase64Summary: String? = null,
+    val cachedFilePath: String? = null,
+    val fileArtifact: UraniumFileArtifact? = null
 )
 
 @Keep

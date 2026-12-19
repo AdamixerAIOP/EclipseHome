@@ -6,23 +6,69 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.data.model.AttachedAiFile
+import com.example.data.model.extensionToMimeType
+import com.example.data.model.formatFileBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 import java.util.UUID
+
+data class MultiFileLoadResult(
+    val loaded: List<AttachedAiFile>,
+    val warnings: List<String>
+)
 
 object FileAttachmentHelper {
 
-    private val textExtensions = setOf(
-        "txt", "md", "json", "xml", "csv", "kt", "java", "py", "js", "ts",
-        "tsx", "jsx", "html", "css", "yaml", "yml", "toml", "gradle", "sh", "sql", "log"
-    )
+    const val MAX_SINGLE_FILE_BYTES = 12 * 1024 * 1024
+    const val MAX_BATCH_FILE_BYTES = 24L * 1024L * 1024L
+    const val MAX_URANIUM_MULTI_FILES = 10
 
-    suspend fun loadUriAttachment(context: Context, uri: Uri): Result<AttachedAiFile> =
+    suspend fun loadMultipleUriAttachments(
+        context: Context,
+        uris: List<Uri>,
+        maxFiles: Int = MAX_URANIUM_MULTI_FILES,
+        maxTotalBytes: Long = MAX_BATCH_FILE_BYTES
+    ): MultiFileLoadResult = withContext(Dispatchers.IO) {
+        val loaded = mutableListOf<AttachedAiFile>()
+        val warnings = mutableListOf<String>()
+        var cumulativeBytes = 0L
+
+        if (uris.size > maxFiles) {
+            warnings += "Selected ${uris.size} files; loaded the first $maxFiles."
+        }
+
+        uris.take(maxFiles).forEach { uri ->
+            val remainingBudget = (maxTotalBytes - cumulativeBytes).coerceAtLeast(0L)
+            if (remainingBudget <= 0L) {
+                warnings += "Reached total batch limit (${formatFileBytes(maxTotalBytes)}); remaining files skipped."
+                return@forEach
+            }
+            val result = loadUriAttachment(context, uri, maxReadBytes = minOf(MAX_SINGLE_FILE_BYTES.toLong(), remainingBudget).toInt())
+            result.fold(
+                onSuccess = { file ->
+                    loaded += file
+                    cumulativeBytes += file.sizeBytes.coerceAtLeast(0L).coerceAtMost(MAX_SINGLE_FILE_BYTES.toLong())
+                },
+                onFailure = { err ->
+                    warnings += err.localizedMessage ?: "Skipped unreadable file."
+                }
+            )
+        }
+
+        MultiFileLoadResult(loaded = loaded, warnings = warnings)
+    }
+
+    suspend fun loadUriAttachment(
+        context: Context,
+        uri: Uri,
+        maxReadBytes: Int = MAX_SINGLE_FILE_BYTES
+    ): Result<AttachedAiFile> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val resolver = context.contentResolver
-                val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+                val queriedMime = resolver.getType(uri)
                 var displayName = "attachment"
                 var reportedSize = 0L
 
@@ -36,7 +82,14 @@ object FileAttachmentHelper {
                         }
                     }
 
-                val ext = displayName.substringAfterLast('.', "").lowercase()
+                val ext = displayName.substringAfterLast('.', "").lowercase(Locale.US)
+                val mimeType = if (queriedMime.isNullOrBlank() || queriedMime == "application/octet-stream") {
+                    extensionToMimeType(ext)
+                } else {
+                    queriedMime
+                }
+
+                var truncated = false
                 val rawBytes = resolver.openInputStream(uri)?.use { stream ->
                     val buffer = ByteArrayOutputStream()
                     val chunk = ByteArray(8192)
@@ -44,71 +97,76 @@ object FileAttachmentHelper {
                     while (true) {
                         val read = stream.read(chunk)
                         if (read <= 0) break
+                        if (total + read > maxReadBytes) {
+                            val allowed = (maxReadBytes - total).coerceAtLeast(0)
+                            if (allowed > 0) buffer.write(chunk, 0, allowed)
+                            truncated = true
+                            break
+                        }
                         total += read
-                        if (total > 12 * 1024 * 1024) break
                         buffer.write(chunk, 0, read)
                     }
                     buffer.toByteArray()
-                } ?: throw IllegalStateException("Could not read selected file.")
+                } ?: throw IllegalStateException("Could not read '$displayName'.")
 
+                val fileId = UUID.randomUUID().toString()
                 val finalSize = if (reportedSize > 0L) reportedSize else rawBytes.size.toLong()
-                val sizeLabel = formatBytes(finalSize)
+                val sizeLabel = formatFileBytes(finalSize)
+                val truncatedNote = if (truncated) " • truncated preview" else ""
+
+                val (cachedFile, artifact) = UraniumFileEngine.buildAttachedFileArtifact(
+                    context = context,
+                    id = fileId,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    bytes = rawBytes,
+                    reportedSize = finalSize
+                )
+
+                val aiContext = UraniumFileEngine.buildAiContextBlock(artifact)
 
                 when {
-                    mimeType.startsWith("image/") -> {
+                    mimeType.startsWith("image/") && ext != "svg" -> {
                         val compressed = compressImageForAi(rawBytes)
                         AttachedAiFile(
-                            id = UUID.randomUUID().toString(),
+                            id = fileId,
                             displayName = displayName,
                             mimeType = "image/jpeg",
                             sizeBytes = finalSize,
                             previewLabel = "$displayName • $sizeLabel",
-                            imageBytes = compressed
-                        )
-                    }
-                    mimeType.startsWith("text/") ||
-                        mimeType == "application/json" ||
-                        mimeType == "application/xml" ||
-                        ext in textExtensions -> {
-                        val text = rawBytes.toString(Charsets.UTF_8).take(28_000)
-                        AttachedAiFile(
-                            id = UUID.randomUUID().toString(),
-                            displayName = displayName,
-                            mimeType = mimeType,
-                            sizeBytes = finalSize,
-                            previewLabel = "$displayName • $sizeLabel",
-                            extractedText = text
+                            imageBytes = compressed,
+                            extractedText = aiContext,
+                            cachedFilePath = cachedFile.absolutePath,
+                            fileArtifact = artifact
                         )
                     }
                     mimeType.startsWith("audio/") -> {
                         AttachedAiFile(
-                            id = UUID.randomUUID().toString(),
+                            id = fileId,
                             displayName = displayName,
                             mimeType = mimeType,
                             sizeBytes = finalSize,
                             previewLabel = "$displayName • Audio • $sizeLabel",
                             audioBytes = rawBytes.takeIf { it.size <= 8 * 1024 * 1024 },
+                            extractedText = aiContext,
                             genericBytesBase64Summary = if (rawBytes.size > 8 * 1024 * 1024) {
                                 "Audio file $displayName ($mimeType, $sizeLabel)"
-                            } else null
+                            } else null,
+                            cachedFilePath = cachedFile.absolutePath,
+                            fileArtifact = artifact
                         )
                     }
                     else -> {
-                        val printablePrefix = rawBytes
-                            .take(4096)
-                            .toByteArray()
-                            .toString(Charsets.UTF_8)
-                            .filter { it == '\n' || it == '\r' || it == '\t' || it in ' '..'~' }
                         AttachedAiFile(
-                            id = UUID.randomUUID().toString(),
+                            id = fileId,
                             displayName = displayName,
                             mimeType = mimeType,
                             sizeBytes = finalSize,
-                            previewLabel = "$displayName • $sizeLabel",
-                            extractedText = if (printablePrefix.length > 64) {
-                                printablePrefix.take(24_000)
-                            } else null,
-                            genericBytesBase64Summary = "File '$displayName' ($mimeType, $sizeLabel, ${rawBytes.size} bytes read)"
+                            previewLabel = "$displayName • $sizeLabel$truncatedNote",
+                            extractedText = aiContext,
+                            genericBytesBase64Summary = "File '$displayName' ($mimeType, $sizeLabel, ${rawBytes.size} bytes read; ${artifact.magicSignature})",
+                            cachedFilePath = cachedFile.absolutePath,
+                            fileArtifact = artifact
                         )
                     }
                 }
@@ -128,11 +186,5 @@ object FileAttachmentHelper {
         bmp.compress(Bitmap.CompressFormat.JPEG, 84, out)
         bmp.recycle()
         return out.toByteArray()
-    }
-
-    private fun formatBytes(bytes: Long): String = when {
-        bytes < 1024 -> "${bytes}B"
-        bytes < 1024 * 1024 -> "${bytes / 1024}KB"
-        else -> String.format("%.1fMB", bytes / (1024f * 1024f))
     }
 }

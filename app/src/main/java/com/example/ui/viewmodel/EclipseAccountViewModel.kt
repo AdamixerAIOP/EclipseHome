@@ -588,24 +588,23 @@ class EclipseAccountViewModel(
     }
 
     fun generateCustomLogoWithUranium(prompt: String) {
-        if (!walletState.value.isPremium && !walletState.value.hasPremiumLiteOrFull) {
-            val msg = "Blaze photorealistic logos require Premium-Lite/Full and Firebase Blaze billing. Use the free AI SVG tab anytime."
-            _logoErrorMessage.value = msg
-            _feedbackMessage.value = msg
-            return
-        }
         val clean = prompt.trim().ifBlank { "Sleek glowing cosmic obsidian & cobalt eclipse emblem" }
         viewModelScope.launch {
             _isGeneratingLogo.value = true
             _logoErrorMessage.value = null
             try {
-                val bundle = mediaEngine.generateImageOrLogo(clean, asAppLogo = true)
+                val bundle = mediaEngine.generateAdvancedAiSvg(
+                    prompt = clean,
+                    stylePreset = com.example.data.model.AiSvgStylePreset.LOGO,
+                    asAppLogo = true,
+                    previewSizePx = 1024
+                )
                 val bmp = bundle.generatedImage
                 if (bmp != null) {
                     applyCustomLogoBitmap(bmp)
                     recordActivity(
-                        category = "AI_URANIUM",
-                        title = "Generated Custom App Logo",
+                        category = "AI_SVG_LOGO",
+                        title = "Generated Custom AI SVG Logo",
                         details = clean.take(120)
                     )
                 }

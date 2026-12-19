@@ -65,15 +65,21 @@ data class AiReplyResult(
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
+    val videoFilePath: String? = null,
+    val videoTitle: String? = null,
+    val videoSpecs: String? = null,
+    val videoBlueprint: com.example.data.model.VideoEditorBlueprint? = null,
     val svgMarkup: String? = null,
     val svgFilePath: String? = null,
     val svgTitle: String? = null,
     val svgRationale: String? = null,
+    val svgStyle: String? = null,
     val canvasArtifact: CanvasArtifact? = null,
     val guidedLesson: GuidedLearningLesson? = null,
     val deepSearchQuery: String? = null,
     val defaultSearchEngineName: String? = null,
-    val researchSources: List<com.example.data.model.DeepResearchSource> = emptyList()
+    val researchSources: List<com.example.data.model.DeepResearchSource> = emptyList(),
+    val fileArtifacts: List<com.example.data.model.UraniumFileArtifact> = emptyList()
 )
 
 @Serializable
@@ -665,10 +671,68 @@ class SmartHomeAiAssistant(
         }
     }
 
+    suspend fun refineAiSvg(
+        originalPrompt: String,
+        currentSvgMarkup: String,
+        instruction: String,
+        stylePreset: com.example.data.model.AiSvgStylePreset,
+        transparentBackground: Boolean = false,
+        onStreamingText: (String) -> Unit = {}
+    ): AiReplyResult = withContext(Dispatchers.IO) {
+        val bundle = mediaEngine.generateAdvancedAiSvg(
+            prompt = originalPrompt.ifBlank { instruction },
+            stylePreset = stylePreset,
+            currentSvgMarkup = currentSvgMarkup,
+            refinementInstruction = instruction,
+            asAppLogo = stylePreset == com.example.data.model.AiSvgStylePreset.LOGO,
+            transparentBackground = transparentBackground,
+            previewSizePx = 1024,
+            onProgress = onStreamingText
+        )
+        AiReplyResult(
+            replyText = bundle.replyText,
+            executedActions = listOf("AI SVG Studio • Refined (${stylePreset.label})"),
+            tokensUsed = EclipsePlanLimits.countLetterTokens(instruction),
+            generatedImage = bundle.generatedImage,
+            generatedImageFilePath = bundle.generatedImageFilePath,
+            svgMarkup = bundle.svgMarkup,
+            svgFilePath = bundle.svgFilePath,
+            svgTitle = bundle.svgTitle,
+            svgRationale = bundle.svgRationale,
+            svgStyle = bundle.svgStyle
+        )
+    }
+
+    suspend fun regenerateVeoVideo(
+        prompt: String,
+        aspectRatio: String,
+        resolution: String,
+        onStreamingText: (String) -> Unit = {}
+    ): AiReplyResult = withContext(Dispatchers.IO) {
+        val bundle = mediaEngine.generateVeoVideoClip(
+            prompt = prompt,
+            aspectRatio = aspectRatio,
+            resolution = resolution,
+            onProgress = onStreamingText
+        )
+        AiReplyResult(
+            replyText = bundle.replyText,
+            executedActions = listOf("Veo 3.1 Video Studio • $resolution $aspectRatio"),
+            tokensUsed = EclipsePlanLimits.countLetterTokens(prompt),
+            videoFilePath = bundle.videoFilePath,
+            videoTitle = bundle.videoTitle,
+            videoSpecs = bundle.videoSpecs,
+            videoBlueprint = bundle.videoBlueprint
+        )
+    }
+
     suspend fun sendUserMessage(
         aiModel: EclipseAiModel,
         userMessage: String,
         creationMode: UraniumCreationMode? = null,
+        svgStylePreset: com.example.data.model.AiSvgStylePreset = com.example.data.model.AiSvgStylePreset.ILLUSTRATION,
+        veoAspectRatio: String = "16:9",
+        veoResolution: String = "720p",
         disabledSkills: Set<String> = emptySet(),
         attachments: List<AttachedAiFile> = emptyList(),
         liveCameraBitmap: Bitmap? = null,
@@ -720,7 +784,7 @@ class SmartHomeAiAssistant(
             }
         }
 
-        // Specialized Portal 3.9 Image & Camera Studio workflows (Premium-Lite & Full Premium)
+        // Specialized Portal 3.9 SVG & Camera Studio workflows (Premium-Lite & Full Premium)
         if (aiModel == EclipseAiModel.PORTAL_3_9 && AiSkill.PORTAL_VISUAL_STUDIO.id !in disabledSkills) {
             val refBmp = attachments.firstNotNullOfOrNull { file ->
                 file.imageBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
@@ -730,70 +794,49 @@ class SmartHomeAiAssistant(
                 "rate", "coach", "how to", "improve", "better photo", "critique", "tips",
                 "camera", "angle", "lighting", "framing", "perfect picture", "edit settings"
             ).any { it in lower }
-            val wantsLogoOrSvg = listOf("svg", "vector", "logo", "icon", "badge", "emblem", "monogram", "crest").any { it in lower }
-            val wantsPhotoCreation = listOf(
+            val wantsLogoOrIcon = listOf("logo", "icon", "badge", "emblem", "monogram", "crest").any { it in lower }
+            val wantsPhotoOrImage = listOf(
                 "create photo", "create photos", "generate photo", "generate photos",
                 "make a photo", "take a photo", "photo of", "picture of", "photograph of",
-                "realistic photo", "dslr photo", "portrait of", "photos of"
+                "realistic photo", "dslr photo", "portrait of", "photos of",
+                "create image", "generate image", "draw ", "make an image", "make a picture",
+                "render ", "illustration", "poster", "artwork", "svg", "vector"
             ).any { it in lower }
-            val wantsImageGenOrEdit = !wantsCoachOrFeedback && (
-                wantsPhotoCreation || wantsLogoOrSvg || listOf(
-                    "create image", "generate image", "draw ", "make an image", "make a picture",
-                    "render ", "illustration", "poster", "artwork", "edit this photo", "edit image",
-                    "remove background", "turn this into", "nano banana"
-                ).any { it in lower }
-            )
-            if (wantsImageGenOrEdit) {
+            val wantsVisualCreation = !wantsCoachOrFeedback && (wantsPhotoOrImage || wantsLogoOrIcon)
+            if (wantsVisualCreation) {
                 try {
-                    if (wantsPhotoCreation) {
-                        onStreamingText("Portal 3.9 creating photo with Gemini Nano Banana…")
-                        val bundle = mediaEngine.generateImageOrLogo(
-                            prompt = userMessage,
-                            referenceBitmap = refBmp,
-                            asAppLogo = false,
-                            isPhoto = true,
-                            onProgress = { status -> onStreamingText(status) }
-                        )
-                        val coachingAdvice = "\n\n**Portal 3.9 Camera Coaching:**\n" +
-                            "• Lighting: Utilize soft natural directional lighting or warm key light.\n" +
-                            "• Framing: Align subject along the upper-third intersection grid.\n" +
-                            "• Settings: Recommended shutter 1/125s, f/2.2 aperture, ISO 100 for maximum clarity."
-                        return@withContext AiReplyResult(
-                            replyText = bundle.replyText + coachingAdvice,
-                            executedActions = listOf("Portal 3.9 • Photo Creation & Camera Coaching (Nano Banana)"),
-                            tokensUsed = letterTokens,
-                            generatedImage = bundle.generatedImage,
-                            generatedImageFilePath = bundle.generatedImageFilePath
-                        )
-                    } else if (wantsLogoOrSvg) {
-                        val bundle = mediaEngine.generateAiSvgLogo(
-                            prompt = userMessage,
-                            asAppLogo = true,
-                            onProgress = { status -> onStreamingText(status) }
-                        )
-                        return@withContext AiReplyResult(
-                            replyText = bundle.replyText,
-                            executedActions = listOf("Portal 3.9 • Generated AI SVG (Gemini 4 Helium)"),
-                            tokensUsed = letterTokens,
-                            generatedImage = bundle.generatedImage,
-                            generatedImageFilePath = bundle.generatedImageFilePath
-                        )
-                    } else {
-                        onStreamingText("Portal 3.9 (Gemini 4 Helium) creating image via Nano Banana 2.1…")
-                        val bundle = mediaEngine.generateImageOrLogo(
-                            prompt = userMessage,
-                            referenceBitmap = refBmp,
-                            asAppLogo = false,
-                            onProgress = { status -> onStreamingText(status) }
-                        )
-                        return@withContext AiReplyResult(
-                            replyText = bundle.replyText,
-                            executedActions = listOf("Portal 3.9 • Generated Image (Nano Banana)"),
-                            tokensUsed = letterTokens,
-                            generatedImage = bundle.generatedImage,
-                            generatedImageFilePath = bundle.generatedImageFilePath
-                        )
+                    val detectedStyle = when {
+                        "badge" in lower || "crest" in lower -> com.example.data.model.AiSvgStylePreset.BADGE
+                        "icon" in lower -> com.example.data.model.AiSvgStylePreset.ICON
+                        "minimal" in lower -> com.example.data.model.AiSvgStylePreset.MINIMAL
+                        "isometric" in lower -> com.example.data.model.AiSvgStylePreset.ISOMETRIC
+                        wantsLogoOrIcon -> com.example.data.model.AiSvgStylePreset.LOGO
+                        else -> com.example.data.model.AiSvgStylePreset.ILLUSTRATION
                     }
+                    onStreamingText("Portal 3.9 creating advanced AI SVG (${detectedStyle.label}) + camera coaching…")
+                    val bundle = mediaEngine.generateAdvancedAiSvg(
+                        prompt = userMessage,
+                        stylePreset = detectedStyle,
+                        asAppLogo = detectedStyle == com.example.data.model.AiSvgStylePreset.LOGO,
+                        previewSizePx = 1024,
+                        onProgress = { status -> onStreamingText(status) }
+                    )
+                    val cameraCoaching = "\n\n**Portal 3.9 Camera Coaching:**\n" +
+                        "• Lighting: Use soft directional side-light or golden-hour key light to echo the vector highlights.\n" +
+                        "• Framing: Anchor the focal subject on the upper-third intersection with clean foreground depth.\n" +
+                        "• Settings: Try 1/125s shutter, f/2.2 aperture, ISO 100 (2× portrait lens for natural compression)."
+                    return@withContext AiReplyResult(
+                        replyText = bundle.replyText + cameraCoaching,
+                        executedActions = listOf("Portal 3.9 • AI SVG (${detectedStyle.label}) & Camera Coaching"),
+                        tokensUsed = letterTokens,
+                        generatedImage = bundle.generatedImage,
+                        generatedImageFilePath = bundle.generatedImageFilePath,
+                        svgMarkup = bundle.svgMarkup,
+                        svgFilePath = bundle.svgFilePath,
+                        svgTitle = bundle.svgTitle,
+                        svgRationale = bundle.svgRationale,
+                        svgStyle = bundle.svgStyle
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -811,7 +854,9 @@ class SmartHomeAiAssistant(
             val requiredSkill = when (creationMode) {
                 UraniumCreationMode.DEEP_RESEARCH -> AiSkill.DEEP_RESEARCH
                 UraniumCreationMode.AI_SVG -> AiSkill.AI_SVG_STUDIO
+                UraniumCreationMode.VEO_VIDEO -> AiSkill.VEO_VIDEO_STUDIO
                 UraniumCreationMode.LYRIA_MUSIC -> AiSkill.LYRIA_MUSIC_STUDIO
+                UraniumCreationMode.FILE_STUDIO -> AiSkill.FILE_STUDIO
                 UraniumCreationMode.AUTO_CHAT, UraniumCreationMode.GUIDED_LEARNING -> null
             }
             if (requiredSkill != null && requiredSkill.id in effectiveDisabled) {
@@ -868,22 +913,44 @@ class SmartHomeAiAssistant(
                     }
 
                     UraniumCreationMode.AI_SVG -> {
-                        onStreamingText("Designing vector graphic SVG with Gemini 4 Hydrogen…")
-                        val bundle = mediaEngine.generateAiSvgLogo(
+                        onStreamingText("Designing multi-layer ${svgStylePreset.label} SVG with Gemini 4 Hydrogen…")
+                        val bundle = mediaEngine.generateAdvancedAiSvg(
                             prompt = userMessage,
-                            asAppLogo = false,
+                            stylePreset = svgStylePreset,
+                            asAppLogo = svgStylePreset == com.example.data.model.AiSvgStylePreset.LOGO,
+                            previewSizePx = 1024,
                             onProgress = { status -> onStreamingText(status) }
                         )
                         return@withContext AiReplyResult(
                             replyText = bundle.replyText,
-                            executedActions = listOf("AI SVG Studio • Generated Vector Graphic"),
+                            executedActions = listOf("AI SVG Studio • ${svgStylePreset.label} Vector"),
                             tokensUsed = letterTokens,
                             generatedImage = bundle.generatedImage,
                             generatedImageFilePath = bundle.generatedImageFilePath,
                             svgMarkup = bundle.svgMarkup,
                             svgFilePath = bundle.svgFilePath,
                             svgTitle = bundle.svgTitle,
-                            svgRationale = bundle.svgRationale
+                            svgRationale = bundle.svgRationale,
+                            svgStyle = bundle.svgStyle
+                        )
+                    }
+
+                    UraniumCreationMode.VEO_VIDEO -> {
+                        onStreamingText("Rendering Veo 3.1 MP4 ($veoResolution • $veoAspectRatio)…")
+                        val bundle = mediaEngine.generateVeoVideoClip(
+                            prompt = userMessage,
+                            aspectRatio = veoAspectRatio,
+                            resolution = veoResolution,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("Veo 3.1 Video Studio • $veoResolution $veoAspectRatio"),
+                            tokensUsed = letterTokens,
+                            videoFilePath = bundle.videoFilePath,
+                            videoTitle = bundle.videoTitle,
+                            videoSpecs = bundle.videoSpecs,
+                            videoBlueprint = bundle.videoBlueprint
                         )
                     }
 
@@ -901,6 +968,22 @@ class SmartHomeAiAssistant(
                             audioTitle = bundle.audioTitle,
                             audioMetadata = bundle.audioMetadata,
                             audioLyricsOrScore = bundle.audioLyricsOrScore
+                        )
+                    }
+
+                    UraniumCreationMode.FILE_STUDIO -> {
+                        onStreamingText("Preparing Universal File Studio workspace…")
+                        val bundle = mediaEngine.generateOrEditUniversalFile(
+                            prompt = userMessage,
+                            attachments = attachments,
+                            onProgress = { status -> onStreamingText(status) }
+                        )
+                        val createdName = bundle.fileArtifacts.firstOrNull()?.fileName ?: "File"
+                        return@withContext AiReplyResult(
+                            replyText = bundle.replyText,
+                            executedActions = listOf("File Studio • $createdName"),
+                            tokensUsed = letterTokens,
+                            fileArtifacts = bundle.fileArtifacts
                         )
                     }
                 }
@@ -936,10 +1019,56 @@ class SmartHomeAiAssistant(
         // Direct conversational skill routing in Uranium (checking individual skill switches)
         if (aiModel == EclipseAiModel.URANIUM && creationMode == null) {
             val lower = userMessage.lowercase()
+            val wantsVideo = listOf("create video", "generate video", "make a video", "veo ", "mp4", "animate this", "video clip").any { it in lower }
             val wantsMusic = listOf("create music", "generate music", "compose music", "lyria track", "make a track", "generate a song", "compose a track").any { it in lower }
-            val wantsSvg = listOf("create svg", "generate svg", "ai svg", "vector graphic", "logo", "emblem", "illustration", "svg").any { it in lower }
+            val wantsSvg = listOf("create svg", "generate svg", "ai svg", "vector graphic", "logo", "emblem", "illustration", "svg", "icon", "badge").any { it in lower }
+            val wantsFileStudio = Regex(
+                """\b(create|generate|make|build|export|convert|edit|modify|update|rewrite|package|bundle)\b.*\.(pdf|zip|gz|tgz|rar|apk|exe|html|htm|json|csv|xml|md|txt|py|kt|java|js|ts|css|sql|yaml|yml|toml|sh|ini|cfg|bin)\b|\b(create|generate|make|build|export|convert)\s+(a\s+|an\s+)?(pdf|zip|archive|rar|apk|exe|html\s+file|csv\s+file|json\s+file|markdown\s+file|file)\b|\b(edit|modify|update|rewrite|convert)\s+(this|the|attached|my)\s+file(s)?\b"""
+            ).containsMatchIn(lower)
 
-            if (wantsMusic) {
+            if (wantsFileStudio && !wantsSvg && !wantsVideo && !wantsMusic) {
+                if (AiSkill.FILE_STUDIO.id in effectiveDisabled) {
+                    return@withContext AiReplyResult(
+                        replyText = "All Files & File Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to create or edit files.",
+                        executedActions = emptyList(),
+                        tokensUsed = 0
+                    )
+                }
+                onStreamingText("Opening Universal File Studio…")
+                val bundle = mediaEngine.generateOrEditUniversalFile(
+                    prompt = userMessage,
+                    attachments = attachments,
+                    onProgress = { status -> onStreamingText(status) }
+                )
+                val createdName = bundle.fileArtifacts.firstOrNull()?.fileName ?: "File"
+                return@withContext AiReplyResult(
+                    replyText = bundle.replyText,
+                    executedActions = listOf("File Studio • $createdName"),
+                    tokensUsed = letterTokens,
+                    fileArtifacts = bundle.fileArtifacts
+                )
+            } else if (wantsVideo) {
+                if (AiSkill.VEO_VIDEO_STUDIO.id in effectiveDisabled) {
+                    return@withContext AiReplyResult(
+                        replyText = "Veo 3.1 Video Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to render MP4 clips.",
+                        executedActions = emptyList(),
+                        tokensUsed = 0
+                    )
+                }
+                val aspect = if ("9:16" in lower || "portrait" in lower || "vertical" in lower || "reel" in lower) "9:16" else veoAspectRatio
+                val res = if ("1080" in lower || "full hd" in lower) "1080p" else veoResolution
+                onStreamingText("Rendering Veo 3.1 MP4 ($res • $aspect)…")
+                val bundle = mediaEngine.generateVeoVideoClip(userMessage, aspectRatio = aspect, resolution = res)
+                return@withContext AiReplyResult(
+                    replyText = bundle.replyText,
+                    executedActions = listOf("Veo 3.1 Video Studio • $res $aspect"),
+                    tokensUsed = letterTokens,
+                    videoFilePath = bundle.videoFilePath,
+                    videoTitle = bundle.videoTitle,
+                    videoSpecs = bundle.videoSpecs,
+                    videoBlueprint = bundle.videoBlueprint
+                )
+            } else if (wantsMusic) {
                 if (AiSkill.LYRIA_MUSIC_STUDIO.id in effectiveDisabled) {
                     return@withContext AiReplyResult(
                         replyText = "Lyria Music Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to compose 48kHz audio tracks.",
@@ -966,18 +1095,32 @@ class SmartHomeAiAssistant(
                         tokensUsed = 0
                     )
                 }
-                onStreamingText("Designing vector graphic SVG with Gemini 4 Hydrogen…")
-                val bundle = mediaEngine.generateAiSvgLogo(userMessage)
+                val style = when {
+                    "badge" in lower -> com.example.data.model.AiSvgStylePreset.BADGE
+                    "icon" in lower -> com.example.data.model.AiSvgStylePreset.ICON
+                    "minimal" in lower -> com.example.data.model.AiSvgStylePreset.MINIMAL
+                    "isometric" in lower -> com.example.data.model.AiSvgStylePreset.ISOMETRIC
+                    "logo" in lower || "emblem" in lower -> com.example.data.model.AiSvgStylePreset.LOGO
+                    else -> svgStylePreset
+                }
+                onStreamingText("Designing multi-layer ${style.label} SVG with Gemini 4 Hydrogen…")
+                val bundle = mediaEngine.generateAdvancedAiSvg(
+                    prompt = userMessage,
+                    stylePreset = style,
+                    asAppLogo = style == com.example.data.model.AiSvgStylePreset.LOGO,
+                    previewSizePx = 1024
+                )
                 return@withContext AiReplyResult(
                     replyText = bundle.replyText,
-                    executedActions = listOf("AI SVG Studio • Generated Vector Graphic"),
+                    executedActions = listOf("AI SVG Studio • ${style.label} Vector"),
                     tokensUsed = letterTokens,
                     generatedImage = bundle.generatedImage,
                     generatedImageFilePath = bundle.generatedImageFilePath,
                     svgMarkup = bundle.svgMarkup,
                     svgFilePath = bundle.svgFilePath,
                     svgTitle = bundle.svgTitle,
-                    svgRationale = bundle.svgRationale
+                    svgRationale = bundle.svgRationale,
+                    svgStyle = bundle.svgStyle
                 )
             }
         }

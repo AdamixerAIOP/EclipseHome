@@ -109,7 +109,7 @@ class WavePortalAndLogosTest {
         assertFalse("IMAGE_OR_LOGO must be removed", modeNames.contains("IMAGE_OR_LOGO"))
         assertFalse("MUSIC must be removed", modeNames.contains("MUSIC"))
         assertEquals(
-            setOf("AUTO_CHAT", "DEEP_RESEARCH", "GUIDED_LEARNING", "NANO_BANANA_PHOTO", "VEO_VIDEO", "LYRIA_MUSIC"),
+            setOf("AUTO_CHAT", "DEEP_RESEARCH", "GUIDED_LEARNING", "AI_SVG", "VEO_VIDEO", "LYRIA_MUSIC"),
             modeNames
         )
 
@@ -160,7 +160,7 @@ class WavePortalAndLogosTest {
             }
         }
         composeTestRule.onNodeWithTag("portal_studio_deck").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Create images, camera coach & edit • Gemini 4 Helium").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Create AI SVG art, camera coach & edit • Gemini 4 Helium").assertIsDisplayed()
         composeTestRule.onNodeWithTag("portal_camera_btn").performClick()
         composeTestRule.onNodeWithTag("portal_pick_photo_btn").performClick()
         composeTestRule.onNodeWithTag("portal_edit_photo_btn").assertIsEnabled()

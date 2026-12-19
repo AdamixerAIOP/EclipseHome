@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
@@ -112,6 +113,7 @@ import com.example.core.EclipseLiveCoordinator
 import com.example.core.WavPreviewPlayer
 import com.example.data.ai.UraniumCreationMode
 import com.example.data.model.AiSkill
+import com.example.data.model.AiSvgStylePreset
 import com.example.data.model.AttachedAiFile
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
@@ -120,10 +122,15 @@ import com.example.data.model.WalletUiState
 import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.components.StatusPill
 import com.example.data.model.VideoEditorApp
+import com.example.core.UraniumFileEngine
+import com.example.data.model.UraniumFileArtifact
 import com.example.ui.components.UraniumCanvasPreviewCard
+import com.example.ui.components.UraniumFileArtifactCard
+import com.example.ui.components.UraniumFilePreviewDialog
 import com.example.ui.components.UraniumGuidedLearningCard
 import com.example.ui.components.UraniumMusicPlayerCard
 import com.example.ui.components.AiSvgPreviewCard
+import com.example.ui.components.VeoVideoPlayerCard
 import com.example.ui.components.VideoMakerBlueprintCard
 import com.example.ui.components.shareGeneratedMediaFile
 import com.example.ui.theme.AmberWarning
@@ -158,6 +165,7 @@ fun AiAssistantScreen(
     onSelectCreationMode: (UraniumCreationMode?) -> Unit,
     onToggleSkill: (AiSkill, Boolean) -> Unit = { _, _ -> },
     onAttachFileUri: (Uri) -> Unit,
+    onAttachMultipleFileUris: (List<Uri>) -> Unit = { uris -> uris.forEach(onAttachFileUri) },
     onAttachBitmap: (Bitmap) -> Unit = {},
     onAttachAudioFile: (File, String) -> Unit = { _, _ -> },
     onAttachEditedBitmap: (Bitmap, String) -> Unit = { _, _ -> },
@@ -170,6 +178,17 @@ fun AiAssistantScreen(
     onOpenRecentChatsDrawer: () -> Unit = { onOpenStudioSection(StudioSheetSection.HISTORY) },
     onOpenSettings: () -> Unit = {},
     onOpenVideoEditor: (VideoEditorApp) -> Unit = {},
+    svgStylePreset: AiSvgStylePreset = AiSvgStylePreset.ILLUSTRATION,
+    veoAspectRatio: String = "16:9",
+    veoResolution: String = "720p",
+    onSelectSvgStylePreset: (AiSvgStylePreset) -> Unit = {},
+    onSelectVeoAspectRatio: (String) -> Unit = {},
+    onSelectVeoResolution: (String) -> Unit = {},
+    onRefineAiSvg: ((AiChatMessage, String, AiSvgStylePreset, Boolean) -> Unit)? = null,
+    onRegenerateVeoVideo: ((AiChatMessage, String, String) -> Unit)? = null,
+    onEditFileArtifact: (UraniumFileArtifact) -> Unit = {},
+    onSaveFileArtifactInline: (String?, UraniumFileArtifact, String, (String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onShowFileNotice: (String) -> Unit = {},
     extraBottomPadding: Dp = 12.dp,
     modifier: Modifier = Modifier
 ) {
@@ -186,6 +205,9 @@ fun AiAssistantScreen(
     var showLiveDialog by remember { mutableStateOf(false) }
     var micListening by remember { mutableStateOf(false) }
     var showMediaDeckInChat by remember { mutableStateOf(false) }
+    var activePreviewArtifact by remember { mutableStateOf<Pair<String?, UraniumFileArtifact>?>(null) }
+    var pendingSaveArtifact by remember { mutableStateOf<UraniumFileArtifact?>(null) }
+    val canUseUraniumAllFiles = selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium
 
     val listState = rememberLazyListState()
     val effectiveBottomPadding = if (isImeVisible) 2.dp else extraBottomPadding
@@ -216,6 +238,44 @@ fun AiAssistantScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onAttachFileUri(uri)
+    }
+
+    val multiFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onAttachMultipleFileUris(uris)
+        }
+    }
+
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*")
+    ) { destUri ->
+        val artifact = pendingSaveArtifact
+        pendingSaveArtifact = null
+        if (destUri != null && artifact != null) {
+            val res = UraniumFileEngine.copyArtifactToUri(context, artifact, destUri)
+            onShowFileNotice(
+                res.fold(
+                    onSuccess = { "Saved ${artifact.fileName} to device." },
+                    onFailure = { it.localizedMessage ?: "Failed to save ${artifact.fileName}." }
+                )
+            )
+        }
+    }
+
+    val launchAllFilesPickerOrGate: () -> Unit = {
+        if (canUseUraniumAllFiles) {
+            multiFilePicker.launch(arrayOf("*/*"))
+        } else {
+            pendingGateReason = EclipseAiModel.URANIUM to
+                "Access to All Files (multi-file explorer, read/create/edit any extension, previews, PDF, ZIP & source bundles) is exclusive to Eclipse AI 5 Uranium on Full Premium."
+        }
+    }
+
+    val triggerSaveArtifact: (UraniumFileArtifact) -> Unit = { artifact ->
+        pendingSaveArtifact = artifact
+        saveDocumentLauncher.launch(artifact.fileName)
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -542,6 +602,12 @@ fun AiAssistantScreen(
                         mode = activeUraniumMode,
                         defaultSearchEngineName = defaultSearchEngineName,
                         draftQuery = draftState.value,
+                        svgStylePreset = svgStylePreset,
+                        veoAspectRatio = veoAspectRatio,
+                        veoResolution = veoResolution,
+                        onSelectSvgStylePreset = onSelectSvgStylePreset,
+                        onSelectVeoAspectRatio = onSelectVeoAspectRatio,
+                        onSelectVeoResolution = onSelectVeoResolution,
                         onPrefillPrompt = { recPrompt ->
                             draftState.value = recPrompt
                             showGalleryOverlay = false
@@ -704,7 +770,20 @@ fun AiAssistantScreen(
                                     { onSendPrompt(retryPrompt) }
                                 } else null,
                                 isPremium = walletState.isPremium,
-                                onOpenVideoEditor = onOpenVideoEditor
+                                isBusy = isBusy,
+                                onOpenVideoEditor = onOpenVideoEditor,
+                                onRefineAiSvg = onRefineAiSvg,
+                                onRegenerateVeoVideo = onRegenerateVeoVideo,
+                                onPreviewFile = { artifact -> activePreviewArtifact = msg.id to artifact },
+                                onEditFileWithUranium = { artifact ->
+                                    if (canUseUraniumAllFiles) {
+                                        onEditFileArtifact(artifact)
+                                        onShowFileNotice("Attached ${artifact.fileName} in File Studio — describe your edits.")
+                                    } else {
+                                        launchAllFilesPickerOrGate()
+                                    }
+                                },
+                                onSaveFileToDevice = triggerSaveArtifact
                             )
                         }
 
@@ -852,8 +931,8 @@ fun AiAssistantScreen(
                 }
             }
 
-            // Uranium-only subtle trigger strip (Full Premium Studio creations)
-            if (selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium && (creationMode == null || messages.isNotEmpty())) {
+            // Uranium-only subtle trigger strip (All Files + Studio modes for Full Premium)
+            if (selectedModel == EclipseAiModel.URANIUM) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -861,7 +940,38 @@ fun AiAssistantScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (creationMode == null) {
+                    // Dedicated All Files multi-file explorer button (Uranium + Full Premium)
+                    Surface(
+                        onClick = launchAllFilesPickerOrGate,
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (canUseUraniumAllFiles) palette.geminiBlueAction.copy(alpha = 0.16f) else palette.cardColor,
+                        border = BorderStroke(
+                            1.dp,
+                            if (canUseUraniumAllFiles) palette.geminiBlueAction.copy(alpha = 0.55f) else palette.hairline
+                        ),
+                        modifier = Modifier.testTag("uranium_all_files_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (canUseUraniumAllFiles) Icons.Rounded.FolderOpen else Icons.Rounded.Lock,
+                                contentDescription = "Open All Files explorer",
+                                tint = if (canUseUraniumAllFiles) palette.glow else palette.inkSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "All Files",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canUseUraniumAllFiles) palette.inkPrimary else palette.inkSecondary
+                            )
+                        }
+                    }
+
+                    if (walletState.isFullPremium && creationMode == null) {
                         Surface(
                             onClick = { showPlusSheet = true },
                             shape = RoundedCornerShape(999.dp),
@@ -889,7 +999,7 @@ fun AiAssistantScreen(
                             }
                         }
                     }
-                    if (creationMode != null && messages.isNotEmpty()) {
+                    if (walletState.isFullPremium && creationMode != null && messages.isNotEmpty()) {
                         Surface(
                             onClick = { showGalleryOverlay = !showGalleryOverlay },
                             shape = RoundedCornerShape(999.dp),
@@ -933,6 +1043,11 @@ fun AiAssistantScreen(
                 micListening = micListening,
                 lockReasonFor = lockReasonFor,
                 onRemoveAttachment = onRemoveAttachment,
+                onPreviewAttachment = { file ->
+                    file.fileArtifact?.let { artifact ->
+                        activePreviewArtifact = null to artifact
+                    }
+                },
                 onSelectModel = onSelectModel,
                 onSelectCreationMode = onSelectCreationMode,
                 onOpenPlusSheet = { showPlusSheet = true },
@@ -969,6 +1084,12 @@ fun AiAssistantScreen(
             creationMode = if (selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium) creationMode else null,
             disabledSkills = disabledSkills,
             defaultSearchEngineName = defaultSearchEngineName,
+            svgStylePreset = svgStylePreset,
+            veoAspectRatio = veoAspectRatio,
+            veoResolution = veoResolution,
+            onSelectSvgStylePreset = onSelectSvgStylePreset,
+            onSelectVeoAspectRatio = onSelectVeoAspectRatio,
+            onSelectVeoResolution = onSelectVeoResolution,
             onPickPhotos = {
                 photoPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -985,7 +1106,13 @@ fun AiAssistantScreen(
                     cameraPermLauncher.launch(Manifest.permission.CAMERA)
                 }
             },
-            onPickFiles = { anyFilePicker.launch(arrayOf("*/*")) },
+            onPickFiles = {
+                if (canUseUraniumAllFiles) {
+                    multiFilePicker.launch(arrayOf("*/*"))
+                } else {
+                    anyFilePicker.launch(arrayOf("*/*"))
+                }
+            },
             onSelectCreationMode = onSelectCreationMode,
             onToggleSkill = onToggleSkill,
             onDismiss = { showPlusSheet = false }
@@ -1047,9 +1174,33 @@ fun AiAssistantScreen(
             userFirstName = shortName,
             liveMessages = liveMessages,
             inputState = inputState,
-            onAttachFileClick = { anyFilePicker.launch(arrayOf("*/*")) },
+            onAttachFileClick = {
+                if (canUseUraniumAllFiles) multiFilePicker.launch(arrayOf("*/*"))
+                else anyFilePicker.launch(arrayOf("*/*"))
+            },
             onSendLiveTurn = onSendLiveTurn,
             onDismiss = { showLiveDialog = false }
+        )
+    }
+
+    activePreviewArtifact?.let { (messageId, artifact) ->
+        UraniumFilePreviewDialog(
+            artifact = artifact,
+            onDismiss = { activePreviewArtifact = null },
+            onEditWithUranium = { art ->
+                if (canUseUraniumAllFiles) {
+                    onEditFileArtifact(art)
+                    onShowFileNotice("Attached ${art.fileName} in File Studio — describe your edits.")
+                } else {
+                    launchAllFilesPickerOrGate()
+                }
+            },
+            onSaveToDevice = triggerSaveArtifact,
+            onSaveInlineText = { art, newText, onDone ->
+                onSaveFileArtifactInline(messageId, art, newText) { msg ->
+                    onDone(msg)
+                }
+            }
         )
     }
 }
@@ -1064,7 +1215,13 @@ private fun AiMessageCard(
     onSetAsLogo: (Bitmap) -> Unit,
     onRetryFailed: (() -> Unit)? = null,
     isPremium: Boolean,
-    onOpenVideoEditor: (VideoEditorApp) -> Unit = {}
+    isBusy: Boolean = false,
+    onOpenVideoEditor: (VideoEditorApp) -> Unit = {},
+    onRefineAiSvg: ((AiChatMessage, String, AiSvgStylePreset, Boolean) -> Unit)? = null,
+    onRegenerateVeoVideo: ((AiChatMessage, String, String) -> Unit)? = null,
+    onPreviewFile: (UraniumFileArtifact) -> Unit = {},
+    onEditFileWithUranium: (UraniumFileArtifact) -> Unit = {},
+    onSaveFileToDevice: (UraniumFileArtifact) -> Unit = {}
 ) {
     val palette = EclipseTheme.palette
     val msgModel = EclipseAiModel.fromId(msg.modelId)
@@ -1148,11 +1305,11 @@ private fun AiMessageCard(
                 }
             }
 
-            if (msg.generatedImage != null) {
+            if (msg.generatedImage != null && msg.svgFilePath == null) {
                 val context = LocalContext.current
                 Image(
                     bitmap = msg.generatedImage.asImageBitmap(),
-                    contentDescription = "Nano Banana 2.1 Generated Image",
+                    contentDescription = "AI Generated Artwork",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1205,7 +1362,41 @@ private fun AiMessageCard(
                 AiSvgPreviewCard(
                     filePath = msg.svgFilePath,
                     title = msg.svgTitle ?: "AI Vector Emblem",
-                    rationale = msg.svgRationale ?: ""
+                    rationale = msg.svgRationale ?: "",
+                    svgMarkup = msg.svgMarkup,
+                    pngFilePath = msg.generatedImageFilePath,
+                    previewBitmap = msg.generatedImage,
+                    styleLabel = msg.svgStyle ?: "Illustration",
+                    isBusy = isBusy,
+                    onSetAsLogo = if (isPremium || msg.modelId == EclipseAiModel.URANIUM.id || msg.modelId == EclipseAiModel.PORTAL_3_9.id) onSetAsLogo else null,
+                    onRefineSvg = onRefineAiSvg?.let { cb ->
+                        { instruction, style, transparentBg ->
+                            cb(msg, instruction, style, transparentBg)
+                        }
+                    }
+                )
+            }
+
+            if (msg.videoFilePath != null) {
+                VeoVideoPlayerCard(
+                    filePath = msg.videoFilePath,
+                    title = msg.videoTitle ?: "Veo 3.1 Clip",
+                    specs = msg.videoSpecs ?: "Veo 3.1 · 720p · 16:9",
+                    blueprint = msg.videoBlueprint,
+                    onOpenEditor = onOpenVideoEditor,
+                    onRegenerateOptions = onRegenerateVeoVideo?.let { cb ->
+                        { aspect, resolution ->
+                            cb(msg, aspect, resolution)
+                        }
+                    },
+                    isBusy = isBusy
+                )
+            }
+
+            if (msg.videoBlueprint != null && msg.videoFilePath == null) {
+                VideoMakerBlueprintCard(
+                    blueprint = msg.videoBlueprint,
+                    onOpenEditor = onOpenVideoEditor
                 )
             }
 
@@ -1215,6 +1406,19 @@ private fun AiMessageCard(
 
             if (msg.guidedLesson != null) {
                 UraniumGuidedLearningCard(lesson = msg.guidedLesson)
+            }
+
+            if (msg.fileArtifacts.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    msg.fileArtifacts.forEach { artifact ->
+                        UraniumFileArtifactCard(
+                            artifact = artifact,
+                            onPreview = onPreviewFile,
+                            onEditWithUranium = onEditFileWithUranium,
+                            onSaveToDevice = onSaveFileToDevice
+                        )
+                    }
+                }
             }
 
             if (msg.researchSources.isNotEmpty()) {
@@ -1429,6 +1633,7 @@ private fun AiComposerSection(
     micListening: Boolean,
     lockReasonFor: (EclipseAiModel) -> String?,
     onRemoveAttachment: (String) -> Unit,
+    onPreviewAttachment: (AttachedAiFile) -> Unit = {},
     onSelectModel: (EclipseAiModel) -> Unit,
     onSelectCreationMode: (UraniumCreationMode?) -> Unit,
     onOpenPlusSheet: () -> Unit,
@@ -1469,7 +1674,10 @@ private fun AiComposerSection(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = palette.cardHighlightedColor,
-                    border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .clickable(enabled = file.fileArtifact != null) { onPreviewAttachment(file) }
+                        .testTag("attachment_chip_${file.id}")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

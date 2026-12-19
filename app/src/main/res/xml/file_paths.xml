@@ -3,4 +3,5 @@
     <cache-path name="uranium_videos" path="uranium_videos/" />
     <cache-path name="uranium_audio" path="uranium_audio/" />
     <cache-path name="uranium_images" path="uranium_images/" />
+    <cache-path name="uranium_files" path="uranium_files/" />
 </paths>

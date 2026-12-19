@@ -33,11 +33,11 @@ class PortalPhotosAndUraniumSkillsTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `aiSkills enum includes Nano Banana, Veo Video, and Lyria Music with correct IDs and aliases`() {
-        val nano = AiSkill.NANO_BANANA_PHOTO
-        assertEquals("nano_banana_photo", nano.id)
-        assertTrue(nano.requiresPremium)
-        assertTrue(nano.label.contains("Nano Banana"))
+    fun `aiSkills enum includes AI SVG Studio, Veo Video, and Lyria Music with correct IDs and aliases`() {
+        val aiSvg = AiSkill.AI_SVG_STUDIO
+        assertEquals("ai_svg_studio", aiSvg.id)
+        assertTrue(aiSvg.requiresPremium)
+        assertTrue(aiSvg.label.contains("SVG"))
 
         val veo = AiSkill.VEO_VIDEO_STUDIO
         assertEquals("veo_video_studio", veo.id)
@@ -50,8 +50,10 @@ class PortalPhotosAndUraniumSkillsTest {
         assertTrue(lyria.label.contains("Lyria"))
 
         // Alias resolution
-        assertEquals(AiSkill.NANO_BANANA_PHOTO, AiSkill.fromId("nano_banana"))
-        assertEquals(AiSkill.NANO_BANANA_PHOTO, AiSkill.fromId("nano_banana_3"))
+        assertEquals(AiSkill.AI_SVG_STUDIO, AiSkill.fromId("svg"))
+        assertEquals(AiSkill.AI_SVG_STUDIO, AiSkill.fromId("ai_svg"))
+        assertEquals(AiSkill.AI_SVG_STUDIO, AiSkill.fromId("vector_svg"))
+        assertEquals(AiSkill.AI_SVG_STUDIO, AiSkill.fromId("svg_gen"))
         assertEquals(AiSkill.VEO_VIDEO_STUDIO, AiSkill.fromId("veo"))
         assertEquals(AiSkill.VEO_VIDEO_STUDIO, AiSkill.fromId("veo_video"))
         assertEquals(AiSkill.LYRIA_MUSIC_STUDIO, AiSkill.fromId("lyria"))
@@ -59,9 +61,9 @@ class PortalPhotosAndUraniumSkillsTest {
     }
 
     @Test
-    fun `veo video synthesis creates valid mp4 file with metadata`() {
+    fun `veo video synthesis creates valid mp4 file with metadata for 16_9 720p and 9_16 1080p`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val file = VeoVideoSynth.synthesizeVeoMp4(
+        val landscapeFile = VeoVideoSynth.synthesizeVeoMp4(
             context = context,
             prompt = "A close up of two people staring at a cryptic drawing on a wall, torchlight flickering.",
             aspectRatio = "16:9",
@@ -70,10 +72,24 @@ class PortalPhotosAndUraniumSkillsTest {
             fileId = "test_veo_clip"
         )
 
-        assertNotNull(file)
-        assertTrue(file.exists())
-        assertTrue(file.name.endsWith(".mp4"))
-        assertTrue("MP4 file size should be > 100 bytes", file.length() > 100)
+        assertNotNull(landscapeFile)
+        assertTrue(landscapeFile.exists())
+        assertTrue(landscapeFile.name.endsWith(".mp4"))
+        assertTrue("MP4 file size should be > 100 bytes", landscapeFile.length() > 100)
+
+        val portraitFile = VeoVideoSynth.synthesizeVeoMp4(
+            context = context,
+            prompt = "Vertical neon rain alley timelapse",
+            aspectRatio = "9:16",
+            resolution = "1080p",
+            title = "Veo 3.1 Vertical Alley",
+            fileId = "test_veo_clip_portrait"
+        )
+
+        assertNotNull(portraitFile)
+        assertTrue(portraitFile.exists())
+        assertTrue(portraitFile.name.endsWith(".mp4"))
+        assertTrue("Portrait 1080p MP4 file size should be > 100 bytes", portraitFile.length() > 100)
     }
 
     @Test
@@ -148,5 +164,32 @@ class PortalPhotosAndUraniumSkillsTest {
         composeTestRule.onNodeWithTag("veo_download_mp4_btn").assertIsDisplayed().assertTextContains("Download MP4")
         composeTestRule.onNodeWithTag("veo_open_capcut_btn").assertIsDisplayed()
         composeTestRule.onNodeWithTag("veo_open_inshot_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun `ai svg preview card renders dual downloads, code inspector, copy button, and quick edit controls`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val svgText = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><circle cx="128" cy="128" r="96" fill="#4285F4"/></svg>"""
+        val svgFile = File(context.cacheDir, "sample_ai_art.svg").apply {
+            writeText(svgText, Charsets.UTF_8)
+        }
+
+        composeTestRule.setContent {
+            EclipseHomeTheme {
+                com.example.ui.components.AiSvgPreviewCard(
+                    filePath = svgFile.absolutePath,
+                    title = "Eclipse Orb",
+                    rationale = "Layered vector emblem",
+                    svgMarkup = svgText,
+                    styleLabel = "Logo",
+                    onRefineSvg = { _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("download_svg_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("download_svg_png_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("svg_inspect_code_btn").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("svg_copy_code_btn").assertIsDisplayed()
     }
 }

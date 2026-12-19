@@ -444,6 +444,9 @@ private fun EclipseHomeShell(
 
     val selectedAiModel by aiVm.selectedModel.collectAsStateWithLifecycle()
     val creationMode by aiVm.creationMode.collectAsStateWithLifecycle()
+    val svgStylePreset by aiVm.svgStylePreset.collectAsStateWithLifecycle()
+    val veoAspectRatio by aiVm.veoAspectRatio.collectAsStateWithLifecycle()
+    val veoResolution by aiVm.veoResolution.collectAsStateWithLifecycle()
     val attachments by aiVm.attachments.collectAsStateWithLifecycle()
     val aiMessages by aiVm.messages.collectAsStateWithLifecycle()
     val liveMessages by aiVm.liveReplies.collectAsStateWithLifecycle()
@@ -1036,6 +1039,11 @@ private fun EclipseHomeShell(
                                                         scope.launch { snackbarHostState.showSnackbar(err) }
                                                     }
                                                 },
+                                                onAttachMultipleFileUris = { uris ->
+                                                    aiVm.attachMultipleFiles(uris) { warning ->
+                                                        scope.launch { snackbarHostState.showSnackbar(warning) }
+                                                    }
+                                                },
                                                 onAttachBitmap = aiVm::attachCameraBitmap,
                                                 onAttachAudioFile = { file, name ->
                                                     aiVm.attachAudioFile(file, name)
@@ -1097,6 +1105,59 @@ private fun EclipseHomeShell(
                                                 },
                                                 onOpenSettings = { currentTab = AppTab.MENU },
                                                 onOpenVideoEditor = { app -> aiVm.openVideoEditor(app) },
+                                                svgStylePreset = svgStylePreset,
+                                                veoAspectRatio = veoAspectRatio,
+                                                veoResolution = veoResolution,
+                                                onSelectSvgStylePreset = aiVm::selectSvgStylePreset,
+                                                onSelectVeoAspectRatio = aiVm::selectVeoAspectRatio,
+                                                onSelectVeoResolution = aiVm::selectVeoResolution,
+                                                onRefineAiSvg = { msg, instruction, style, transparentBg ->
+                                                    aiVm.refineAiSvgMessage(
+                                                        sourcePrompt = msg.sourcePrompt ?: msg.svgTitle ?: "vector emblem",
+                                                        currentSvgMarkup = msg.svgMarkup.orEmpty(),
+                                                        instruction = instruction,
+                                                        stylePreset = style,
+                                                        transparentBackground = transparentBg,
+                                                        onPersistThreadIfPremium = { id, title, modelId, preview, jsonStr ->
+                                                            accountVm.saveAiThreadIfPremium(id, title, modelId, preview, jsonStr)
+                                                        }
+                                                    )
+                                                },
+                                                onRegenerateVeoVideo = { msg, aspect, resolution ->
+                                                    aiVm.regenerateVeoVideoMessage(
+                                                        messageId = msg.id,
+                                                        sourcePrompt = msg.sourcePrompt ?: msg.videoTitle ?: "cinematic clip",
+                                                        aspectRatio = aspect,
+                                                        resolution = resolution,
+                                                        onPersistThreadIfPremium = { id, title, modelId, preview, jsonStr ->
+                                                            accountVm.saveAiThreadIfPremium(id, title, modelId, preview, jsonStr)
+                                                        }
+                                                    )
+                                                },
+                                                onEditFileArtifact = { artifact ->
+                                                    aiVm.attachFileArtifactForEdit(artifact)
+                                                },
+                                                onSaveFileArtifactInline = { msgId, artifact, newText, onDone ->
+                                                    aiVm.updateFileArtifactText(
+                                                        messageId = msgId,
+                                                        artifact = artifact,
+                                                        newText = newText,
+                                                        onPersistThreadIfPremium = { id, title, modelId, preview, jsonStr ->
+                                                            accountVm.saveAiThreadIfPremium(id, title, modelId, preview, jsonStr)
+                                                        },
+                                                        onResult = { res ->
+                                                            onDone(
+                                                                res.fold(
+                                                                    onSuccess = { "Saved inline edits to ${it.fileName}." },
+                                                                    onFailure = { it.localizedMessage ?: "Failed to save edits." }
+                                                                )
+                                                            )
+                                                        }
+                                                    )
+                                                },
+                                                onShowFileNotice = { notice ->
+                                                    scope.launch { snackbarHostState.showSnackbar(notice) }
+                                                },
                                                 extraBottomPadding = floatingBarClearance
                                             )
 

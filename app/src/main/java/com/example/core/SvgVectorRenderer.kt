@@ -114,15 +114,22 @@ object SvgVectorRenderer {
         return clean
     }
 
-    fun renderSvgToBitmap(rawSvg: String, sizePx: Int = 512): Bitmap =
-        renderSvgWithMetrics(rawSvg, sizePx).bitmap
+    fun renderSvgToBitmap(
+        rawSvg: String,
+        sizePx: Int = 512,
+        backgroundColor: Int = Color.TRANSPARENT
+    ): Bitmap = renderSvgWithMetrics(rawSvg, sizePx, backgroundColor).bitmap
 
-    fun renderSvgWithMetrics(rawSvg: String, sizePx: Int = 512): RenderedSvgResult {
-        val safeSize = sizePx.coerceIn(64, 1024)
+    fun renderSvgWithMetrics(
+        rawSvg: String,
+        sizePx: Int = 512,
+        backgroundColor: Int = Color.TRANSPARENT
+    ): RenderedSvgResult {
+        val safeSize = sizePx.coerceIn(64, 2048)
         val cleanSvg = sanitizeSvg(rawSvg)
         val bitmap = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.TRANSPARENT)
+        canvas.drawColor(backgroundColor)
 
         val gradients = mutableMapOf<String, GradientDef>()
         var viewBox = RectF(0f, 0f, 512f, 512f)

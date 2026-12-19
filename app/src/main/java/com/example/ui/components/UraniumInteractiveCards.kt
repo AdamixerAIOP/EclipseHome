@@ -37,18 +37,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -64,11 +71,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -98,9 +107,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import com.example.core.SvgVectorRenderer
 import com.example.core.WavPreviewPlayer
 import com.example.data.ai.CanvasArtifact
 import com.example.data.ai.GuidedLearningLesson
+import com.example.data.model.AiSvgStylePreset
+import com.example.data.model.VeoAspectRatio
+import com.example.data.model.VeoResolution
 import com.example.data.model.VideoEditorApp
 import com.example.data.model.VideoEditorBlueprint
 import com.example.data.model.VideoTimelineStep
@@ -692,14 +705,38 @@ fun UraniumMusicPlayerCard(
 }
 
 @Composable
-fun AiSvgPreviewCard(
+fun VeoVideoPlayerCard(
     filePath: String,
     title: String,
-    rationale: String,
+    specs: String,
+    blueprint: VideoEditorBlueprint?,
+    onOpenEditor: (VideoEditorApp) -> Unit,
+    onRegenerateOptions: ((aspectRatio: String, resolution: String) -> Unit)? = null,
+    isBusy: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val palette = EclipseTheme.palette
+    var selectedAspect by remember(filePath, blueprint?.aspectRatio) {
+        mutableStateOf(
+            when {
+                blueprint?.aspectRatio == "9:16" || specs.contains("9:16") -> VeoAspectRatio.PORTRAIT_9_16.id
+                else -> VeoAspectRatio.LANDSCAPE_16_9.id
+            }
+        )
+    }
+    var selectedResolution by remember(filePath, blueprint?.resolution) {
+        mutableStateOf(
+            when {
+                blueprint?.resolution == "1080p" || specs.contains("1080p") -> VeoResolution.FHD_1080P.id
+                else -> VeoResolution.HD_720P.id
+            }
+        )
+    }
+    var isPlaying by remember(filePath) { mutableStateOf(false) }
+    var posMs by remember(filePath) { mutableIntStateOf(0) }
+    var durMs by remember(filePath) { mutableIntStateOf(5000) }
+    var videoViewRef by remember(filePath) { mutableStateOf<VideoView?>(null) }
     var downloadNotice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(downloadNotice) {
@@ -708,6 +745,395 @@ fun AiSvgPreviewCard(
             downloadNotice = null
         }
     }
+
+    LaunchedEffect(isPlaying, videoViewRef) {
+        while (isPlaying) {
+            videoViewRef?.let { vv ->
+                runCatching {
+                    val cur = vv.currentPosition
+                    val dur = vv.duration
+                    if (dur > 0) durMs = dur
+                    posMs = cur.coerceIn(0, durMs)
+                }
+            }
+            delay(200L)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = palette.cardHighlightedColor,
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("veo_video_player_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = palette.glow,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = specs.ifBlank { "Veo 3.1 · $selectedResolution · $selectedAspect" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = palette.geminiBlueAction.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, palette.geminiBlueAction.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "MP4",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.glow,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Embedded MP4 Player Viewport
+            val playerHeight = if (selectedAspect == "9:16") 240.dp else 188.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(playerHeight)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.cardColor)
+                    .border(1.dp, palette.hairline, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                val fileExists = remember(filePath) { File(filePath).exists() }
+                if (fileExists) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                setVideoPath(filePath)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    if (mp.duration > 0) durMs = mp.duration
+                                }
+                                setOnCompletionListener { isPlaying = false }
+                                setOnErrorListener { _, _, _ ->
+                                    isPlaying = false
+                                    true
+                                }
+                                videoViewRef = this
+                            }
+                        },
+                        update = { vv -> videoViewRef = vv },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (!isPlaying) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = palette.cardHighlightedColor.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, palette.glow.copy(alpha = 0.5f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Movie,
+                                contentDescription = null,
+                                tint = palette.glow,
+                                modifier = Modifier.padding(12.dp).size(26.dp)
+                            )
+                        }
+                        Text(
+                            text = "$selectedAspect • $selectedResolution Ready",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+            }
+
+            // Playback controls & scrubber
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        val vv = videoViewRef
+                        if (isPlaying) {
+                            runCatching { vv?.pause() }
+                            isPlaying = false
+                        } else {
+                            val started = runCatching {
+                                vv?.start()
+                                true
+                            }.getOrDefault(false)
+                            isPlaying = started
+                        }
+                    },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.geminiBlueAction,
+                        contentColor = WhitePure
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("veo_video_play_button")
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause Video" else "Play Video"
+                    )
+                }
+
+                Slider(
+                    value = posMs.toFloat().coerceIn(0f, durMs.coerceAtLeast(1).toFloat()),
+                    onValueChange = { target ->
+                        posMs = target.toInt()
+                        runCatching { videoViewRef?.seekTo(posMs) }
+                    },
+                    valueRange = 0f..durMs.coerceAtLeast(1).toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.glow,
+                        activeTrackColor = palette.geminiBlueAction,
+                        inactiveTrackColor = palette.hairline
+                    ),
+                    modifier = Modifier.weight(1f).testTag("veo_scrubber_slider")
+                )
+
+                Text(
+                    text = "${formatDurationMmSs(posMs)} / ${formatDurationMmSs(durMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.inkSecondary
+                )
+            }
+
+            // Aspect ratio & resolution selectors
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Format:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.inkSecondary
+                )
+                VeoAspectRatio.entries.forEach { aspect ->
+                    val active = selectedAspect == aspect.id
+                    Surface(
+                        onClick = {
+                            if (!isBusy && selectedAspect != aspect.id) {
+                                selectedAspect = aspect.id
+                                onRegenerateOptions?.invoke(aspect.id, selectedResolution)
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) palette.geminiBlueAction else palette.cardColor,
+                        border = BorderStroke(1.dp, if (active) palette.geminiBlueAction else palette.hairline),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("veo_aspect_${aspect.id.replace(':', 'x')}")
+                    ) {
+                        Text(
+                            text = aspect.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) WhitePure else palette.inkPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                VeoResolution.entries.forEach { res ->
+                    val active = selectedResolution == res.id
+                    Surface(
+                        onClick = {
+                            if (!isBusy && selectedResolution != res.id) {
+                                selectedResolution = res.id
+                                onRegenerateOptions?.invoke(selectedAspect, res.id)
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) palette.accent else palette.cardColor,
+                        border = BorderStroke(1.dp, if (active) palette.accent else palette.hairline),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("veo_res_${res.id}")
+                    ) {
+                        Text(
+                            text = res.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) WhitePure else palette.inkPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            // Download MP4 + CapCut + InShot actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (File(filePath).exists()) {
+                            shareGeneratedMediaFile(context, filePath, "video/mp4", "$title ($selectedResolution $selectedAspect)")
+                            downloadNotice = "MP4 ready to save or share!"
+                        } else {
+                            downloadNotice = "MP4 file not found."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.geminiBlueAction, contentColor = WhitePure),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .heightIn(min = 48.dp)
+                        .testTag("veo_download_mp4_btn")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Download MP4", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onOpenEditor(VideoEditorApp.CAPCUT) },
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .heightIn(min = 48.dp)
+                        .testTag("veo_open_capcut_btn")
+                ) {
+                    Text("CapCut", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onOpenEditor(VideoEditorApp.INSHOT) },
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .heightIn(min = 48.dp)
+                        .testTag("veo_open_inshot_btn")
+                ) {
+                    Text("InShot", maxLines = 1)
+                }
+            }
+
+            downloadNotice?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = EmeraldSafe.copy(alpha = 0.15f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSafe,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AiSvgPreviewCard(
+    filePath: String,
+    title: String,
+    rationale: String,
+    modifier: Modifier = Modifier,
+    svgMarkup: String? = null,
+    pngFilePath: String? = null,
+    previewBitmap: Bitmap? = null,
+    styleLabel: String = "Illustration",
+    isBusy: Boolean = false,
+    onSetAsLogo: ((Bitmap) -> Unit)? = null,
+    onRefineSvg: ((instruction: String, stylePreset: AiSvgStylePreset, transparentBg: Boolean) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val palette = EclipseTheme.palette
+    var actionNotice by remember { mutableStateOf<String?>(null) }
+    var showCodeInspector by remember { mutableStateOf(false) }
+    var showCustomRefine by remember { mutableStateOf(false) }
+    var refineInput by remember { mutableStateOf("") }
+    var copiedCode by remember { mutableStateOf(false) }
+
+    val resolvedMarkup = remember(svgMarkup, filePath) {
+        if (!svgMarkup.isNullOrBlank()) {
+            svgMarkup
+        } else {
+            runCatching {
+                val f = File(filePath)
+                if (f.exists() && f.extension.equals("svg", ignoreCase = true)) {
+                    f.readText(Charsets.UTF_8)
+                } else ""
+            }.getOrDefault("")
+        }
+    }
+
+    val displayBitmap = remember(previewBitmap, pngFilePath, resolvedMarkup) {
+        previewBitmap
+            ?: pngFilePath?.let { path ->
+                runCatching {
+                    val f = File(path)
+                    if (f.exists()) android.graphics.BitmapFactory.decodeFile(path) else null
+                }.getOrNull()
+            }
+            ?: if (resolvedMarkup.contains("<svg", ignoreCase = true)) {
+                runCatching { SvgVectorRenderer.renderSvgToBitmap(resolvedMarkup, 1024) }.getOrNull()
+            } else null
+    }
+
+    LaunchedEffect(actionNotice) {
+        if (actionNotice != null) {
+            delay(2200L)
+            actionNotice = null
+        }
+    }
+
+    LaunchedEffect(copiedCode) {
+        if (copiedCode) {
+            delay(1800L)
+            copiedCode = false
+        }
+    }
+
+    val activeStylePreset = remember(styleLabel) { AiSvgStylePreset.fromId(styleLabel) }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -721,6 +1147,7 @@ fun AiSvgPreviewCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -752,7 +1179,7 @@ fun AiSvgPreviewCard(
                     border = BorderStroke(1.dp, palette.geminiBlueAction.copy(alpha = 0.4f))
                 ) {
                     Text(
-                        text = "Vector SVG",
+                        text = "HD SVG • $styleLabel",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.glow,
@@ -761,24 +1188,24 @@ fun AiSvgPreviewCard(
                 }
             }
 
+            // Rendered HD Vector Preview
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp)
+                    .height(256.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(palette.cardColor),
+                    .background(palette.cardColor)
+                    .border(1.dp, palette.hairline, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                val bitmap = remember(filePath) {
-                    runCatching {
-                        android.graphics.BitmapFactory.decodeFile(filePath)
-                    }.getOrNull()
-                }
-                if (bitmap != null) {
+                if (displayBitmap != null) {
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = title,
-                        modifier = Modifier.fillMaxSize()
+                        bitmap = displayBitmap.asImageBitmap(),
+                        contentDescription = "$title AI SVG preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp)
                     )
                 } else {
                     Column(
@@ -792,7 +1219,7 @@ fun AiSvgPreviewCard(
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
-                            text = "Vector Graphic Ready",
+                            text = "Vector SVG Ready",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.inkSecondary
                         )
@@ -808,35 +1235,266 @@ fun AiSvgPreviewCard(
                 )
             }
 
+            // Primary Dual Downloads: SVG + HD PNG
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = {
-                        val file = File(filePath)
-                        if (file.exists()) {
-                            shareGeneratedMediaFile(context, file, "image/svg+xml")
-                            downloadNotice = "SVG downloaded & shared successfully!"
+                        val svgTarget = when {
+                            File(filePath).exists() && filePath.endsWith(".svg", ignoreCase = true) -> filePath
+                            resolvedMarkup.isNotBlank() -> {
+                                val out = File(File(context.cacheDir, "uranium_images").apply { mkdirs() }, "svg_dl_${System.currentTimeMillis()}.svg")
+                                out.writeText(resolvedMarkup, Charsets.UTF_8)
+                                out.absolutePath
+                            }
+                            else -> ""
+                        }
+                        if (svgTarget.isNotBlank()) {
+                            shareGeneratedMediaFile(context, svgTarget, "image/svg+xml", "$title.svg")
+                            actionNotice = "SVG vector ready to save or share!"
                         } else {
-                            downloadNotice = "SVG file not found."
+                            actionNotice = "SVG file not found."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.geminiBlueAction,
+                        contentColor = WhitePure
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("download_svg_btn")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Download SVG", maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val pngTarget = runCatching {
+                            if (resolvedMarkup.contains("<svg", ignoreCase = true)) {
+                                val hdBmp = SvgVectorRenderer.renderSvgToBitmap(resolvedMarkup, 2048)
+                                val dir = File(context.cacheDir, "uranium_images").apply { mkdirs() }
+                                val out = File(dir, "svg_hd_2048_${System.currentTimeMillis()}.png")
+                                out.outputStream().use { hdBmp.compress(Bitmap.CompressFormat.PNG, 96, it) }
+                                out.absolutePath
+                            } else if (!pngFilePath.isNullOrBlank() && File(pngFilePath).exists()) {
+                                pngFilePath
+                            } else {
+                                ""
+                            }
+                        }.getOrDefault("")
+                        if (pngTarget.isNotBlank()) {
+                            shareGeneratedMediaFile(context, pngTarget, "image/png", "$title (2048px PNG)")
+                            actionNotice = "2048×2048 HD PNG ready to save or share!"
+                        } else {
+                            actionNotice = "PNG export unavailable."
                         }
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("download_svg_btn")
+                        .heightIn(min = 48.dp)
+                        .testTag("download_svg_png_btn")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Download SVG")
+                    Text("HD PNG", maxLines = 1)
                 }
             }
 
-            downloadNotice?.let { msg ->
+            // Secondary Row: Inspect/Copy SVG Code + Set as App Logo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (resolvedMarkup.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = { showCodeInspector = !showCodeInspector },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("svg_inspect_code_btn")
+                    ) {
+                        Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (showCodeInspector) "Hide Code" else "SVG Code", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(resolvedMarkup))
+                            copiedCode = true
+                            actionNotice = "Raw SVG markup copied to clipboard!"
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("svg_copy_code_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (copiedCode) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = if (copiedCode) EmeraldSafe else palette.inkPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (copiedCode) "Copied!" else "Copy SVG", maxLines = 1)
+                    }
+                }
+                if (onSetAsLogo != null && displayBitmap != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onSetAsLogo(displayBitmap)
+                            actionNotice = "Applied as your EclipseHome App Logo!"
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("svg_set_app_logo_btn")
+                    ) {
+                        Icon(Icons.Rounded.FormatPaint, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Logo", maxLines = 1)
+                    }
+                }
+            }
+
+            // Expandable raw SVG source inspector
+            AnimatedVisibility(visible = showCodeInspector && resolvedMarkup.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.cardColor,
+                    border = BorderStroke(1.dp, palette.hairline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .testTag("svg_code_inspector_box")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = resolvedMarkup,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = palette.inkPrimary
+                        )
+                    }
+                }
+            }
+
+            // Quick Edit / Refine / Recolor chips
+            if (onRefineSvg != null && resolvedMarkup.isNotBlank()) {
+                Text(
+                    text = "Quick Edit & Recolor",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.glow
+                )
+                val quickEdits = remember {
+                    listOf(
+                        "Recolor Dark" to "Recolor using deep obsidian, slate blue, and crisp ice-cyan highlights",
+                        "Recolor Neon" to "Recolor with vivid cyberpunk neon cyan, electric violet, and magenta gradients",
+                        "Recolor Pastel" to "Recolor with soft harmonious pastel lavender, mint, and warm peach tones",
+                        "Simplify" to "Simplify geometry into fewer bolder minimalist shapes while preserving the subject",
+                        "Add Detail" to "Add richer layered depth, secondary accent strokes, and subtle glow gradients",
+                        "Badge Frame" to "Frame inside a sleek circular emblem badge with concentric accent rings",
+                        "Transparent" to "Make the outer background transparent with no full-bleed background rectangle"
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickEdits.forEach { (label, instruction) ->
+                        val isTransparent = label == "Transparent"
+                        val targetStyle = if (label == "Badge Frame") AiSvgStylePreset.BADGE else activeStylePreset
+                        Surface(
+                            onClick = {
+                                if (!isBusy) {
+                                    onRefineSvg(instruction, targetStyle, isTransparent)
+                                }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.cardColor,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("svg_quick_edit_${label.lowercase().replace(' ', '_')}")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { showCustomRefine = !showCustomRefine },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (showCustomRefine) palette.geminiBlueAction.copy(alpha = 0.2f) else palette.cardColor,
+                        border = BorderStroke(1.dp, if (showCustomRefine) palette.geminiBlueAction else palette.hairline),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("svg_custom_refine_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = palette.glow, modifier = Modifier.size(14.dp))
+                            Text("Custom Edit", style = MaterialTheme.typography.labelSmall, color = palette.glow)
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = showCustomRefine) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = refineInput,
+                            onValueChange = { refineInput = it },
+                            placeholder = { Text("e.g. Shift palette to emerald & gold") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("svg_custom_refine_input")
+                        )
+                        Button(
+                            onClick = {
+                                val clean = refineInput.trim()
+                                if (clean.isNotEmpty() && !isBusy) {
+                                    onRefineSvg(clean, activeStylePreset, clean.contains("transparent", ignoreCase = true))
+                                    refineInput = ""
+                                    showCustomRefine = false
+                                }
+                            },
+                            enabled = refineInput.isNotBlank() && !isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("svg_custom_refine_send")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Apply SVG Edit", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            actionNotice?.let { msg ->
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = EmeraldSafe.copy(alpha = 0.15f),

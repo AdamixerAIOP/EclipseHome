@@ -457,7 +457,7 @@ fun PortalVisualStudioDeck(
                         color = palette.inkPrimary
                     )
                     Text(
-                        text = "Create images, camera coach & edit • Gemini 4 Helium",
+                        text = "Create AI SVG art, camera coach & edit • Gemini 4 Helium",
                         style = MaterialTheme.typography.labelSmall,
                         color = PortalVioletAccent
                     )

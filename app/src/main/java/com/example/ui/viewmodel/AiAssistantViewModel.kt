@@ -54,15 +54,22 @@ data class AiChatMessage(
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
+    val videoFilePath: String? = null,
+    val videoTitle: String? = null,
+    val videoSpecs: String? = null,
+    val videoBlueprint: VideoEditorBlueprint? = null,
     val svgMarkup: String? = null,
     val svgFilePath: String? = null,
     val svgTitle: String? = null,
     val svgRationale: String? = null,
+    val svgStyle: String? = null,
+    val sourcePrompt: String? = null,
     val canvasArtifact: CanvasArtifact? = null,
     val guidedLesson: GuidedLearningLesson? = null,
     val deepSearchQuery: String? = null,
     val defaultSearchEngineName: String? = null,
     val researchSources: List<DeepResearchSource> = emptyList(),
+    val fileArtifacts: List<com.example.data.model.UraniumFileArtifact> = emptyList(),
     val failed: Boolean = false
 )
 
@@ -79,14 +86,21 @@ private data class SerializedAiMessage(
     val audioTitle: String? = null,
     val audioMetadata: String? = null,
     val audioLyricsOrScore: String? = null,
+    val videoFilePath: String? = null,
+    val videoTitle: String? = null,
+    val videoSpecs: String? = null,
+    val videoBlueprint: VideoEditorBlueprint? = null,
     val svgMarkup: String? = null,
     val svgFilePath: String? = null,
     val svgTitle: String? = null,
     val svgRationale: String? = null,
+    val svgStyle: String? = null,
+    val sourcePrompt: String? = null,
     val canvasArtifact: CanvasArtifact? = null,
     val guidedLesson: GuidedLearningLesson? = null,
     val defaultSearchEngineName: String? = null,
     val researchSources: List<DeepResearchSource> = emptyList(),
+    val fileArtifacts: List<com.example.data.model.UraniumFileArtifact> = emptyList(),
     val failed: Boolean = false
 )
 
@@ -114,6 +128,15 @@ class AiAssistantViewModel(
 
     private val _creationMode = MutableStateFlow<UraniumCreationMode?>(null)
     val creationMode: StateFlow<UraniumCreationMode?> = _creationMode.asStateFlow()
+
+    private val _svgStylePreset = MutableStateFlow(com.example.data.model.AiSvgStylePreset.ILLUSTRATION)
+    val svgStylePreset: StateFlow<com.example.data.model.AiSvgStylePreset> = _svgStylePreset.asStateFlow()
+
+    private val _veoAspectRatio = MutableStateFlow("16:9")
+    val veoAspectRatio: StateFlow<String> = _veoAspectRatio.asStateFlow()
+
+    private val _veoResolution = MutableStateFlow("720p")
+    val veoResolution: StateFlow<String> = _veoResolution.asStateFlow()
 
     private val _attachments = MutableStateFlow<List<AttachedAiFile>>(emptyList())
     val attachments: StateFlow<List<AttachedAiFile>> = _attachments.asStateFlow()
@@ -217,6 +240,18 @@ class AiAssistantViewModel(
         _creationMode.value = mode
     }
 
+    fun selectSvgStylePreset(style: com.example.data.model.AiSvgStylePreset) {
+        _svgStylePreset.value = style
+    }
+
+    fun selectVeoAspectRatio(aspectRatio: String) {
+        _veoAspectRatio.value = if (aspectRatio == "9:16") "9:16" else "16:9"
+    }
+
+    fun selectVeoResolution(resolution: String) {
+        _veoResolution.value = if (resolution == "1080p") "1080p" else "720p"
+    }
+
     fun startNewChat() {
         assistant.resetSession()
         _messages.value = emptyList()
@@ -270,14 +305,21 @@ class AiAssistantViewModel(
                         audioTitle = item.audioTitle,
                         audioMetadata = item.audioMetadata,
                         audioLyricsOrScore = item.audioLyricsOrScore,
+                        videoFilePath = item.videoFilePath,
+                        videoTitle = item.videoTitle,
+                        videoSpecs = item.videoSpecs,
+                        videoBlueprint = item.videoBlueprint,
                         svgMarkup = item.svgMarkup,
                         svgFilePath = item.svgFilePath,
                         svgTitle = item.svgTitle,
                         svgRationale = item.svgRationale,
+                        svgStyle = item.svgStyle,
+                        sourcePrompt = item.sourcePrompt,
                         canvasArtifact = item.canvasArtifact,
                         guidedLesson = item.guidedLesson,
                         defaultSearchEngineName = item.defaultSearchEngineName,
                         researchSources = item.researchSources,
+                        fileArtifacts = item.fileArtifacts,
                         failed = item.failed
                     )
                 }
@@ -310,12 +352,105 @@ class AiAssistantViewModel(
             val res = FileAttachmentHelper.loadUriAttachment(appContext, uri)
             res.fold(
                 onSuccess = { file ->
-                    _attachments.value = (_attachments.value + file).take(5)
+                    val maxCap = if (_selectedModel.value == EclipseAiModel.URANIUM && walletStore.walletState.value.isFullPremium) {
+                        FileAttachmentHelper.MAX_URANIUM_MULTI_FILES
+                    } else {
+                        5
+                    }
+                    _attachments.value = (_attachments.value + file).take(maxCap)
                 },
                 onFailure = { err ->
                     onError(err.localizedMessage ?: "Could not read file")
                 }
             )
+        }
+    }
+
+    fun attachMultipleFiles(uris: List<Uri>, onWarning: (String) -> Unit) {
+        if (uris.isEmpty()) return
+        val maxCap = if (_selectedModel.value == EclipseAiModel.URANIUM && walletStore.walletState.value.isFullPremium) {
+            FileAttachmentHelper.MAX_URANIUM_MULTI_FILES
+        } else {
+            5
+        }
+        val remainingSlots = (maxCap - _attachments.value.size).coerceAtLeast(0)
+        if (remainingSlots <= 0) {
+            onWarning("Attachment limit ($maxCap files) reached. Remove a file to add more.")
+            return
+        }
+        viewModelScope.launch {
+            val res = FileAttachmentHelper.loadMultipleUriAttachments(
+                context = appContext,
+                uris = uris,
+                maxFiles = remainingSlots
+            )
+            if (res.loaded.isNotEmpty()) {
+                _attachments.value = (_attachments.value + res.loaded).take(maxCap)
+            }
+            if (res.warnings.isNotEmpty()) {
+                onWarning(res.warnings.joinToString(" "))
+            }
+        }
+    }
+
+    fun attachFileArtifactForEdit(artifact: com.example.data.model.UraniumFileArtifact) {
+        _creationMode.value = UraniumCreationMode.FILE_STUDIO
+        val contextText = com.example.core.UraniumFileEngine.buildAiContextBlock(artifact)
+        val attached = AttachedAiFile(
+            id = "edit_${UUID.randomUUID().toString().take(8)}",
+            displayName = artifact.fileName,
+            mimeType = artifact.mimeType,
+            sizeBytes = artifact.sizeBytes,
+            previewLabel = "${artifact.fileName} • ${artifact.displaySize}",
+            extractedText = contextText,
+            cachedFilePath = artifact.filePath,
+            fileArtifact = artifact
+        )
+        val existing = _attachments.value.filterNot { it.fileArtifact?.id == artifact.id }
+        _attachments.value = (existing + attached).take(FileAttachmentHelper.MAX_URANIUM_MULTI_FILES)
+    }
+
+    fun updateFileArtifactText(
+        messageId: String?,
+        artifact: com.example.data.model.UraniumFileArtifact,
+        newText: String,
+        onPersistThreadIfPremium: (threadId: String, title: String, modelId: String, preview: String, json: String) -> Unit = { _, _, _, _, _ -> },
+        onResult: (Result<com.example.data.model.UraniumFileArtifact>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                com.example.core.UraniumFileEngine.updateTextArtifactContent(artifact, newText)
+            }
+            res.onSuccess { updated ->
+                if (messageId != null) {
+                    val updatedList = _messages.value.map { msg ->
+                        if (msg.id == messageId) {
+                            msg.copy(
+                                fileArtifacts = msg.fileArtifacts.map { item ->
+                                    if (item.id == artifact.id) updated else item
+                                }
+                            )
+                        } else msg
+                    }
+                    _messages.value = updatedList
+                    val encoded = encodeMessages(updatedList)
+                    val title = updatedList.firstOrNull { it.fromUser }?.text?.take(48) ?: "File Studio"
+                    persistGuestThreadDirectlyIfNeeded(title, _selectedModel.value.id, "Edited ${updated.fileName}", encoded)
+                    onPersistThreadIfPremium(activeThreadId, title, _selectedModel.value.id, "Edited ${updated.fileName}", encoded)
+                } else {
+                    _attachments.value = _attachments.value.map { att ->
+                        if (att.fileArtifact?.id == artifact.id) {
+                            att.copy(
+                                sizeBytes = updated.sizeBytes,
+                                previewLabel = "${updated.fileName} • ${updated.displaySize}",
+                                extractedText = com.example.core.UraniumFileEngine.buildAiContextBlock(updated),
+                                fileArtifact = updated
+                            )
+                        } else att
+                    }
+                }
+            }
+            onResult(res)
         }
     }
 
@@ -480,6 +615,9 @@ class AiAssistantViewModel(
                     aiModel = model,
                     userMessage = clean,
                     creationMode = activeCreationMode,
+                    svgStylePreset = _svgStylePreset.value,
+                    veoAspectRatio = _veoAspectRatio.value,
+                    veoResolution = _veoResolution.value,
                     disabledSkills = disabledSkills,
                     attachments = currentAttachments,
                     household = household,
@@ -508,15 +646,22 @@ class AiAssistantViewModel(
                     audioTitle = result.audioTitle,
                     audioMetadata = result.audioMetadata,
                     audioLyricsOrScore = result.audioLyricsOrScore,
+                    videoFilePath = result.videoFilePath,
+                    videoTitle = result.videoTitle,
+                    videoSpecs = result.videoSpecs,
+                    videoBlueprint = result.videoBlueprint,
                     svgMarkup = result.svgMarkup,
                     svgFilePath = result.svgFilePath,
                     svgTitle = result.svgTitle,
                     svgRationale = result.svgRationale,
+                    svgStyle = result.svgStyle,
+                    sourcePrompt = clean,
                     canvasArtifact = result.canvasArtifact,
                     guidedLesson = result.guidedLesson,
                     deepSearchQuery = result.deepSearchQuery,
                     defaultSearchEngineName = result.defaultSearchEngineName,
-                    researchSources = result.researchSources
+                    researchSources = result.researchSources,
+                    fileArtifacts = result.fileArtifacts
                 )
                 val updatedMessages = _messages.value + botMsg
                 _messages.value = updatedMessages
@@ -673,6 +818,130 @@ class AiAssistantViewModel(
         }
     }
 
+    fun refineAiSvgMessage(
+        sourcePrompt: String,
+        currentSvgMarkup: String,
+        instruction: String,
+        stylePreset: com.example.data.model.AiSvgStylePreset,
+        transparentBackground: Boolean = false,
+        onPersistThreadIfPremium: (threadId: String, title: String, modelId: String, preview: String, json: String) -> Unit = { _, _, _, _, _ -> }
+    ) {
+        if (instruction.isBlank() || _inputState.value is AiInputState.Thinking || _inputState.value is AiInputState.Streaming) {
+            return
+        }
+        val model = _selectedModel.value
+        val userEntry = AiChatMessage(
+            id = "u_ref_${System.currentTimeMillis()}",
+            fromUser = true,
+            text = "Refine SVG: $instruction",
+            modelId = model.id
+        )
+        _messages.value = _messages.value + userEntry
+        _inputState.value = AiInputState.Thinking
+
+        viewModelScope.launch {
+            try {
+                val res = assistant.refineAiSvg(
+                    originalPrompt = sourcePrompt,
+                    currentSvgMarkup = currentSvgMarkup,
+                    instruction = instruction,
+                    stylePreset = stylePreset,
+                    transparentBackground = transparentBackground,
+                    onStreamingText = { partial ->
+                        if (partial.isNotBlank()) _inputState.value = AiInputState.Streaming(partial)
+                    }
+                )
+                val botMsg = AiChatMessage(
+                    id = "a_svg_${System.currentTimeMillis()}",
+                    fromUser = false,
+                    text = res.replyText,
+                    modelId = model.id,
+                    executedActions = res.executedActions,
+                    generatedImage = res.generatedImage,
+                    generatedImageFilePath = res.generatedImageFilePath,
+                    svgMarkup = res.svgMarkup,
+                    svgFilePath = res.svgFilePath,
+                    svgTitle = res.svgTitle,
+                    svgRationale = res.svgRationale,
+                    svgStyle = res.svgStyle,
+                    sourcePrompt = sourcePrompt
+                )
+                val updated = _messages.value + botMsg
+                _messages.value = updated
+                _inputState.value = AiInputState.Idle
+                val encoded = encodeMessages(updated)
+                val threadTitle = updated.firstOrNull { it.fromUser }?.text?.take(48) ?: model.displayName
+                persistGuestThreadDirectlyIfNeeded(threadTitle, model.id, res.replyText.take(140), encoded)
+                onPersistThreadIfPremium(activeThreadId, threadTitle, model.id, res.replyText.take(140), encoded)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "SVG refinement failed."
+                _messages.value = _messages.value + AiChatMessage(
+                    id = "e_svg_${System.currentTimeMillis()}",
+                    fromUser = false,
+                    text = msg,
+                    modelId = model.id,
+                    failed = true
+                )
+                _inputState.value = AiInputState.Error(msg)
+            }
+        }
+    }
+
+    fun regenerateVeoVideoMessage(
+        messageId: String,
+        sourcePrompt: String,
+        aspectRatio: String,
+        resolution: String,
+        onPersistThreadIfPremium: (threadId: String, title: String, modelId: String, preview: String, json: String) -> Unit = { _, _, _, _, _ -> }
+    ) {
+        if (_inputState.value is AiInputState.Thinking || _inputState.value is AiInputState.Streaming) {
+            return
+        }
+        _veoAspectRatio.value = if (aspectRatio == "9:16") "9:16" else "16:9"
+        _veoResolution.value = if (resolution == "1080p") "1080p" else "720p"
+        _inputState.value = AiInputState.Streaming("Re-rendering Veo 3.1 MP4 ($resolution • $aspectRatio)…")
+
+        viewModelScope.launch {
+            try {
+                val res = assistant.regenerateVeoVideo(
+                    prompt = sourcePrompt,
+                    aspectRatio = _veoAspectRatio.value,
+                    resolution = _veoResolution.value,
+                    onStreamingText = { partial ->
+                        if (partial.isNotBlank()) _inputState.value = AiInputState.Streaming(partial)
+                    }
+                )
+                val updated = _messages.value.map { msg ->
+                    if (msg.id == messageId) {
+                        msg.copy(
+                            text = res.replyText,
+                            executedActions = res.executedActions,
+                            videoFilePath = res.videoFilePath,
+                            videoTitle = res.videoTitle,
+                            videoSpecs = res.videoSpecs,
+                            videoBlueprint = res.videoBlueprint
+                        )
+                    } else {
+                        msg
+                    }
+                }
+                _messages.value = updated
+                _inputState.value = AiInputState.Idle
+                val encoded = encodeMessages(updated)
+                val threadTitle = updated.firstOrNull { it.fromUser }?.text?.take(48) ?: "Veo 3.1 Clip"
+                persistGuestThreadDirectlyIfNeeded(threadTitle, EclipseAiModel.URANIUM.id, res.replyText.take(140), encoded)
+                onPersistThreadIfPremium(activeThreadId, threadTitle, EclipseAiModel.URANIUM.id, res.replyText.take(140), encoded)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Veo re-render failed."
+                _inputState.value = AiInputState.Error(msg)
+            }
+        }
+    }
+
     private fun encodeMessages(list: List<AiChatMessage>): String {
         val compact = list.takeLast(30).map {
             SerializedAiMessage(
@@ -687,14 +956,28 @@ class AiAssistantViewModel(
                 audioTitle = it.audioTitle,
                 audioMetadata = it.audioMetadata,
                 audioLyricsOrScore = it.audioLyricsOrScore?.take(1000),
+                videoFilePath = it.videoFilePath,
+                videoTitle = it.videoTitle,
+                videoSpecs = it.videoSpecs,
+                videoBlueprint = it.videoBlueprint,
                 svgMarkup = it.svgMarkup,
                 svgFilePath = it.svgFilePath,
                 svgTitle = it.svgTitle,
                 svgRationale = it.svgRationale,
+                svgStyle = it.svgStyle,
+                sourcePrompt = it.sourcePrompt,
                 canvasArtifact = it.canvasArtifact,
                 guidedLesson = it.guidedLesson,
                 defaultSearchEngineName = it.defaultSearchEngineName,
                 researchSources = it.researchSources.take(6),
+                fileArtifacts = it.fileArtifacts.take(6).map { fa ->
+                    fa.copy(
+                        textPreview = fa.textPreview?.take(6000),
+                        archiveEntries = fa.archiveEntries.take(60),
+                        hexPreview = fa.hexPreview.take(800),
+                        printableStrings = fa.printableStrings.take(24)
+                    )
+                },
                 failed = it.failed
             )
         }

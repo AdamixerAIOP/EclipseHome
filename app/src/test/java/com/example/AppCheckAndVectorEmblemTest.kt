@@ -106,10 +106,9 @@ class AppCheckAndVectorEmblemTest {
     }
 
     @Test
-    fun `dual logo creator card supports ai svg free tab, blaze billing switch, and vector studio`() {
+    fun `dual logo creator card supports ai svg studio tab and vector studio`() {
         var appliedSpec: VectorEmblemSpec? = null
         var appliedAiSvg = false
-        var generatedAiSvgPrompt: String? = null
         val previewBmp = VectorEmblemRenderer.renderToBitmap(VectorEmblemSpec(), 128)
         val fakeSvgState = GeneratedAiSvgLogoState(
             title = "Cobalt Eclipse",
@@ -125,32 +124,25 @@ class AppCheckAndVectorEmblemTest {
                 DualLogoCreatorCard(
                     isPremium = true,
                     isGeneratingLogo = false,
-                    logoErrorMessage = "Nano Banana requires the Firebase Blaze pay-as-you-go billing plan.",
+                    logoErrorMessage = null,
                     onDismissLogoError = {},
                     onGenerateCustomLogoPrompt = {},
                     onApplyVectorEmblem = { appliedSpec = it },
                     generatedAiSvgLogo = fakeSvgState,
-                    onGenerateAiSvgLogo = { generatedAiSvgPrompt = it },
+                    onGenerateAiSvgLogo = {},
                     onApplyGeneratedAiSvgLogo = { appliedAiSvg = true }
                 )
             }
         }
 
-        // Default tab is AI SVG (Free) with all three tabs visible
+        // Default tab is AI SVG Studio with Vector Studio as second tab (Blaze/Nano Banana removed)
         composeTestRule.onNodeWithTag("tab_logo_ai_svg").assertIsDisplayed()
         composeTestRule.onNodeWithTag("tab_logo_vector_studio").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("tab_logo_uranium_ai").assertIsDisplayed()
         composeTestRule.onNodeWithTag("ai_svg_preview_card").assertIsDisplayed()
 
         // Apply AI SVG badge
         composeTestRule.onNodeWithTag("btn_apply_ai_svg_logo").performClick()
         assertTrue(appliedAiSvg)
-
-        // Switch to Blaze AI tab and verify transparent billing error + switch to AI SVG (Free)
-        composeTestRule.onNodeWithTag("tab_logo_uranium_ai").performClick()
-        composeTestRule.onNodeWithTag("logo_error_banner").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("btn_switch_to_vector_studio").performClick()
-        assertNotNull(generatedAiSvgPrompt)
 
         // Switch to manual Vector Studio tab and apply offline emblem
         composeTestRule.onNodeWithTag("tab_logo_vector_studio").performClick()

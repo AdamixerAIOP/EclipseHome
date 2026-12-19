@@ -74,8 +74,7 @@ import java.util.Locale
 
 enum class LogoCreatorTab {
     AI_SVG_FREE,
-    VECTOR_STUDIO,
-    NANO_BANANA_BLAZE
+    VECTOR_STUDIO
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -109,16 +108,16 @@ fun DualLogoCreatorCard(
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // 3-tab Pill Header: [AI SVG] [Vector Studio] [Nano Banana]
+        // 2-tab Pill Header: [AI SVG] [Vector Studio]
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = palette.cardColor,
             border = BorderStroke(1.dp, palette.hairline),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TabPillButton(
-                    label = "AI SVG",
+                    label = "AI SVG Studio",
                     selected = activeTab == LogoCreatorTab.AI_SVG_FREE,
                     icon = Icons.Rounded.AutoAwesome,
                     accentColor = palette.geminiBlueAction,
@@ -130,7 +129,7 @@ fun DualLogoCreatorCard(
                     modifier = Modifier.weight(1f)
                 )
                 TabPillButton(
-                    label = "Vector",
+                    label = "Vector Studio",
                     selected = activeTab == LogoCreatorTab.VECTOR_STUDIO,
                     icon = Icons.Rounded.Brush,
                     accentColor = palette.geminiBlueAction,
@@ -139,15 +138,6 @@ fun DualLogoCreatorCard(
                         activeTab = LogoCreatorTab.VECTOR_STUDIO
                         onDismissLogoError()
                     },
-                    modifier = Modifier.weight(1f)
-                )
-                TabPillButton(
-                    label = "Blaze AI",
-                    selected = activeTab == LogoCreatorTab.NANO_BANANA_BLAZE,
-                    icon = Icons.Rounded.AutoAwesome,
-                    accentColor = blazeAmber,
-                    tag = "tab_logo_uranium_ai",
-                    onClick = { activeTab = LogoCreatorTab.NANO_BANANA_BLAZE },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -357,93 +347,6 @@ fun DualLogoCreatorCard(
                         activeTab = LogoCreatorTab.VECTOR_STUDIO
                     },
                     onRetry = { onGenerateAiSvgLogo(logoPrompt) },
-                    onDismiss = onDismissLogoError
-                )
-            }
-
-            LogoCreatorTab.NANO_BANANA_BLAZE -> {
-                // Blaze-required honest badge header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Nano Banana Photo AI",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.inkPrimary
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = blazeAmber.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, blazeAmber.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "Blaze Plan Required",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = blazeAmber,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Photorealistic emblems use Eclipse AI 3.9 Portal + Nano Banana (Firebase Blaze plan required). For free AI logos, use the AI SVG or Vector Studio tab.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkSecondary
-                )
-
-                OutlinedTextField(
-                    value = logoPrompt,
-                    onValueChange = { logoPrompt = it },
-                    label = { Text("Describe photo logo for Nano Banana…") },
-                    placeholder = { Text("e.g. Photorealistic cobalt glass eclipse orb emblem") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("logo_ai_prompt_input")
-                )
-
-                Button(
-                    onClick = { onGenerateCustomLogoPrompt(logoPrompt) },
-                    enabled = !isGeneratingLogo,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isPremium) blazeAmber else palette.cardHighlightedColor,
-                        contentColor = if (isPremium) Color.Black else palette.inkSecondary
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn_generate_logo_uranium")
-                ) {
-                    if (isGeneratingLogo) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = Color.Black,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generating with Nano Banana…")
-                    } else {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generate with Nano Banana (Blaze)")
-                    }
-                }
-
-                // Transparent Blaze billing error banner with explicit switch to free AI SVG
-                LogoErrorBanner(
-                    visible = !logoErrorMessage.isNullOrBlank(),
-                    title = "Nano Banana Billing Notice",
-                    message = logoErrorMessage.orEmpty(),
-                    primaryActionLabel = "Switch to AI SVG (Free)",
-                    onPrimaryAction = {
-                        onDismissLogoError()
-                        activeTab = LogoCreatorTab.AI_SVG_FREE
-                        onGenerateAiSvgLogo(logoPrompt)
-                    },
-                    onRetry = { onGenerateCustomLogoPrompt(logoPrompt) },
                     onDismiss = onDismissLogoError
                 )
             }

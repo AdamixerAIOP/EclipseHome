@@ -434,6 +434,84 @@ data class AutomationRule(
     val parsedOperator: RuleOperator get() = RuleOperator.fromRaw(operator)
 }
 
+enum class AdminPermission(
+    val title: String,
+    val subtitle: String,
+    val shortLabel: String
+) {
+    DEVICES_CONTROL(
+        title = "Smart Devices & Controls",
+        subtitle = "Turn devices on/off, adjust levels, and control rooms",
+        shortLabel = "Devices"
+    ),
+    ROUTINES_RULES(
+        title = "Routines & Automation Rules",
+        subtitle = "Create, run, and toggle smart home routines and rules",
+        shortLabel = "Routines"
+    ),
+    SENSORS_SOS(
+        title = "Sensors & Emergency SOS Alerts",
+        subtitle = "Monitor sensor readings and acknowledge SOS alerts",
+        shortLabel = "Sensors & SOS"
+    ),
+    LOST_DEVICE_FINDER(
+        title = "Lost Device Finder & Lock",
+        subtitle = "Locate, ring, lock, or enable Lost Mode on devices",
+        shortLabel = "Find & Lock"
+    ),
+    MANAGE_ADMINS(
+        title = "Invite or Remove Other Admins",
+        subtitle = "Send invitations to new admins or remove existing ones",
+        shortLabel = "Manage Admins"
+    ),
+    AI_ASSISTANT(
+        title = "AI Assistant & Studio Access",
+        subtitle = "Use Eclipse AI chat, live mode, and creative studio tools",
+        shortLabel = "AI & Studio"
+    );
+
+    companion object {
+        val STANDARD_SET: Set<AdminPermission> = setOf(
+            DEVICES_CONTROL,
+            ROUTINES_RULES,
+            SENSORS_SOS
+        )
+        val ALL_SET: Set<AdminPermission> = entries.toSet()
+
+        fun fromRawOrNull(raw: String?): AdminPermission? =
+            entries.firstOrNull { it.name == raw?.trim() }
+
+        fun defaultStandardNames(): List<String> = toNameList(STANDARD_SET)
+
+        fun toNameList(permissions: Set<AdminPermission>): List<String> =
+            entries.filter { it in permissions }.map { it.name }
+
+        fun toCsv(permissions: Set<AdminPermission>): String =
+            toNameList(permissions).joinToString(",")
+
+        fun fromCsv(csv: String): Set<AdminPermission> =
+            if (csv.isBlank()) emptySet()
+            else csv.split(",").mapNotNull { fromRawOrNull(it) }.toSet()
+
+        fun fromNames(names: List<String>?): Set<AdminPermission> =
+            names?.mapNotNull { fromRawOrNull(it) }?.toSet() ?: STANDARD_SET
+    }
+}
+
+enum class AdminPermissionPreset(
+    val label: String,
+    val permissions: Set<AdminPermission>
+) {
+    STANDARD("Standard", AdminPermission.STANDARD_SET),
+    READ_ONLY("Read-Only", emptySet()),
+    FULL_ADMIN("Full Admin", AdminPermission.ALL_SET);
+
+    companion object {
+        fun matching(selected: Set<AdminPermission>): AdminPermissionPreset? =
+            entries.firstOrNull { it.permissions == selected }
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class AdminContact(

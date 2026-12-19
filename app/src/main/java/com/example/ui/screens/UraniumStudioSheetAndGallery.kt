@@ -32,8 +32,10 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CameraEnhance
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
@@ -55,6 +57,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -80,6 +83,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ai.UraniumCreationMode
 import com.example.data.model.AiSkill
+import com.example.data.model.AiSvgStylePreset
+import com.example.data.model.VeoAspectRatio
+import com.example.data.model.VeoResolution
 import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.WhitePure
 
@@ -99,7 +105,9 @@ fun uraniumModeIcon(mode: UraniumCreationMode?): ImageVector = when (mode) {
     UraniumCreationMode.DEEP_RESEARCH -> Icons.Rounded.Science
     UraniumCreationMode.GUIDED_LEARNING -> Icons.AutoMirrored.Rounded.MenuBook
     UraniumCreationMode.AI_SVG -> Icons.Rounded.Brush
+    UraniumCreationMode.VEO_VIDEO -> Icons.Rounded.Videocam
     UraniumCreationMode.LYRIA_MUSIC -> Icons.Rounded.Headphones
+    UraniumCreationMode.FILE_STUDIO -> Icons.Rounded.FolderOpen
     null -> Icons.Rounded.Tune
 }
 
@@ -108,7 +116,9 @@ fun uraniumModeSheetTitle(mode: UraniumCreationMode): String = when (mode) {
     UraniumCreationMode.DEEP_RESEARCH -> "Deep Research"
     UraniumCreationMode.GUIDED_LEARNING -> "Guided Learning"
     UraniumCreationMode.AI_SVG -> "AI SVG Studio"
+    UraniumCreationMode.VEO_VIDEO -> "Veo 3.1 Video"
     UraniumCreationMode.LYRIA_MUSIC -> "Lyria Music"
+    UraniumCreationMode.FILE_STUDIO -> "All Files Studio"
 }
 
 fun uraniumModeShortLabel(mode: UraniumCreationMode): String = when (mode) {
@@ -116,15 +126,19 @@ fun uraniumModeShortLabel(mode: UraniumCreationMode): String = when (mode) {
     UraniumCreationMode.DEEP_RESEARCH -> "Deep Research"
     UraniumCreationMode.GUIDED_LEARNING -> "Guided Learning"
     UraniumCreationMode.AI_SVG -> "AI SVG"
+    UraniumCreationMode.VEO_VIDEO -> "Veo 3.1"
     UraniumCreationMode.LYRIA_MUSIC -> "Lyria Music"
+    UraniumCreationMode.FILE_STUDIO -> "File Studio"
 }
 
 fun uraniumModeSubtitle(mode: UraniumCreationMode, defaultSearchEngineName: String): String = when (mode) {
     UraniumCreationMode.AUTO_CHAT -> "Interactive HTML previews, code & slide decks"
     UraniumCreationMode.DEEP_RESEARCH -> "Detailed reports via $defaultSearchEngineName"
     UraniumCreationMode.GUIDED_LEARNING -> "Step-by-step lessons & interactive quizzes"
-    UraniumCreationMode.AI_SVG -> "Scalable vector graphics & custom vector illustrations"
+    UraniumCreationMode.AI_SVG -> "HD multi-layer SVG, code inspector, PNG/SVG download & edits"
+    UraniumCreationMode.VEO_VIDEO -> "MP4 player with 16:9 / 9:16 & 720p / 1080p options"
     UraniumCreationMode.LYRIA_MUSIC -> "48kHz stereo tracks & weighted prompts"
+    UraniumCreationMode.FILE_STUDIO -> "Read, create, edit & preview any extension (PDF, ZIP, HTML, bundles)"
 }
 
 fun uraniumComposerPlaceholder(
@@ -134,8 +148,10 @@ fun uraniumComposerPlaceholder(
     UraniumCreationMode.AUTO_CHAT -> "Code, write, or design in Canvas"
     UraniumCreationMode.DEEP_RESEARCH -> "Research via $defaultSearchEngineName"
     UraniumCreationMode.GUIDED_LEARNING -> "What do you want to learn?"
-    UraniumCreationMode.AI_SVG -> "Describe vector artwork or logo to create with AI…"
+    UraniumCreationMode.AI_SVG -> "Describe vector artwork, logo, icon, or illustration…"
+    UraniumCreationMode.VEO_VIDEO -> "Describe a cinematic scene for Veo 3.1 MP4…"
     UraniumCreationMode.LYRIA_MUSIC -> "Describe a track to compose with Lyria Realtime…"
+    UraniumCreationMode.FILE_STUDIO -> "Create/edit a file (.pdf, .html, .zip, .apk bundle, .exe, .rar…)"
     null -> "Try @ for devices or describe anything…"
 }
 
@@ -147,7 +163,9 @@ private fun skillIcon(skill: AiSkill): ImageVector = when (skill) {
     AiSkill.PORTAL_VISUAL_STUDIO -> Icons.Rounded.Image
     AiSkill.DEEP_RESEARCH -> Icons.Rounded.Science
     AiSkill.AI_SVG_STUDIO -> Icons.Rounded.Brush
+    AiSkill.VEO_VIDEO_STUDIO -> Icons.Rounded.Videocam
     AiSkill.LYRIA_MUSIC_STUDIO -> Icons.Rounded.Headphones
+    AiSkill.FILE_STUDIO -> Icons.Rounded.FolderOpen
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -157,6 +175,12 @@ fun UraniumComposerBottomSheet(
     creationMode: UraniumCreationMode?,
     disabledSkills: Set<String>,
     defaultSearchEngineName: String,
+    svgStylePreset: AiSvgStylePreset = AiSvgStylePreset.ILLUSTRATION,
+    veoAspectRatio: String = "16:9",
+    veoResolution: String = "720p",
+    onSelectSvgStylePreset: (AiSvgStylePreset) -> Unit = {},
+    onSelectVeoAspectRatio: (String) -> Unit = {},
+    onSelectVeoResolution: (String) -> Unit = {},
     onPickPhotos: () -> Unit,
     onLaunchCamera: () -> Unit,
     onPickFiles: () -> Unit,
@@ -211,8 +235,8 @@ fun UraniumComposerBottomSheet(
                         .testTag("sheet_tile_camera")
                 )
                 SheetMediaTile(
-                    label = "Files",
-                    icon = Icons.Rounded.AttachFile,
+                    label = if (isUraniumSelected) "All Files" else "Files",
+                    icon = if (isUraniumSelected) Icons.Rounded.FolderOpen else Icons.Rounded.AttachFile,
                     onClick = {
                         onDismiss()
                         onPickFiles()
@@ -226,12 +250,14 @@ fun UraniumComposerBottomSheet(
             if (isUraniumSelected) {
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Uranium Modes List WITHOUT checkmarks (Photo 1 layout)
+                // Uranium Modes List WITHOUT checkmarks
                 val modes = listOf(
+                    UraniumCreationMode.FILE_STUDIO,
                     UraniumCreationMode.AUTO_CHAT,
                     UraniumCreationMode.DEEP_RESEARCH,
                     UraniumCreationMode.GUIDED_LEARNING,
                     UraniumCreationMode.AI_SVG,
+                    UraniumCreationMode.VEO_VIDEO,
                     UraniumCreationMode.LYRIA_MUSIC
                 )
                 modes.forEach { mode ->
@@ -401,6 +427,12 @@ fun UraniumModeRecommendationsGallery(
     mode: UraniumCreationMode,
     defaultSearchEngineName: String,
     draftQuery: String,
+    svgStylePreset: AiSvgStylePreset = AiSvgStylePreset.ILLUSTRATION,
+    veoAspectRatio: String = "16:9",
+    veoResolution: String = "720p",
+    onSelectSvgStylePreset: (AiSvgStylePreset) -> Unit = {},
+    onSelectVeoAspectRatio: (String) -> Unit = {},
+    onSelectVeoResolution: (String) -> Unit = {},
     onPrefillPrompt: (String) -> Unit,
     onSendPromptNow: (String) -> Unit,
     onOpenDeviceSearch: (String) -> Unit,
@@ -451,6 +483,104 @@ fun UraniumModeRecommendationsGallery(
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (selected) palette.inkPrimary else palette.inkSecondary
                         )
+                    }
+                }
+            }
+        }
+
+        if (mode == UraniumCreationMode.AI_SVG) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "SVG Style Preset",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.glow
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(AiSvgStylePreset.entries) { preset ->
+                        val active = preset == svgStylePreset
+                        Surface(
+                            onClick = { onSelectSvgStylePreset(preset) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) palette.geminiBlueAction else palette.cardColor,
+                            border = BorderStroke(1.dp, if (active) palette.geminiBlueAction else palette.hairline),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("svg_style_chip_${preset.id}")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) WhitePure else palette.inkPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (mode == UraniumCreationMode.VEO_VIDEO) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Veo 3.1 Output Format",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.glow
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(VeoAspectRatio.entries) { aspect ->
+                        val active = veoAspectRatio == aspect.id
+                        Surface(
+                            onClick = { onSelectVeoAspectRatio(aspect.id) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) palette.geminiBlueAction else palette.cardColor,
+                            border = BorderStroke(1.dp, if (active) palette.geminiBlueAction else palette.hairline),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("gallery_veo_aspect_${aspect.id.replace(':', 'x')}")
+                        ) {
+                            Text(
+                                text = aspect.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) WhitePure else palette.inkPrimary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    items(VeoResolution.entries) { res ->
+                        val active = veoResolution == res.id
+                        Surface(
+                            onClick = { onSelectVeoResolution(res.id) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) palette.accent else palette.cardColor,
+                            border = BorderStroke(1.dp, if (active) palette.accent else palette.hairline),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("gallery_veo_res_${res.id}")
+                        ) {
+                            Text(
+                                text = res.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) WhitePure else palette.inkPrimary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -826,8 +956,8 @@ private fun recommendationsForMode(
         UraniumModeRecommendation(
             id = "svg_smart_home_emblem",
             title = "Smart Home Emblem",
-            subtitle = "Vector SVG App Icon",
-            category = "Vector Logos",
+            subtitle = "HD Logo Preset",
+            category = "Logo",
             prompt = "A sleek modern smart home hub emblem badge with glowing connection node and shield in vector SVG style",
             colors = listOf(Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF0F172A)),
             motif = 0,
@@ -836,12 +966,55 @@ private fun recommendationsForMode(
         UraniumModeRecommendation(
             id = "svg_cyber_fox",
             title = "Geometric Fox",
-            subtitle = "Low-Poly Vector Illustration",
-            category = "Illustrations",
+            subtitle = "Low-Poly Illustration",
+            category = "Illustration",
             prompt = "A geometric low-poly vector illustration of a futuristic cyber fox head with neon cyan and magenta gradients",
             colors = listOf(Color(0xFF06B6D4), Color(0xFFEC4899), Color(0xFF0F172A)),
             motif = 1,
             icon = Icons.Rounded.Brush
+        ),
+        UraniumModeRecommendation(
+            id = "svg_iso_home",
+            title = "Isometric Smart Cube",
+            subtitle = "3D Isometric Vector",
+            category = "Isometric",
+            prompt = "An isometric 3D vector smart home hub cube floating above a glowing circuit pad with cobalt and teal faces",
+            colors = listOf(Color(0xFF0EA5E9), Color(0xFF14B8A6), Color(0xFF0F172A)),
+            motif = 2,
+            icon = Icons.Rounded.Brush
+        ),
+        UraniumModeRecommendation(
+            id = "svg_minimal_moon",
+            title = "Eclipse Crest",
+            subtitle = "Minimal Badge Mark",
+            category = "Badge",
+            prompt = "Minimalist golden solar eclipse crest inside concentric vector rings on obsidian backdrop",
+            colors = listOf(Color(0xFFF59E0B), Color(0xFFEA580C), Color(0xFF0B1120)),
+            motif = 3,
+            icon = Icons.Rounded.Brush
+        )
+    )
+
+    UraniumCreationMode.VEO_VIDEO -> listOf(
+        UraniumModeRecommendation(
+            id = "veo_torchlight",
+            title = "Cinematic Cave Wall",
+            subtitle = "16:9 • 720p • Veo 3.1",
+            category = "Cinema",
+            prompt = "A slow dolly push-in of warm flickering torchlight revealing glowing geometric symbols carved in stone.",
+            colors = listOf(Color(0xFFD97706), Color(0xFF7C2D12), Color(0xFF0F172A)),
+            motif = 1,
+            icon = Icons.Rounded.Videocam
+        ),
+        UraniumModeRecommendation(
+            id = "veo_smart_lounge",
+            title = "Smart Living Room",
+            subtitle = "9:16 • 1080p • Vertical",
+            category = "Vertical",
+            prompt = "A vertical 9:16 smooth pan through a modern smart home lounge transitioning from dusk amber lights to cozy movie night.",
+            colors = listOf(Color(0xFF2563EB), Color(0xFF7C3AED), Color(0xFF090D16)),
+            motif = 0,
+            icon = Icons.Rounded.Videocam
         )
     )
 
@@ -865,6 +1038,69 @@ private fun recommendationsForMode(
             colors = listOf(Color(0xFF10B981), Color(0xFF0D9488), Color(0xFF064E3B)),
             motif = 1,
             icon = Icons.Rounded.Headphones
+        )
+    )
+
+    UraniumCreationMode.FILE_STUDIO -> listOf(
+        UraniumModeRecommendation(
+            id = "file_pdf_report",
+            title = "Styled PDF Report",
+            subtitle = "Multi-page .pdf viewer",
+            category = "Documents",
+            prompt = "Create a clean 2-page PDF report titled Smart Home Energy Savings Guide with headings, summary, action checklist, and ROI table bullets.",
+            colors = listOf(Color(0xFFDC2626), Color(0xFF991B1B), Color(0xFF0F172A)),
+            motif = 0,
+            icon = Icons.Rounded.FolderOpen
+        ),
+        UraniumModeRecommendation(
+            id = "file_html_dashboard",
+            title = "HTML Dashboard UI",
+            subtitle = "Live .html preview",
+            category = "Interfaces",
+            prompt = "Create a responsive dark-mode smart_home_dashboard.html interface showing living room temperature, lights status, power graph bars, and energy KPI cards using inline CSS only.",
+            colors = listOf(Color(0xFF2563EB), Color(0xFF0891B2), Color(0xFF0F172A)),
+            motif = 1,
+            icon = Icons.Rounded.Code
+        ),
+        UraniumModeRecommendation(
+            id = "file_zip_starter",
+            title = "ZIP Project Archive",
+            subtitle = "Browsable .zip tree",
+            category = "Archives",
+            prompt = "Create a starter_web_app.zip archive containing index.html, styles.css, config.json, and README.md for a modern landing page.",
+            colors = listOf(Color(0xFFD97706), Color(0xFFB45309), Color(0xFF1E293B)),
+            motif = 2,
+            icon = Icons.Rounded.FolderOpen
+        ),
+        UraniumModeRecommendation(
+            id = "file_apk_bundle",
+            title = "APK Source Bundle",
+            subtitle = "Android project export",
+            category = "Bundles",
+            prompt = "Create a counter_app.apk source project bundle with AndroidManifest.xml, MainActivity.kt, build.gradle.kts, and clear Android Studio build instructions.",
+            colors = listOf(Color(0xFF059669), Color(0xFF047857), Color(0xFF064E3B)),
+            motif = 3,
+            icon = Icons.Rounded.Code
+        ),
+        UraniumModeRecommendation(
+            id = "file_exe_bundle",
+            title = "EXE Source Bundle",
+            subtitle = "Desktop build package",
+            category = "Bundles",
+            prompt = "Create a quick_notes.exe source bundle with a clean Python CLI script, requirements.txt, and PyInstaller Windows build script.",
+            colors = listOf(Color(0xFF6366F1), Color(0xFF4338CA), Color(0xFF0F172A)),
+            motif = 0,
+            icon = Icons.Rounded.Code
+        ),
+        UraniumModeRecommendation(
+            id = "file_rar_bundle",
+            title = "Portable RAR Bundle",
+            subtitle = "Labeled archive export",
+            category = "Archives",
+            prompt = "Create a project_assets.rar portable archive bundle containing README.md, palette.json, and icon.svg with packaging notes.",
+            colors = listOf(Color(0xFF9333EA), Color(0xFF6B21A8), Color(0xFF1E1B4B)),
+            motif = 2,
+            icon = Icons.Rounded.FolderOpen
         )
     )
 }
