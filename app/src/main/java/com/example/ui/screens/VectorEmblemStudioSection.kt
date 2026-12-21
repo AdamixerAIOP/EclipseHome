@@ -162,7 +162,7 @@ fun DualLogoCreatorCard(
                         border = BorderStroke(1.dp, freeBadgeGreen.copy(alpha = 0.45f))
                     ) {
                         Text(
-                            text = "FREE • Gemini 4 Hydrogen",
+                            text = "FREE • Vector Studio",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = freeBadgeGreen,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

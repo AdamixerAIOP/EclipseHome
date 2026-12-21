@@ -95,10 +95,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AssistActivity
 import com.example.R
+import com.example.core.AllFilesPermissionHelper
 import com.example.core.EclipseAccessibilityService
 import com.example.core.EclipseLiveCoordinator
 import com.example.core.LocationPermissionLevel
-import com.example.core.TrustedAppChecker
 import com.example.core.VectorEmblemSpec
 import com.example.core.getAppCheckStatus
 import com.example.data.model.AiSkill
@@ -107,11 +107,8 @@ import com.example.data.model.CloudSyncUiState
 import com.example.data.model.CustomThemePreset
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
-import com.example.data.model.EcosystemDeviceTemplate
 import com.example.data.model.LauncherLogoPreset
-import com.example.data.model.LinkedEcosystemDoc
 import com.example.data.model.ThemeModeSetting
-import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UserPreferencesDoc
 import com.example.data.model.WalletUiState
 import com.example.ui.components.AppIconPresetGrid
@@ -135,7 +132,6 @@ fun SettingsScreen(
     walletState: WalletUiState,
     preferences: UserPreferencesDoc,
     cloudSyncState: CloudSyncUiState,
-    linkedEcosystems: List<LinkedEcosystemDoc>,
     isGeneratingLogo: Boolean,
     onSyncCloudNow: () -> Unit,
     onSelectThemeMode: (ThemeModeSetting) -> Unit,
@@ -154,8 +150,6 @@ fun SettingsScreen(
     generatedAiSvgLogo: com.example.ui.viewmodel.GeneratedAiSvgLogoState? = null,
     onGenerateAiSvgLogo: (String) -> Unit = {},
     onApplyGeneratedAiSvgLogo: () -> Unit = {},
-    onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit,
-    onImportEcosystemDevices: (TrustedEcosystem, List<EcosystemDeviceTemplate>) -> Unit,
     onToggleAiSkill: (AiSkill, Boolean) -> Unit,
     onEnableAllAiSkills: () -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
@@ -197,7 +191,14 @@ fun SettingsScreen(
     }
 
     var logoPrompt by remember { mutableStateOf("") }
-    var importDialogEcosystem by remember { mutableStateOf<TrustedEcosystem?>(null) }
+    val allFilesAccessGranted = remember(installCheckTick) {
+        AllFilesPermissionHelper.hasAllFilesAccess(context)
+    }
+    val allFilesLegacyPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        installCheckTick++
+    }
 
     var builderPrimary by remember(preferences.customPrimaryHex) { mutableLongStateOf(preferences.customPrimaryHex) }
     var builderAccent by remember(preferences.customAccentHex) { mutableLongStateOf(preferences.customAccentHex) }
@@ -499,9 +500,13 @@ fun SettingsScreen(
                     trackColor = palette.hairline
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+                val towardCoinMin = walletState.activeSecondsTowardCoin / 60L
+                val towardCoinSec = walletState.activeSecondsTowardCoin % 60L
                 Text(
-                    text = "• Today: ${walletState.todayActiveSeconds}s / 30s active OR ${walletState.todayOpenCount} / 15 opens\n" +
-                        "• Daily streak: +1 coin/day • Every 7 days: +7 bonus coins\n" +
+                    text = "• Active time: ${towardCoinMin}m ${towardCoinSec}s / 60m toward next coin (1 coin/hour, no daily cap)\n" +
+                        "• Today's streak check: ${walletState.todayActiveSeconds}s / 30s active OR ${walletState.todayOpenCount} / 15 opens\n" +
+                        "• Every 7-day streak: +${EclipsePlanLimits.WEEKLY_STREAK_BONUS_COINS} bonus coins\n" +
+                        "• 1-year (${EclipsePlanLimits.YEARLY_STREAK_DAYS}d) streak: 1 free month of Premium + ${EclipsePlanLimits.YEARLY_STREAK_BONUS_COINS} coins ${if (walletState.yearlyStreakRewardClaimed) "(Claimed)" else "(Once per account)"}\n" +
                         "• Google Sign-In bonus: +5 coins ${if (walletState.googleSignInBonusClaimed) "(Claimed)" else "(Available)"}\n" +
                         "• 250c or ${EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS}d streak unlocks Premium-Lite • 500c unlocks Full Premium",
                     style = MaterialTheme.typography.bodySmall,
@@ -775,112 +780,75 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Trusted Apps Allowlist (SmartThings, Google Home, SmartLife ONLY)
+        // 5. Real Android All Files Access Permission (Eclipse AI 5 Uranium — Full Premium)
         item {
-            GlassCard(highlighted = true, accentColor = EmeraldSafe, modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Security, contentDescription = null, tint = EmeraldSafe)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("TRUSTED SMART HOME APPS ONLY", style = MaterialTheme.typography.labelSmall, color = EmeraldSafe)
+            GlassCard(
+                highlighted = allFilesAccessGranted,
+                accentColor = if (allFilesAccessGranted) EmeraldSafe else AmberWarning,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_all_files_access_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = if (allFilesAccessGranted) EmeraldSafe else AmberWarning
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "ACCESS TO ALL FILES (URANIUM)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (allFilesAccessGranted) EmeraldSafe else AmberWarning
+                        )
+                    }
+                    StatusPill(
+                        text = if (allFilesAccessGranted) "Granted" else "Not Granted",
+                        accentColor = if (allFilesAccessGranted) EmeraldSafe else AmberWarning
+                    )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "For security, EclipseHome strictly permits linking ONLY SmartThings, Google Home, and SmartLife.",
+                    text = if (isPremium) {
+                        "Allows Eclipse AI 5 Uranium to browse device storage folders directly, multi-select files of any extension, and edit or export files."
+                    } else {
+                        "Full-storage file studio requires EclipseHome Full Premium (Eclipse AI 5 Uranium). You can still review or grant the Android permission below."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkSecondary
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TrustedEcosystem.entries.forEach { eco ->
-                        val doc = linkedEcosystems.firstOrNull { it.provider == eco.providerId }
-                        val installed = remember(eco.packageName, installCheckTick) {
-                            TrustedAppChecker.isInstalled(context, eco)
-                        }
-                        val isLinked = installed && (doc?.linked == true)
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isLinked) palette.cardHighlightedColor else palette.cardColor,
-                            border = BorderStroke(1.dp, if (isLinked) EmeraldSafe.copy(alpha = 0.5f) else palette.hairline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_eco_${eco.providerId.lowercase()}")
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = if (isLinked) Icons.Rounded.CheckCircle else Icons.Rounded.Link,
-                                                contentDescription = null,
-                                                tint = if (isLinked) EmeraldSafe else if (installed) palette.glow else CrimsonSos,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(eco.displayName, style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
-                                        }
-                                        Text(eco.capabilitiesSummary, style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
-                                        Text(
-                                            text = if (installed) "Installed on this device" else "Not installed on this device • Linking blocked",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (installed) EmeraldSafe else CrimsonSos
-                                        )
-                                    }
-                                    if (!isPremium) {
-                                        OutlinedButton(onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) }) {
-                                            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Pro")
-                                        }
-                                    } else if (!installed) {
-                                        OutlinedButton(
-                                            onClick = { TrustedAppChecker.openPlayStoreInstall(context, eco) },
-                                            modifier = Modifier.testTag("install_eco_${eco.providerId.lowercase()}")
-                                        ) {
-                                            Text("Install App")
-                                        }
-                                    } else {
-                                        Button(
-                                            onClick = { onToggleEcosystem(eco, !isLinked, eco.displayName) },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = if (isLinked) palette.cardColor else palette.geminiBlueAction,
-                                                contentColor = if (isLinked) palette.inkPrimary else WhitePure
-                                            )
-                                        ) {
-                                            Text(if (isLinked) "Unlink" else "Link")
-                                        }
-                                    }
-                                }
-                                if (isLinked && isPremium && installed) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = { TrustedAppChecker.openInstalledApp(context, eco) },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Open App")
-                                        }
-                                        Button(
-                                            onClick = { importDialogEcosystem = eco },
-                                            colors = ButtonDefaults.buttonColors(containerColor = palette.geminiBlueAction, contentColor = WhitePure),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("import_devices_${eco.providerId.lowercase()}")
-                                        ) {
-                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Import Devices")
-                                        }
-                                    }
-                                }
+                Button(
+                    onClick = {
+                        if (AllFilesPermissionHelper.requiresSpecialSettingsScreen()) {
+                            AllFilesPermissionHelper.launchManageAllFilesSettings(context)
+                        } else {
+                            val perms = AllFilesPermissionHelper.legacyStoragePermissions()
+                            if (perms.isNotEmpty()) {
+                                allFilesLegacyPermLauncher.launch(perms)
                             }
                         }
-                    }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (allFilesAccessGranted) palette.cardColor else palette.geminiBlueAction,
+                        contentColor = if (allFilesAccessGranted) palette.inkPrimary else WhitePure
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_manage_all_files_button")
+                ) {
+                    Text(
+                        if (allFilesAccessGranted) {
+                            "Manage All Files Permission in Android Settings"
+                        } else {
+                            "Grant All Files Access"
+                        }
+                    )
                 }
             }
         }
@@ -999,7 +967,7 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Home button Assist routes to ${activeAssistantModel.displayName} (${activeAssistantModel.backendModelName}).",
+                    text = "Home button Assist routes to ${activeAssistantModel.displayName}.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.inkPrimary
                 )
@@ -1239,67 +1207,6 @@ fun SettingsScreen(
             contentDescription = if (isGuestMode) "Sign in to gift a plan" else "Gift a Plan"
         )
     }
-    }
-
-    val ecoToImport = importDialogEcosystem
-    if (ecoToImport != null) {
-        val templates = remember(ecoToImport) { ecoToImport.importableTemplates() }
-        val checkedMap = remember(ecoToImport) {
-            mutableStateMapOf<String, Boolean>().apply {
-                templates.forEach { put(it.id, true) }
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { importDialogEcosystem = null },
-            containerColor = palette.sheetSurface,
-            titleContentColor = palette.inkPrimary,
-            textContentColor = palette.inkSecondary,
-            title = { Text("Import from ${ecoToImport.displayName}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Select compatible devices to add to your EclipseHome household:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkSecondary
-                    )
-                    templates.forEach { tmpl ->
-                        val checked = checkedMap[tmpl.id] == true
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { checkedMap[tmpl.id] = !checked }
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = { checkedMap[tmpl.id] = it }
-                            )
-                            Column {
-                                Text(tmpl.name, style = MaterialTheme.typography.bodyMedium, color = palette.inkPrimary)
-                                Text("${tmpl.room} • ${tmpl.deviceType.label}", style = MaterialTheme.typography.labelSmall, color = palette.inkSecondary)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val chosen = templates.filter { checkedMap[it.id] == true }
-                        onImportEcosystemDevices(ecoToImport, chosen)
-                        importDialogEcosystem = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.geminiBlueAction, contentColor = WhitePure)
-                ) {
-                    Text("Import Selected")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { importDialogEcosystem = null }) {
-                    Text("Cancel", color = palette.inkSecondary)
-                }
-            }
-        )
     }
 }
 

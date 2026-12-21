@@ -38,6 +38,7 @@ enum class LanProtocol(
     WIZ_UDP("wiz", "WiZ Light (UDP)", 38899, "Local UDP port 38899 setPilot"),
     YEELIGHT_TCP("yeelight", "Yeelight (TCP)", 55443, "Local TCP port 55443 JSON-RPC"),
     ROKU_TV("roku", "Roku / Smart TV ECP", 8060, "Local HTTP :8060/keypress"),
+    SAMSUNG_TIZEN("samsung_tizen", "Samsung Tizen TV", 8002, "Real WebSocket control + pairing token + Wake-on-LAN"),
     WAKE_ON_LAN("wol", "Wake-on-LAN (TV/PC)", 9, "UDP Magic Packet using MAC address"),
     CUSTOM_WEBHOOK("webhook", "Custom HTTP URL", 80, "Calls custom On/Off local webhook URL");
 
@@ -262,6 +263,21 @@ object LanDeviceClient {
             )
         }
 
+        if (protocol == LanProtocol.SAMSUNG_TIZEN || port == SamsungTizenTvClient.DEFAULT_SECURE_PORT || port == SamsungTizenTvClient.LEGACY_WS_PORT) {
+            val startTv = System.currentTimeMillis()
+            val info = SamsungTizenTvClient.probeTvInfo(cleanIp)
+            val tvLatency = (System.currentTimeMillis() - startTv).coerceAtLeast(1L)
+            if (info != null) {
+                val stateLabel = if (info.isAwake) "ON" else "Standby"
+                return@withContext LanProbeResult(
+                    reachable = info.isAwake,
+                    latencyMs = tvLatency,
+                    statusLabel = "Reachable • ${info.name} ($stateLabel, ${tvLatency}ms)",
+                    detectedProtocol = LanProtocol.SAMSUNG_TIZEN
+                )
+            }
+        }
+
         if (protocol == LanProtocol.WIZ_UDP || port == 38899) {
             val wizOk = sendWizUdpProbe(cleanIp, if (port == 80) 38899 else port)
             return@withContext if (wizOk.first) {
@@ -408,6 +424,12 @@ object LanDeviceClient {
             LanProtocol.WIZ_UDP -> dispatchWizUdp(cleanIp, if (port == 80) 38899 else port, powerOn, numericValue)
             LanProtocol.YEELIGHT_TCP -> dispatchYeelightTcp(cleanIp, if (port == 80) 55443 else port, powerOn, numericValue)
             LanProtocol.ROKU_TV -> dispatchRokuEcp(cleanIp, if (port == 80) 8060 else port, powerOn, tools)
+            LanProtocol.SAMSUNG_TIZEN -> LanCommandResult(
+                delivered = false,
+                statusCode = null,
+                statusLabel = "Handled via Samsung Tizen WebSocket client",
+                usedProtocol = LanProtocol.SAMSUNG_TIZEN
+            )
             LanProtocol.AUTO -> dispatchAutoDetect(cleanIp, port, deviceName, deviceType, powerOn, numericValue, tools)
             LanProtocol.CUSTOM_WEBHOOK, LanProtocol.WAKE_ON_LAN -> LanCommandResult(false, null, "Protocol misconfigured")
         }
@@ -672,6 +694,8 @@ object LanDeviceClient {
             res.copy(statusLabel = "TV ECP unreachable (${res.statusLabel})", usedProtocol = LanProtocol.ROKU_TV)
         }
     }
+
+    fun sendWakeOnLanPacket(ip: String, macRaw: String): LanCommandResult = sendWakeOnLan(ip, macRaw)
 
     private fun sendWakeOnLan(ip: String, macRaw: String): LanCommandResult {
         if (!isValidMac(macRaw)) {

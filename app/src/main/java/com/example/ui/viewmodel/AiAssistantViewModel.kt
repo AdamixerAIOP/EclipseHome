@@ -7,7 +7,13 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.EclipseAccessibilityService
+import com.example.core.EncryptedHpsThread
+import com.example.core.EncryptedHpsVaultStore
 import com.example.core.EncryptedWalletStore
+import com.example.core.FileMalwareScanReport
+import com.example.core.HpsFileMalwareInspector
+import com.example.core.PhishingScanResult
+import com.example.core.SecurityAuditReport
 import com.example.core.FileAttachmentHelper
 import com.example.core.TrustedAppChecker
 import com.example.data.ai.CanvasArtifact
@@ -21,6 +27,7 @@ import com.example.data.model.AutomationRule
 import com.example.data.model.DeepResearchSource
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
+import com.example.data.model.EclipseThinkingLevel
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
 import com.example.data.model.Household
@@ -70,6 +77,11 @@ data class AiChatMessage(
     val defaultSearchEngineName: String? = null,
     val researchSources: List<DeepResearchSource> = emptyList(),
     val fileArtifacts: List<com.example.data.model.UraniumFileArtifact> = emptyList(),
+    val securityAuditReport: SecurityAuditReport? = null,
+    val phishingScanResult: PhishingScanResult? = null,
+    val fileMalwareReport: FileMalwareScanReport? = null,
+    val planQuestions: com.example.data.model.AiPlanQuestionsPayload? = null,
+    val planBlueprint: com.example.data.model.AiPlanBlueprintPayload? = null,
     val failed: Boolean = false
 )
 
@@ -101,6 +113,11 @@ private data class SerializedAiMessage(
     val defaultSearchEngineName: String? = null,
     val researchSources: List<DeepResearchSource> = emptyList(),
     val fileArtifacts: List<com.example.data.model.UraniumFileArtifact> = emptyList(),
+    val securityAuditReport: SecurityAuditReport? = null,
+    val phishingScanResult: PhishingScanResult? = null,
+    val fileMalwareReport: FileMalwareScanReport? = null,
+    val planQuestions: com.example.data.model.AiPlanQuestionsPayload? = null,
+    val planBlueprint: com.example.data.model.AiPlanBlueprintPayload? = null,
     val failed: Boolean = false
 )
 
@@ -129,6 +146,12 @@ class AiAssistantViewModel(
     private val _creationMode = MutableStateFlow<UraniumCreationMode?>(null)
     val creationMode: StateFlow<UraniumCreationMode?> = _creationMode.asStateFlow()
 
+    private val _thinkingLevel = MutableStateFlow(EclipseThinkingLevel.MED)
+    val thinkingLevel: StateFlow<EclipseThinkingLevel> = _thinkingLevel.asStateFlow()
+
+    private val _workMode = MutableStateFlow(com.example.data.model.AiWorkMode.DEFAULT)
+    val workMode: StateFlow<com.example.data.model.AiWorkMode> = _workMode.asStateFlow()
+
     private val _svgStylePreset = MutableStateFlow(com.example.data.model.AiSvgStylePreset.ILLUSTRATION)
     val svgStylePreset: StateFlow<com.example.data.model.AiSvgStylePreset> = _svgStylePreset.asStateFlow()
 
@@ -149,6 +172,25 @@ class AiAssistantViewModel(
 
     private val _liveReplies = MutableStateFlow<List<AiChatMessage>>(emptyList())
     val liveReplies: StateFlow<List<AiChatMessage>> = _liveReplies.asStateFlow()
+
+    private val _quotaReachedEvent = MutableStateFlow<com.example.ui.components.QuotaLimitAlertState?>(null)
+    val quotaReachedEvent: StateFlow<com.example.ui.components.QuotaLimitAlertState?> = _quotaReachedEvent.asStateFlow()
+
+    fun consumeQuotaReachedEvent() {
+        _quotaReachedEvent.value = null
+    }
+
+    private val hpsVaultStore = EncryptedHpsVaultStore(appContext)
+    private val _isHpsGhostModeEnabled = MutableStateFlow(false)
+    val isHpsGhostModeEnabled: StateFlow<Boolean> = _isHpsGhostModeEnabled.asStateFlow()
+
+    private val _hpsVaultThreads = MutableStateFlow<List<EncryptedHpsThread>>(
+        runCatching { hpsVaultStore.listThreads(currentUserId) }.getOrDefault(emptyList())
+    )
+    val hpsVaultThreads: StateFlow<List<EncryptedHpsThread>> = _hpsVaultThreads.asStateFlow()
+
+    private val _isHpsScanning = MutableStateFlow(false)
+    val isHpsScanning: StateFlow<Boolean> = _isHpsScanning.asStateFlow()
 
     private var activeThreadId: String = loadInitialThreadId()
     private val _activeThreadIdFlow = MutableStateFlow(activeThreadId)
@@ -229,14 +271,286 @@ class AiAssistantViewModel(
     }
 
     fun selectModel(model: EclipseAiModel) {
+        val previous = _selectedModel.value
+        if (previous == EclipseAiModel.HPS_4_5 && model != EclipseAiModel.HPS_4_5 && _isHpsGhostModeEnabled.value) {
+            clearHpsGhostSession()
+        }
+        if (model == EclipseAiModel.HPS_4_5 && previous != EclipseAiModel.HPS_4_5) {
+            _messages.value = emptyList()
+            assistant.resetSession(EclipseAiModel.HPS_4_5.id)
+            activeThreadId = newThreadId()
+            _activeThreadIdFlow.value = activeThreadId
+            refreshHpsVault()
+        } else if (previous == EclipseAiModel.HPS_4_5 && model != EclipseAiModel.HPS_4_5) {
+            _messages.value = emptyList()
+            activeThreadId = newThreadId()
+            _activeThreadIdFlow.value = activeThreadId
+        }
         _selectedModel.value = model
-        if (model != EclipseAiModel.URANIUM) {
+        if (model != EclipseAiModel.URANIUM && _creationMode.value == UraniumCreationMode.VEO_VIDEO) {
             _creationMode.value = null
         }
         clearError()
     }
 
+    fun selectThinkingLevel(level: EclipseThinkingLevel) {
+        _thinkingLevel.value = level
+    }
+
+    fun selectWorkMode(mode: com.example.data.model.AiWorkMode) {
+        _workMode.value = mode
+    }
+
+    fun refreshHpsVault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _hpsVaultThreads.value = runCatching { hpsVaultStore.listThreads(currentUserId) }.getOrDefault(emptyList())
+        }
+    }
+
+    fun clearHpsGhostSession() {
+        _isHpsGhostModeEnabled.value = false
+        assistant.resetSession(EclipseAiModel.HPS_4_5.id)
+        _messages.value = emptyList()
+        _attachments.value = emptyList()
+        activeThreadId = newThreadId()
+        _activeThreadIdFlow.value = activeThreadId
+    }
+
+    fun toggleHpsGhostMode() {
+        val next = !_isHpsGhostModeEnabled.value
+        assistant.resetSession(EclipseAiModel.HPS_4_5.id)
+        _messages.value = emptyList()
+        _attachments.value = emptyList()
+        _inputState.value = AiInputState.Idle
+        activeThreadId = newThreadId()
+        _activeThreadIdFlow.value = activeThreadId
+        _isHpsGhostModeEnabled.value = next
+    }
+
+    fun loadHpsVaultThread(thread: EncryptedHpsThread) {
+        _isHpsGhostModeEnabled.value = false
+        assistant.resetSession(EclipseAiModel.HPS_4_5.id)
+        _selectedModel.value = EclipseAiModel.HPS_4_5
+        activeThreadId = thread.id
+        _activeThreadIdFlow.value = activeThreadId
+        _inputState.value = AiInputState.Idle
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    json.decodeFromString(
+                        ListSerializer(SerializedAiMessage.serializer()),
+                        thread.messagesJson
+                    )
+                }.getOrDefault(emptyList()).map { item ->
+                    AiChatMessage(
+                        id = item.id,
+                        fromUser = item.fromUser,
+                        text = item.text,
+                        modelId = item.modelId,
+                        executedActions = item.executedActions,
+                        attachmentLabels = item.attachmentLabels,
+                        securityAuditReport = item.securityAuditReport,
+                        phishingScanResult = item.phishingScanResult,
+                        fileMalwareReport = item.fileMalwareReport,
+                        failed = item.failed
+                    )
+                }
+            }
+            if (activeThreadId == thread.id) {
+                _messages.value = loaded
+            }
+        }
+    }
+
+    fun deleteHpsVaultThread(threadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _hpsVaultThreads.value = runCatching {
+                hpsVaultStore.deleteThread(currentUserId, threadId)
+            }.getOrDefault(emptyList())
+        }
+        if (activeThreadId == threadId) {
+            startNewChat()
+        }
+    }
+
+    fun shredHpsVault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { hpsVaultStore.shredAll(currentUserId) }
+            _hpsVaultThreads.value = emptyList()
+        }
+        if (_selectedModel.value == EclipseAiModel.HPS_4_5) {
+            startNewChat()
+        }
+    }
+
+    fun runHpsHomeAudit(
+        devices: List<SmartDevice>,
+        sensors: List<HomeSensor>,
+        securityMode: com.example.data.model.HouseholdSecurityMode
+    ) {
+        if (_isHpsScanning.value) return
+        _isHpsScanning.value = true
+        _inputState.value = AiInputState.Thinking
+        viewModelScope.launch {
+            try {
+                val report = assistant.runHomeSecurityAuditWithAi(devices, sensors, securityMode)
+                val userMsg = AiChatMessage(
+                    id = "u_audit_${System.currentTimeMillis()}",
+                    fromUser = true,
+                    text = "Run a home security audit for locks, cameras, and sensors.",
+                    modelId = EclipseAiModel.HPS_4_5.id
+                )
+                val botMsg = AiChatMessage(
+                    id = "a_audit_${System.currentTimeMillis()}",
+                    fromUser = false,
+                    text = if (report.usedAi) report.summary else "${report.summary} (Offline baseline audit)",
+                    modelId = EclipseAiModel.HPS_4_5.id,
+                    executedActions = listOf("Security Audit • ${report.score}/100"),
+                    securityAuditReport = report
+                )
+                val updated = _messages.value + userMsg + botMsg
+                _messages.value = updated
+                _inputState.value = AiInputState.Idle
+                persistHpsIfAllowed(updated, "Home Security Audit", report.summary)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _inputState.value = AiInputState.Error(e.localizedMessage ?: "Home security audit failed.")
+            } finally {
+                _isHpsScanning.value = false
+            }
+        }
+    }
+
+    fun scanHpsSuspiciousContent(rawContent: String) {
+        val clean = rawContent.trim()
+        if (clean.isBlank() || _isHpsScanning.value) return
+        _isHpsScanning.value = true
+        _inputState.value = AiInputState.Thinking
+        viewModelScope.launch {
+            try {
+                val scan = assistant.scanSuspiciousContentWithAi(clean)
+                val userMsg = AiChatMessage(
+                    id = "u_scan_${System.currentTimeMillis()}",
+                    fromUser = true,
+                    text = "Scan for phishing/scam:\n${clean.take(400)}",
+                    modelId = EclipseAiModel.HPS_4_5.id
+                )
+                val botMsg = AiChatMessage(
+                    id = "a_scan_${System.currentTimeMillis()}",
+                    fromUser = false,
+                    text = "${scan.verdictTitle}: ${scan.explanation}",
+                    modelId = EclipseAiModel.HPS_4_5.id,
+                    executedActions = listOf("Phishing Scan • ${scan.riskLevel.label}"),
+                    phishingScanResult = scan
+                )
+                val updated = _messages.value + userMsg + botMsg
+                _messages.value = updated
+                _inputState.value = AiInputState.Idle
+                persistHpsIfAllowed(updated, "Link / Scam Scan", scan.verdictTitle)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _inputState.value = AiInputState.Error(e.localizedMessage ?: "Security scan failed.")
+            } finally {
+                _isHpsScanning.value = false
+            }
+        }
+    }
+
+    fun inspectHpsPickedFile(uri: Uri) {
+        if (_isHpsScanning.value) return
+        _isHpsScanning.value = true
+        _inputState.value = AiInputState.Streaming("Inspecting file with Play Protect-style scanner…")
+        viewModelScope.launch {
+            try {
+                val localResult = withContext(Dispatchers.IO) {
+                    HpsFileMalwareInspector.inspectUri(appContext, uri)
+                }
+                val baseReport = localResult.getOrElse { err ->
+                    _inputState.value = AiInputState.Error(err.localizedMessage ?: "Unable to read file for inspection.")
+                    return@launch
+                }
+                _inputState.value = AiInputState.Streaming("Analyzing ${baseReport.fileName} with H.P.S…")
+                val finalReport = assistant.inspectFileForMalwareWithAi(baseReport)
+                val userMsg = AiChatMessage(
+                    id = "u_file_${System.currentTimeMillis()}",
+                    fromUser = true,
+                    text = "Inspect file for malware:\n${finalReport.fileName} (${finalReport.displaySize})",
+                    modelId = EclipseAiModel.HPS_4_5.id
+                )
+                val botMsg = AiChatMessage(
+                    id = "a_file_${System.currentTimeMillis()}",
+                    fromUser = false,
+                    text = "${finalReport.verdict.label}: ${finalReport.summary}",
+                    modelId = EclipseAiModel.HPS_4_5.id,
+                    executedActions = listOf("File Inspector • ${finalReport.verdict.label} (${finalReport.riskScore}/100)"),
+                    fileMalwareReport = finalReport
+                )
+                val updated = _messages.value + userMsg + botMsg
+                _messages.value = updated
+                _inputState.value = AiInputState.Idle
+                persistHpsIfAllowed(updated, "File Scan: ${finalReport.fileName}", finalReport.verdict.label)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _inputState.value = AiInputState.Error(e.localizedMessage ?: "File malware inspection failed.")
+            } finally {
+                _isHpsScanning.value = false
+            }
+        }
+    }
+
+    fun openBackgroundThreatReport(alert: com.example.core.HpsBackgroundThreatAlert) {
+        _selectedModel.value = EclipseAiModel.HPS_4_5
+        _inputState.value = AiInputState.Idle
+        val alreadyShown = _messages.value.any { it.id == "bg_threat_${alert.id}" }
+        if (alreadyShown) return
+        val userMsg = AiChatMessage(
+            id = "u_bg_${alert.id}",
+            fromUser = true,
+            text = "Background Guard alert:\n${alert.filePath}",
+            modelId = EclipseAiModel.HPS_4_5.id
+        )
+        val botMsg = AiChatMessage(
+            id = "bg_threat_${alert.id}",
+            fromUser = false,
+            text = "${alert.verdict.label}: ${alert.summary}",
+            modelId = EclipseAiModel.HPS_4_5.id,
+            executedActions = listOf("Background Guard • ${alert.verdict.label} (${alert.riskScore}/100)"),
+            fileMalwareReport = alert.report
+        )
+        _messages.value = _messages.value + userMsg + botMsg
+    }
+
+    private fun persistHpsIfAllowed(
+        messagesList: List<AiChatMessage>,
+        fallbackTitle: String,
+        preview: String
+    ) {
+        if (_isHpsGhostModeEnabled.value) return
+        val threadId = activeThreadId
+        val title = messagesList.firstOrNull { it.fromUser }?.text?.take(48)?.ifBlank { fallbackTitle } ?: fallbackTitle
+        val encoded = encodeMessages(messagesList)
+        val entry = EncryptedHpsThread(
+            id = threadId,
+            title = title,
+            preview = preview.take(140),
+            updatedAtMillis = System.currentTimeMillis(),
+            messagesJson = encoded
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            _hpsVaultThreads.value = runCatching {
+                hpsVaultStore.saveThread(currentUserId, entry)
+            }.getOrDefault(_hpsVaultThreads.value)
+        }
+    }
+
     fun selectCreationMode(mode: UraniumCreationMode?) {
+        if (mode == UraniumCreationMode.VEO_VIDEO && _selectedModel.value != EclipseAiModel.URANIUM) {
+            _inputState.value = AiInputState.Error("Veo 3.1 Video Studio is exclusive to Eclipse AI 5 Uranium.")
+            return
+        }
         _creationMode.value = mode
     }
 
@@ -393,6 +707,33 @@ class AiAssistantViewModel(
         }
     }
 
+    fun attachMultipleLocalFiles(files: List<java.io.File>, onWarning: (String) -> Unit) {
+        if (files.isEmpty()) return
+        val maxCap = if (_selectedModel.value == EclipseAiModel.URANIUM && walletStore.walletState.value.isFullPremium) {
+            FileAttachmentHelper.MAX_URANIUM_MULTI_FILES
+        } else {
+            5
+        }
+        val remainingSlots = (maxCap - _attachments.value.size).coerceAtLeast(0)
+        if (remainingSlots <= 0) {
+            onWarning("Attachment limit ($maxCap files) reached. Remove a file to add more.")
+            return
+        }
+        viewModelScope.launch {
+            val res = FileAttachmentHelper.loadMultipleFiles(
+                context = appContext,
+                files = files,
+                maxFiles = remainingSlots
+            )
+            if (res.loaded.isNotEmpty()) {
+                _attachments.value = (_attachments.value + res.loaded).take(maxCap)
+            }
+            if (res.warnings.isNotEmpty()) {
+                onWarning(res.warnings.joinToString(" "))
+            }
+        }
+    }
+
     fun attachFileArtifactForEdit(artifact: com.example.data.model.UraniumFileArtifact) {
         _creationMode.value = UraniumCreationMode.FILE_STUDIO
         val contextText = com.example.core.UraniumFileEngine.buildAiContextBlock(artifact)
@@ -519,9 +860,7 @@ class AiAssistantViewModel(
         if (effectiveFull) return false
         if (!wallet.canAccessModel(model)) return true
         val effRem = wallet.effectiveRemainingFor(model)
-        if (effRem != null && effRem <= 0L) return true
-        if (model.usesSharedFreePool && freeTokensRemaining <= 0) return true
-        return false
+        return effRem != null && effRem <= 0L
     }
 
     fun lockReason(model: EclipseAiModel, isPremium: Boolean, freeTokensRemaining: Int): String? {
@@ -529,7 +868,7 @@ class AiAssistantViewModel(
         val effectiveFull = isPremium || wallet.isFullPremium
         if (effectiveFull) return null
         val effRem = wallet.effectiveRemainingFor(model)
-        val poolCap = wallet.sharedPoolCap
+        val modelCap = wallet.capForModel(model)
         return when {
             !wallet.canAccessModel(model) -> {
                 if (model.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL) {
@@ -538,10 +877,17 @@ class AiAssistantViewModel(
                     "EclipseHome Premium-Lite (250 coins or 183-day streak) or Full Premium is needed to unlock ${model.displayName}."
                 }
             }
-            model.isCreativeLiteModel && effRem != null && effRem <= 0L ->
-                "${model.displayName} stopped: Premium-Lite cap of 1,000,000 tokens reached. Upgrade to Full Premium for unlimited access."
-            model.usesSharedFreePool && (freeTokensRemaining <= 0 || (effRem != null && effRem <= 0L)) ->
-                "${model.displayName} stopped: token limit reached (1 token = 1 letter). Resets hourly to $poolCap tokens, or upgrade to Premium."
+            effRem != null && effRem <= 0L -> {
+                val capFmt = EclipsePlanLimits.formatCompactTokenCount(modelCap ?: 0L)
+                val window = wallet.tokenResetWindowHours
+                val countdown = wallet.formatResetCountdownFor(model)
+                val resetNote = if (countdown.isNotBlank()) {
+                    "Resets from 0 to $capFmt in $countdown"
+                } else {
+                    "Resets from 0 to $capFmt ${window}h after hitting 0"
+                }
+                "${model.displayName} stopped: limit of $capFmt tokens reached (1 token = 1 letter). $resetNote, or switch to another model / upgrade to Premium."
+            }
             else -> null
         }
     }
@@ -578,20 +924,50 @@ class AiAssistantViewModel(
             return
         }
 
+        val activeCreationMode = if (_creationMode.value == UraniumCreationMode.VEO_VIDEO && model != EclipseAiModel.URANIUM) {
+            null
+        } else {
+            _creationMode.value
+        }
+        val activeThinkingLevel = _thinkingLevel.value
+        val skillMultiplier = if (model != EclipseAiModel.URANIUM && activeCreationMode != null) 2 else 1
+
         val typedTokens = EclipsePlanLimits.countLetterTokens(
             text = typedPrompt,
             attachmentCount = currentAttachments.size
         )
+        val effectiveTokens = EclipsePlanLimits.effectiveTokenCost(
+            baseTokens = typedTokens,
+            skillMultiplier = skillMultiplier,
+            thinkingLevel = activeThinkingLevel
+        )
         var reservedTokens = 0
         if (!effectivePremium && model != EclipseAiModel.CARBON) {
-            val reservation = walletStore.tryReserveTokensForModel(model, typedTokens)
+            val remBefore = wallet.effectiveRemainingFor(model)
+            val reservation = walletStore.tryReserveTokensForModel(model, effectiveTokens)
             if (reservation.isFailure) {
+                val latestWallet = walletStore.walletState.value
+                com.example.ui.components.QuotaLimitAlertState.fromWallet(
+                    wallet = latestWallet,
+                    model = model,
+                    requiredTokens = effectiveTokens.toLong()
+                )?.let { alert ->
+                    _quotaReachedEvent.value = alert
+                }
                 val reason = reservation.exceptionOrNull()?.localizedMessage
                     ?: "${model.displayName} stopped: token limit reached."
                 _inputState.value = AiInputState.Error(reason)
                 return
             }
-            reservedTokens = typedTokens
+            val afterWallet = reservation.getOrThrow()
+            val remAfter = afterWallet.effectiveRemainingFor(model)
+            if ((remBefore == null || remBefore > 0L) && remAfter != null && remAfter <= 0L) {
+                _quotaReachedEvent.value = com.example.ui.components.QuotaLimitAlertState.fromWallet(
+                    wallet = afterWallet,
+                    model = model
+                )
+            }
+            reservedTokens = effectiveTokens
             onTokensConsumed()
         }
 
@@ -607,14 +983,15 @@ class AiAssistantViewModel(
         _attachments.value = emptyList()
         _inputState.value = AiInputState.Thinking
 
-        val activeCreationMode = if (model == EclipseAiModel.URANIUM && (wallet.isFullPremium || isPremium)) _creationMode.value else null
-
         viewModelScope.launch {
             try {
+                val activeWorkMode = _workMode.value
                 val result = assistant.sendUserMessage(
                     aiModel = model,
                     userMessage = clean,
                     creationMode = activeCreationMode,
+                    thinkingLevel = activeThinkingLevel,
+                    workMode = activeWorkMode,
                     svgStylePreset = _svgStylePreset.value,
                     veoAspectRatio = _veoAspectRatio.value,
                     veoResolution = _veoResolution.value,
@@ -634,10 +1011,15 @@ class AiAssistantViewModel(
                     }
                 )
 
+                val parsedPlan = if (activeWorkMode == com.example.data.model.AiWorkMode.PLAN) {
+                    com.example.data.model.AiPlanParser.extract(result.replyText)
+                } else {
+                    com.example.data.model.ParsedAiPlanResult(cleanText = result.replyText)
+                }
                 val botMsg = AiChatMessage(
                     id = "a_${System.currentTimeMillis()}",
                     fromUser = false,
-                    text = result.replyText,
+                    text = parsedPlan.cleanText,
                     modelId = model.id,
                     executedActions = result.executedActions,
                     generatedImage = result.generatedImage,
@@ -661,14 +1043,24 @@ class AiAssistantViewModel(
                     deepSearchQuery = result.deepSearchQuery,
                     defaultSearchEngineName = result.defaultSearchEngineName,
                     researchSources = result.researchSources,
-                    fileArtifacts = result.fileArtifacts
+                    fileArtifacts = result.fileArtifacts,
+                    securityAuditReport = result.securityAuditReport,
+                    phishingScanResult = result.phishingScanResult,
+                    planQuestions = parsedPlan.questions,
+                    planBlueprint = parsedPlan.blueprint
                 )
                 val updatedMessages = _messages.value + botMsg
                 _messages.value = updatedMessages
                 _inputState.value = AiInputState.Idle
 
-                val canSaveHistory = true
-                if (canSaveHistory) {
+                if (model == EclipseAiModel.HPS_4_5) {
+                    // Strict privacy rule: H.P.S never uploads chat history to Firestore or cloud sync.
+                    persistHpsIfAllowed(
+                        messagesList = updatedMessages,
+                        fallbackTitle = model.displayName,
+                        preview = result.replyText
+                    )
+                } else {
                     val threadTitle = updatedMessages.firstOrNull { it.fromUser }?.text?.take(48) ?: model.displayName
                     val encoded = encodeMessages(updatedMessages)
                     saveActiveThreadIdIfGuest(activeThreadId)
@@ -696,6 +1088,7 @@ class AiAssistantViewModel(
             } catch (e: TimeoutCancellationException) {
                 if (reservedTokens > 0) {
                     walletStore.refundReservedTokensForModel(model, reservedTokens)
+                    if (_quotaReachedEvent.value?.model == model) _quotaReachedEvent.value = null
                     onTokensConsumed()
                 }
                 Log.e(TAG, "AI generation timed out", e)
@@ -711,12 +1104,14 @@ class AiAssistantViewModel(
             } catch (e: CancellationException) {
                 if (reservedTokens > 0) {
                     walletStore.refundReservedTokensForModel(model, reservedTokens)
+                    if (_quotaReachedEvent.value?.model == model) _quotaReachedEvent.value = null
                     onTokensConsumed()
                 }
                 throw e
             } catch (e: Exception) {
                 if (reservedTokens > 0) {
                     walletStore.refundReservedTokensForModel(model, reservedTokens)
+                    if (_quotaReachedEvent.value?.model == model) _quotaReachedEvent.value = null
                     onTokensConsumed()
                 }
                 Log.e(TAG, "AI generation failed", e)
@@ -978,6 +1373,11 @@ class AiAssistantViewModel(
                         printableStrings = fa.printableStrings.take(24)
                     )
                 },
+                securityAuditReport = it.securityAuditReport,
+                phishingScanResult = it.phishingScanResult,
+                fileMalwareReport = it.fileMalwareReport,
+                planQuestions = it.planQuestions,
+                planBlueprint = it.planBlueprint,
                 failed = it.failed
             )
         }

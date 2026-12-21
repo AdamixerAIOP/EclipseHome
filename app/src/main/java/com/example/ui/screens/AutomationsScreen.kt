@@ -80,6 +80,7 @@ fun AutomationsScreen(
     sensors: List<HomeSensor>,
     devices: List<SmartDevice>,
     readOnlyOffline: Boolean,
+    aiOffline: Boolean = readOnlyOffline,
     isFullPremium: Boolean = false,
     onGenerateFullRoutine: (suspend (String) -> Result<SmartRoutine>)? = null,
     onGenerateAiConditions: (suspend (String) -> Result<List<com.example.data.model.RoutineCondition>>)? = null,
@@ -151,7 +152,7 @@ fun AutomationsScreen(
             }
         }
 
-        if (!readOnlyOffline && onGenerateFullRoutine != null && onGenerateAiConditions != null && onGenerateAiActions != null) {
+        if (!aiOffline && onGenerateFullRoutine != null && onGenerateAiConditions != null && onGenerateAiActions != null) {
             item {
                 val aiModelLabel = if (isFullPremium) "Eclipse AI 5 Uranium" else "Eclipse AI 4 Radium"
                 GlassCard(

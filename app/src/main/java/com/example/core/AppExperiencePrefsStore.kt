@@ -74,6 +74,28 @@ class AppExperiencePrefsStore(
         prefs.edit().putBoolean(KEY_TUTORIAL_COMPLETED, false).apply()
     }
 
+    fun seenAnnouncedModelIds(): Set<String> {
+        if (!prefs.contains(KEY_ANNOUNCED_MODEL_IDS)) {
+            prefs.edit().putStringSet(KEY_ANNOUNCED_MODEL_IDS, LEGACY_BASELINE_MODEL_IDS).apply()
+            return LEGACY_BASELINE_MODEL_IDS
+        }
+        return (prefs.getStringSet(KEY_ANNOUNCED_MODEL_IDS, emptySet()) ?: emptySet()).toSet()
+    }
+
+    fun nextUnannouncedModelId(catalogIds: List<String>): String? {
+        val seen = seenAnnouncedModelIds()
+        // Prefer the newest added model (last in catalog order) first.
+        return catalogIds.asReversed().firstOrNull { id -> id.isNotBlank() && id !in seen }
+    }
+
+    fun markModelAnnounced(modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) return
+        val updated = seenAnnouncedModelIds().toMutableSet()
+        updated.add(clean)
+        prefs.edit().putStringSet(KEY_ANNOUNCED_MODEL_IDS, updated).apply()
+    }
+
     fun togglePinThread(threadId: String): Boolean {
         val cleanId = threadId.trim()
         if (cleanId.isEmpty()) return false
@@ -173,5 +195,11 @@ class AppExperiencePrefsStore(
         private const val DEFAULT_USER_ID = "guest"
         private const val KEY_WHATS_NEW_VERSION_CODE = "whats_new_last_seen_version_code"
         private const val KEY_TUTORIAL_COMPLETED = "app_tutorial_completed_v1"
+        private const val KEY_ANNOUNCED_MODEL_IDS = "announced_ai_model_ids_v1"
+        // Legacy baseline so existing users are immediately introduced to the latest added model (H.P.S 4.5)
+        // and any future model added to EclipseAiModel triggers a one-time announcement automatically.
+        val LEGACY_BASELINE_MODEL_IDS = setOf(
+            "carbon", "helium", "hydrogen", "light_3_5", "wave_3_7", "portal_3_9", "radium", "uranium"
+        )
     }
 }

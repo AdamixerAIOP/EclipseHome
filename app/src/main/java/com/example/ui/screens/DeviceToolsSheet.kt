@@ -39,8 +39,15 @@ import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,6 +85,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.BluetoothDeviceManager
+import com.example.core.LanProtocol
+import com.example.core.SamsungTvApp
+import com.example.core.SamsungTvKey
+import com.example.core.SamsungTvTokenStore
 import com.example.data.model.CustomDeviceFunction
 import com.example.data.model.DeviceType
 import com.example.data.model.SmartDevice
@@ -108,10 +119,14 @@ fun iconForDeviceType(type: DeviceType, powerOn: Boolean): ImageVector = when (t
 fun DeviceToolsSheet(
     device: SmartDevice,
     readOnlyOffline: Boolean,
+    aiOffline: Boolean = readOnlyOffline,
     isPremium: Boolean = false,
     isGeneratingCustomFunction: Boolean = false,
     lanStatus: String? = null,
     onTestLan: () -> Unit = {},
+    onPairSamsungTv: () -> Unit = {},
+    onSendSamsungTvKey: (SamsungTvKey, Map<String, String>, Long?) -> Unit = { _, _, _ -> },
+    onLaunchSamsungTvApp: (SamsungTvApp) -> Unit = {},
     onUpdateLocalConnection: (
         ipAddress: String,
         ipPort: Int,
@@ -222,6 +237,7 @@ fun DeviceToolsSheet(
                 readOnlyOffline = readOnlyOffline,
                 liveStatus = lanStatus,
                 onTestConnection = onTestLan,
+                onPairSamsungTv = onPairSamsungTv,
                 onSaveConnection = onUpdateLocalConnection
             )
 
@@ -230,7 +246,10 @@ fun DeviceToolsSheet(
                     device = device,
                     tools = tools,
                     readOnly = readOnlyOffline,
-                    onApply = { power, num, map -> applyChange(power, num, map) }
+                    onApply = { power, num, map -> applyChange(power, num, map) },
+                    onPairSamsungTv = onPairSamsungTv,
+                    onSendTvKey = onSendSamsungTvKey,
+                    onLaunchTvApp = onLaunchSamsungTvApp
                 )
                 DeviceType.AIR_CONDITIONER -> AirConditionerToolDeck(
                     device = device,
@@ -353,7 +372,7 @@ fun DeviceToolsSheet(
                         }
                     }
                 }
-                if (isPremium && !readOnlyOffline) {
+                if (isPremium && !aiOffline) {
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = uraniumFunctionPrompt,
@@ -498,8 +517,17 @@ private fun TvToolDeck(
     device: SmartDevice,
     tools: Map<String, String>,
     readOnly: Boolean,
-    onApply: (Boolean, Long, Map<String, String>) -> Unit
+    onApply: (Boolean, Long, Map<String, String>) -> Unit,
+    onPairSamsungTv: () -> Unit = {},
+    onSendTvKey: (SamsungTvKey, Map<String, String>, Long?) -> Unit = { _, _, _ -> },
+    onLaunchTvApp: (SamsungTvApp) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val isSamsung = LanProtocol.fromId(tools["lanProtocol"]) == LanProtocol.SAMSUNG_TIZEN && device.isIpLinked
+    val isSamsungPaired = remember(device.id, device.ipAddress, tools["macAddress"], tools["samsungPaired"]) {
+        isSamsung && (SamsungTvTokenStore.hasToken(context, device.ipAddress, tools["macAddress"].orEmpty()) ||
+            tools["samsungPaired"] == "true")
+    }
     val muted = tools["muted"] == "true"
     val channel = tools["channel"]?.toIntOrNull() ?: 12
     val input = tools["input"] ?: "HDMI 1"
@@ -509,62 +537,156 @@ private fun TvToolDeck(
         mutableFloatStateOf(device.numericValue.coerceIn(0L, 100L).toFloat())
     }
 
+    fun sendKey(key: SamsungTvKey, updates: Map<String, String> = emptyMap(), nextVol: Long? = null) {
+        if (readOnly) return
+        if (isSamsung) {
+            onSendTvKey(key, updates, nextVol)
+        } else {
+            val nextPower = if (key == SamsungTvKey.POWER_OFF) false else true
+            onApply(nextPower, nextVol ?: device.numericValue, updates + ("lastKey" to key.label))
+        }
+    }
+
     GlassCard(highlighted = device.powerOn, accentColor = VioletPrimary, modifier = Modifier.fillMaxWidth()) {
-        // Volume + Mute + Channel Rocker
+        if (isSamsung) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                StatusPill(
+                    text = if (isSamsungPaired) "Samsung TV Paired" else "Tap Pair on TV",
+                    accentColor = if (isSamsungPaired) EmeraldSafe else AmberWarning
+                )
+                OutlinedButton(
+                    onClick = onPairSamsungTv,
+                    enabled = !readOnly,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_deck_pair_samsung_button")
+                ) {
+                    Text(if (isSamsungPaired) "Re-pair" else "Pair TV", color = OrchidGlow)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        // Power / Mute / Volume / Channel Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val targetPower = !device.powerOn
+                    if (isSamsung) {
+                        onApply(targetPower, device.numericValue, mapOf("lastKey" to if (targetPower) "Power ON" else "Power OFF"))
+                    } else {
+                        onApply(targetPower, device.numericValue, emptyMap())
+                    }
+                },
+                enabled = !readOnly,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("tv_power_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = if (device.powerOn) "Power Off TV" else "Wake TV",
+                    tint = if (device.powerOn) EmeraldSafe else AmberWarning,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(if (device.powerOn) "Off" else "Wake", color = InkPrimary)
+            }
+            OutlinedButton(
+                onClick = { sendKey(SamsungTvKey.MUTE, mapOf("muted" to (!muted).toString())) },
+                enabled = !readOnly,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("tv_mute_button")
+            ) {
+                Icon(
+                    imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = "Mute",
+                    tint = if (muted) AmberWarning else CyanTelemetry,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(if (muted) "Unmute" else "Mute", color = if (muted) AmberWarning else InkPrimary)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            OutlinedButton(
-                onClick = { onApply(device.powerOn, device.numericValue, mapOf("muted" to (!muted).toString())) },
-                enabled = !readOnly,
-                modifier = Modifier.testTag("tv_mute_button")
-            ) {
-                Icon(
-                    imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = "Mute",
-                    tint = if (muted) AmberWarning else CyanTelemetry
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (muted) "Unmute" else "Mute", color = if (muted) AmberWarning else InkPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val nextVol = (device.numericValue - 1).coerceAtLeast(0L)
+                        volumePos = nextVol.toFloat()
+                        sendKey(SamsungTvKey.VOL_DOWN, mapOf("muted" to "false"), nextVol)
+                    },
+                    enabled = !readOnly,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_vol_down_button")
+                ) { Text("VOL −") }
+                OutlinedButton(
+                    onClick = {
+                        val nextVol = (device.numericValue + 1).coerceAtMost(100L)
+                        volumePos = nextVol.toFloat()
+                        sendKey(SamsungTvKey.VOL_UP, mapOf("muted" to "false"), nextVol)
+                    },
+                    enabled = !readOnly,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_vol_up_button")
+                ) { Text("VOL +") }
             }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
                     onClick = {
                         val nextCh = (channel - 1).coerceAtLeast(1)
-                        onApply(device.powerOn, device.numericValue, mapOf("channel" to nextCh.toString()))
+                        sendKey(SamsungTvKey.CH_DOWN, mapOf("channel" to nextCh.toString()))
                     },
                     enabled = !readOnly,
-                    modifier = Modifier.testTag("tv_ch_down_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_ch_down_button")
                 ) { Text("CH −") }
-                Text(
-                    text = "CH $channel",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = CyanTelemetry,
-                    modifier = Modifier.padding(horizontal = 10.dp)
-                )
                 OutlinedButton(
                     onClick = {
                         val nextCh = (channel + 1).coerceAtMost(999)
-                        onApply(device.powerOn, device.numericValue, mapOf("channel" to nextCh.toString()))
+                        sendKey(SamsungTvKey.CH_UP, mapOf("channel" to nextCh.toString()))
                     },
                     enabled = !readOnly,
-                    modifier = Modifier.testTag("tv_ch_up_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_ch_up_button")
                 ) { Text("CH +") }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Volume", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
-            Spacer(modifier = Modifier.width(10.dp))
+            Text("VOL", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+            Spacer(modifier = Modifier.width(8.dp))
             Slider(
                 value = volumePos,
                 onValueChange = { volumePos = it },
                 onValueChangeFinished = {
-                    onApply(device.powerOn, volumePos.toLong(), mapOf("muted" to "false"))
+                    val targetVol = volumePos.toLong()
+                    val volKey = if (targetVol >= device.numericValue) SamsungTvKey.VOL_UP else SamsungTvKey.VOL_DOWN
+                    if (isSamsung) {
+                        onSendTvKey(volKey, mapOf("muted" to "false"), targetVol)
+                    } else {
+                        onApply(device.powerOn, targetVol, mapOf("muted" to "false"))
+                    }
                 },
                 enabled = !readOnly,
                 valueRange = 0f..100f,
@@ -581,81 +703,152 @@ private fun TvToolDeck(
         Spacer(modifier = Modifier.height(10.dp))
         Text("INPUT SOURCE", style = MaterialTheme.typography.labelSmall, color = OrchidGlow)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(listOf("HDMI 1", "HDMI 2", "Apps", "Cast", "USB")) { src ->
+            val sources = listOf(
+                "HDMI 1" to SamsungTvKey.HDMI1,
+                "HDMI 2" to SamsungTvKey.HDMI2,
+                "HDMI 3" to SamsungTvKey.HDMI3,
+                "HDMI 4" to SamsungTvKey.HDMI4,
+                "Live TV" to SamsungTvKey.TV,
+                "Source" to SamsungTvKey.SOURCE
+            )
+            items(sources) { (srcLabel, srcKey) ->
                 FilterChip(
-                    selected = input == src,
-                    onClick = { onApply(true, device.numericValue, mapOf("input" to src)) },
+                    selected = input == srcLabel,
+                    onClick = { sendKey(srcKey, mapOf("input" to srcLabel)) },
                     enabled = !readOnly,
-                    label = { Text(src) }
+                    label = { Text(srcLabel) },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Text("REMOTE D-PAD & MEDIA", style = MaterialTheme.typography.labelSmall, color = CyanTelemetry)
+        Text("REMOTE D-PAD & NAVIGATION", style = MaterialTheme.typography.labelSmall, color = CyanTelemetry)
         Spacer(modifier = Modifier.height(6.dp))
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             FilledTonalButton(
-                onClick = { onApply(true, device.numericValue, mapOf("lastKey" to "UP")) },
-                enabled = !readOnly
+                onClick = { sendKey(SamsungTvKey.UP) },
+                enabled = !readOnly,
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Up") }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(
-                    onClick = { onApply(true, device.numericValue, mapOf("lastKey" to "LEFT")) },
-                    enabled = !readOnly
+                    onClick = { sendKey(SamsungTvKey.LEFT) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Left") }
                 Button(
-                    onClick = { onApply(true, device.numericValue, mapOf("lastKey" to "OK")) },
+                    onClick = { sendKey(SamsungTvKey.ENTER) },
                     enabled = !readOnly,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = VioletDeep,
                         contentColor = WhitePure
                     ),
-                    modifier = Modifier.testTag("tv_ok_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_ok_button")
                 ) { Text("OK") }
                 FilledTonalButton(
-                    onClick = { onApply(true, device.numericValue, mapOf("lastKey" to "RIGHT")) },
-                    enabled = !readOnly
+                    onClick = { sendKey(SamsungTvKey.RIGHT) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Right") }
             }
             FilledTonalButton(
-                onClick = { onApply(true, device.numericValue, mapOf("lastKey" to "DOWN")) },
-                enabled = !readOnly
+                onClick = { sendKey(SamsungTvKey.DOWN) },
+                enabled = !readOnly,
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Down") }
 
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { onApply(true, device.numericValue, mapOf("lastKey" to "BACK")) },
-                    enabled = !readOnly
+                    onClick = { sendKey(SamsungTvKey.RETURN) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Back")
                 }
                 OutlinedButton(
-                    onClick = { onApply(true, device.numericValue, mapOf("lastKey" to "HOME")) },
-                    enabled = !readOnly
+                    onClick = { sendKey(SamsungTvKey.HOME) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.Home, contentDescription = "Home", modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Home")
                 }
                 OutlinedButton(
+                    onClick = { sendKey(SamsungTvKey.MENU) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Rounded.Menu, contentDescription = "Menu", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Menu")
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { sendKey(SamsungTvKey.REWIND) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Icon(Icons.Rounded.FastRewind, contentDescription = "Rewind", modifier = Modifier.size(18.dp)) }
+                OutlinedButton(
                     onClick = {
                         val nextPlay = if (playback == "Playing") "Paused" else "Playing"
-                        onApply(true, device.numericValue, mapOf("playback" to nextPlay, "lastKey" to "PLAY_PAUSE"))
+                        sendKey(
+                            if (playback == "Playing") SamsungTvKey.PAUSE else SamsungTvKey.PLAY,
+                            mapOf("playback" to nextPlay)
+                        )
                     },
-                    enabled = !readOnly
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(
                         if (playback == "Playing") Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (playback == "Playing") "Pause" else "Play")
                 }
+                OutlinedButton(
+                    onClick = { sendKey(SamsungTvKey.STOP, mapOf("playback" to "Stopped")) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Icon(Icons.Rounded.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp)) }
+                OutlinedButton(
+                    onClick = { sendKey(SamsungTvKey.FF) },
+                    enabled = !readOnly,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Icon(Icons.Rounded.FastForward, contentDescription = "Fast Forward", modifier = Modifier.size(18.dp)) }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.Apps, contentDescription = null, tint = OrchidGlow, modifier = Modifier.size(16.dp))
+            Text("STREAMING APPS", style = MaterialTheme.typography.labelSmall, color = OrchidGlow)
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(SamsungTvApp.entries) { tvApp ->
+                FilterChip(
+                    selected = tools["lastApp"] == tvApp.label,
+                    onClick = {
+                        if (isSamsung) {
+                            onLaunchTvApp(tvApp)
+                        } else {
+                            onApply(true, device.numericValue, mapOf("lastApp" to tvApp.label, "input" to tvApp.label))
+                        }
+                    },
+                    enabled = !readOnly,
+                    label = { Text(tvApp.label) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_app_${tvApp.name.lowercase()}")
+                )
             }
         }
 
@@ -667,7 +860,8 @@ private fun TvToolDeck(
                     selected = pictureMode == pic,
                     onClick = { onApply(device.powerOn, device.numericValue, mapOf("pictureMode" to pic)) },
                     enabled = !readOnly,
-                    label = { Text(pic) }
+                    label = { Text(pic) },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
         }

@@ -99,7 +99,9 @@ class ExampleRobolectricTest {
     val state = store.loadForUser("uid_free_test", "free.member@example.com", true)
     assertFalse(state.isPremium)
     assertFalse(state.hasPremiumLiteOrFull)
-    assertEquals(EclipsePlanLimits.FREE_SHARED_TOKEN_CAP, state.freeTokensRemaining)
+    assertEquals(100_000_000_000L, state.effectiveRemainingFor(EclipseAiModel.HELIUM))
+    assertEquals(1_000_000_000L, state.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
+    assertEquals(1_000_000L, state.effectiveRemainingFor(EclipseAiModel.RADIUM))
     assertEquals(15, state.maxDevices)
     assertEquals(5, state.maxAdmins)
 
@@ -108,12 +110,14 @@ class ExampleRobolectricTest {
 
     val reserveOk = store.tryReserveTokensForModel(EclipseAiModel.HELIUM, 120)
     assertTrue(reserveOk.isSuccess)
-    assertFalse(reserveOk.getOrThrow().isPremium)
-    assertEquals(EclipsePlanLimits.FREE_SHARED_TOKEN_CAP - 120, reserveOk.getOrThrow().freeTokensRemaining)
+    val after = reserveOk.getOrThrow()
+    assertFalse(after.isPremium)
+    assertEquals(100_000_000_000L - 120L, after.effectiveRemainingFor(EclipseAiModel.HELIUM))
+    assertEquals(1_000_000L, after.effectiveRemainingFor(EclipseAiModel.RADIUM))
   }
 
   @Test
-  fun `premium lite unlocks 25 limits, 25k hourly pool, and 1m light 3_5 cap while keeping uranium full premium only`() {
+  fun `premium lite unlocks 25 limits and 3x per-model caps while keeping uranium full premium only`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val store = EncryptedWalletStore(context)
     store.loadForUser("uid_lite_test", "lite.member@example.com", true)
@@ -141,7 +145,9 @@ class ExampleRobolectricTest {
     assertEquals(25, liteState.maxRoutines)
     assertEquals(25, liteState.maxRules)
     assertEquals(25, liteState.maxSavedHistory)
-    assertEquals(EclipsePlanLimits.LITE_SHARED_TOKEN_CAP, liteState.freeTokensRemaining)
+    assertEquals(300_000_000_000L, liteState.capForModel(EclipseAiModel.HELIUM))
+    assertEquals(3_000_000_000L, liteState.capForModel(EclipseAiModel.HYDROGEN))
+    assertEquals(3_000_000L, liteState.capForModel(EclipseAiModel.RADIUM))
     assertFalse(liteState.canAccessModel(EclipseAiModel.URANIUM))
     assertEquals(0L, liteState.effectiveRemainingFor(EclipseAiModel.URANIUM))
     assertTrue(store.tryReserveTokensForModel(EclipseAiModel.URANIUM, 10).isFailure)
@@ -291,15 +297,16 @@ class ExampleRobolectricTest {
       IllegalStateException("An unexpected error occurred"),
       IllegalStateException("An unexpected error occurred")
     )
-    assertTrue(unexpectedMsg.contains("Blaze", ignoreCase = true))
+    assertTrue(unexpectedMsg.contains("pay-as-you-go", ignoreCase = true))
 
     val quotaMsg = com.example.data.ai.UraniumMediaEngine.formatNanoBananaError(
       RuntimeException("HTTP 429 quota exceeded"),
       RuntimeException("billing required"),
       null
     )
-    assertTrue(quotaMsg.contains("Nano Banana 2 Lite", ignoreCase = true))
-    assertTrue(quotaMsg.contains("Blaze", ignoreCase = true))
+    assertTrue(quotaMsg.contains("pay-as-you-go", ignoreCase = true))
+    assertTrue(quotaMsg.contains("quota", ignoreCase = true))
+    assertTrue(!quotaMsg.contains("Gemini", ignoreCase = true))
 
     val appCheckMsg = com.example.data.ai.UraniumMediaEngine.formatNanoBananaError(
       RuntimeException("HTTP 403 App Check token rejected"),
@@ -364,7 +371,7 @@ class ExampleRobolectricTest {
 
     // Defaults to Lite for Free user with 260 coins
     composeTestRule.onNodeWithText("EclipseHome Premium-Lite").assertIsDisplayed()
-    composeTestRule.onNodeWithText("AI 3.5 Light (1M) · AI 1–4 (25k tokens/hr)").assertIsDisplayed()
+    composeTestRule.onNodeWithText("AI 3.5–3.9 unlocked · 3× per-model caps (8h reset)").assertIsDisplayed()
     assertTrue(composeTestRule.onAllNodesWithText("AI 5 (100k)", substring = true).fetchSemanticsNodes().isEmpty())
     composeTestRule.onNodeWithTag("redeem_premium_lite_button")
       .performScrollTo()

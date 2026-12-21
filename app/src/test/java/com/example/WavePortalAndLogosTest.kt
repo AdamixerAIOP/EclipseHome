@@ -37,19 +37,19 @@ class WavePortalAndLogosTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `all 8 AI models have unique valid logo resources and correct Wave and Portal metadata`() {
-        assertEquals(8, EclipseAiModel.entries.size)
+    fun `all 9 AI models have unique valid logo resources and correct Wave and Portal metadata`() {
+        assertEquals(9, EclipseAiModel.entries.size)
         val logoIds = EclipseAiModel.entries.map { it.logoRes }.toSet()
-        assertEquals("Every AI model must have a distinct logo drawable", 8, logoIds.size)
+        assertEquals("Every AI model must have a distinct logo drawable", 9, logoIds.size)
         assertTrue(logoIds.all { it != 0 })
 
         assertEquals(EclipseTier.PREMIUM_LITE, EclipseAiModel.WAVE_3_7.minimumTier)
-        assertEquals("Gemini 4 Helium", EclipseAiModel.WAVE_3_7.displayEngineBadge)
+        assertEquals("", EclipseAiModel.WAVE_3_7.displayEngineBadge)
         assertEquals("gemini-4-hydrogen", EclipseAiModel.WAVE_3_7.backendModelName)
         assertTrue(EclipseAiModel.WAVE_3_7.isCreativeLiteModel)
 
         assertEquals(EclipseTier.PREMIUM_LITE, EclipseAiModel.PORTAL_3_9.minimumTier)
-        assertEquals("Gemini 4 Helium", EclipseAiModel.PORTAL_3_9.displayEngineBadge)
+        assertEquals("", EclipseAiModel.PORTAL_3_9.displayEngineBadge)
         assertEquals("gemini-4-hydrogen", EclipseAiModel.PORTAL_3_9.backendModelName)
         assertTrue(EclipseAiModel.PORTAL_3_9.isCreativeLiteModel)
     }
@@ -109,7 +109,7 @@ class WavePortalAndLogosTest {
         assertFalse("IMAGE_OR_LOGO must be removed", modeNames.contains("IMAGE_OR_LOGO"))
         assertFalse("MUSIC must be removed", modeNames.contains("MUSIC"))
         assertEquals(
-            setOf("AUTO_CHAT", "DEEP_RESEARCH", "GUIDED_LEARNING", "AI_SVG", "VEO_VIDEO", "LYRIA_MUSIC"),
+            setOf("AUTO_CHAT", "DEEP_RESEARCH", "GUIDED_LEARNING", "AI_SVG", "VEO_VIDEO", "LYRIA_MUSIC", "FILE_STUDIO"),
             modeNames
         )
 
@@ -138,7 +138,7 @@ class WavePortalAndLogosTest {
             }
         }
         composeTestRule.onNodeWithTag("wave_studio_deck").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Audio & music editing • Gemini 4 Helium").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Audio & music editing").assertIsDisplayed()
         composeTestRule.onNodeWithTag("wave_record_btn").assertIsEnabled()
         composeTestRule.onNodeWithTag("wave_pick_audio_btn").performClick()
         assertTrue(pickedAudio)
@@ -160,7 +160,7 @@ class WavePortalAndLogosTest {
             }
         }
         composeTestRule.onNodeWithTag("portal_studio_deck").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Create AI SVG art, camera coach & edit • Gemini 4 Helium").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Create AI SVG art, camera coach & edit").assertIsDisplayed()
         composeTestRule.onNodeWithTag("portal_camera_btn").performClick()
         composeTestRule.onNodeWithTag("portal_pick_photo_btn").performClick()
         composeTestRule.onNodeWithTag("portal_edit_photo_btn").assertIsEnabled()

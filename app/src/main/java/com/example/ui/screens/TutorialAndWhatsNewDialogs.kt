@@ -140,7 +140,7 @@ internal val FULL_APP_TUTORIAL_STEPS = listOf(
         bullets = listOf(
             "Tap any device card to toggle power, dim lights, or adjust climate targets.",
             "Open the interactive 3D Home Map to see live room status at a glance.",
-            "Link trusted ecosystems like Google Home, SmartThings, and SmartLife."
+            "Pair Bluetooth devices directly or add local Wi-Fi devices with IP control."
         )
     ),
     AppTutorialStep(

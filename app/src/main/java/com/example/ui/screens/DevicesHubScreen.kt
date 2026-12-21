@@ -77,6 +77,7 @@ fun DevicesHubScreen(
     selectedRoom: String,
     isPremium: Boolean,
     readOnlyOffline: Boolean,
+    aiOffline: Boolean = readOnlyOffline,
     isDeviceOnlyMode: Boolean,
     isGeneratingCustomFunction: Boolean,
     onSelectRoom: (String) -> Unit,
@@ -225,6 +226,7 @@ fun DevicesHubScreen(
                     devices = devices,
                     isPremium = isPremium,
                     readOnlyOffline = readOnlyOffline,
+                    aiOffline = aiOffline,
                     isGeneratingCustomFunction = isGeneratingCustomFunction,
                     onApplyCustomFunction = onApplyCustomFunction,
                     onGenerateCustomFunctionWithUranium = onGenerateCustomFunctionWithUranium,
@@ -293,7 +295,7 @@ fun DevicesHubScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Add Bluetooth/LAN devices or import devices from SmartThings, Google Home, or SmartLife.",
+                                        text = "Scan and pair nearby Bluetooth devices or connect local Wi-Fi / LAN smart devices.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.inkSecondary
                                     )
@@ -476,6 +478,7 @@ private fun UraniumFunctionsLabView(
     devices: List<SmartDevice>,
     isPremium: Boolean,
     readOnlyOffline: Boolean,
+    aiOffline: Boolean = readOnlyOffline,
     isGeneratingCustomFunction: Boolean,
     onApplyCustomFunction: (SmartDevice, CustomDeviceFunction) -> Unit,
     onGenerateCustomFunctionWithUranium: (SmartDevice, String) -> Unit,
@@ -562,7 +565,7 @@ private fun UraniumFunctionsLabView(
                             goalPrompt = ""
                             onGenerateCustomFunctionWithUranium(selectedDev, clean)
                         },
-                        enabled = !readOnlyOffline && !isGeneratingCustomFunction && goalPrompt.isNotBlank(),
+                        enabled = !aiOffline && !isGeneratingCustomFunction && goalPrompt.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep),
                         modifier = Modifier
                             .fillMaxWidth()

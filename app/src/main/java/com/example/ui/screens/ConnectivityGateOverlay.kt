@@ -168,8 +168,67 @@ fun ConnectivityGateOverlay(
 }
 
 @Composable
+fun OfflineMissingDialog(
+    onOk: () -> Unit
+) {
+    val palette = EclipseTheme.palette
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onOk,
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        ),
+        containerColor = palette.sheetSurface,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.CloudOff,
+                contentDescription = "No Internet connection",
+                tint = AmberWarning,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "No Internet Connection",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.inkPrimary,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Text(
+                text = "Your Internet connexion is missing, return later.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = palette.inkSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_missing_message")
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onOk,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.primaryDeep,
+                    contentColor = WhitePure
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("offline_missing_ok_button")
+            ) {
+                Text("OK", color = WhitePure)
+            }
+        },
+        modifier = Modifier.testTag("offline_missing_dialog")
+    )
+}
+
+@Composable
 fun OfflineCachedBanner(
-    onReturnToGate: () -> Unit,
+    isGuestMode: Boolean = false,
+    onRetryConnection: () -> Unit = {},
     onOpenSos: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -180,6 +239,7 @@ fun OfflineCachedBanner(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("offline_status_banner")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -188,22 +248,27 @@ fun OfflineCachedBanner(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "OFFLINE CACHED MODE",
+                    text = if (isGuestMode) "OFFLINE • GUEST MODE" else "OFFLINE MODE",
                     style = MaterialTheme.typography.labelSmall,
                     color = AmberWarning
                 )
                 Text(
-                    text = "Read-only accessibility view. Device controls resume online.",
+                    text = if (isGuestMode) {
+                        "App works offline. AI features are paused."
+                    } else {
+                        "Routines still work. AI & gifting are paused."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = InkPrimary
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
-                    onClick = onReturnToGate,
-                    border = BorderStroke(1.dp, MatteHairline)
+                    onClick = onRetryConnection,
+                    border = BorderStroke(1.dp, MatteHairline),
+                    modifier = Modifier.testTag("offline_banner_retry_btn")
                 ) {
-                    Text("Gate", color = OrchidGlow)
+                    Text("Retry", color = OrchidGlow)
                 }
                 Button(
                     onClick = onOpenSos,

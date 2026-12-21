@@ -13,6 +13,10 @@ import com.example.core.PendingRoutineConfirmation
 import com.example.core.RoutineExecutionProgress
 import com.example.core.RoutineNotificationAndSpeechHelper
 import com.example.core.RoutineTriggerMatcher
+import com.example.core.SamsungTizenTvClient
+import com.example.core.SamsungTvApp
+import com.example.core.SamsungTvKey
+import com.example.core.SamsungTvTokenStore
 import com.example.data.ai.SmartHomeAiAssistant
 import com.example.data.local.CacheMetaEntity
 import com.example.data.model.AdminContact
@@ -457,22 +461,43 @@ class SmartHomeViewModel(
             }
         }
 
-        // 2. Real Local Wi-Fi / LAN (Shelly, Tasmota, WLED, WiZ UDP, Yeelight TCP, Roku/TV, WoL, Custom URL)
+        // 2. Real Local Wi-Fi / LAN (Samsung Tizen WS, Shelly, Tasmota, WLED, WiZ UDP, Yeelight TCP, Roku/TV, WoL, Custom URL)
         if (device.isIpLinked) {
-            dispatchedAny = true
-            viewModelScope.launch {
-                val proto = LanProtocol.fromId(tools["lanProtocol"])
-                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Sending ${proto.displayName}…")
-                val cmdRes = LanDeviceClient.sendDeviceCommand(
-                    ip = device.ipAddress,
-                    port = device.ipPort,
-                    deviceName = device.name,
-                    deviceType = device.parsedType,
-                    powerOn = powerOn,
-                    numericValue = numericValue,
-                    tools = tools
-                )
-                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to cmdRes.statusLabel)
+            val proto = LanProtocol.fromId(tools["lanProtocol"])
+            if (proto == LanProtocol.SAMSUNG_TIZEN && ctx != null) {
+                dispatchedAny = true
+                val mac = tools["macAddress"].orEmpty().trim()
+                viewModelScope.launch {
+                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (
+                        device.id to if (powerOn) "Checking Samsung TV…" else "Sending Power OFF…"
+                    )
+                    val res = SamsungTizenTvClient.sendPowerCommand(
+                        context = ctx,
+                        ip = device.ipAddress,
+                        port = device.ipPort,
+                        powerOn = powerOn,
+                        macAddress = mac,
+                        onProgress = { progress ->
+                            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to progress)
+                        }
+                    )
+                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to res.statusLabel)
+                }
+            } else {
+                dispatchedAny = true
+                viewModelScope.launch {
+                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Sending ${proto.displayName}…")
+                    val cmdRes = LanDeviceClient.sendDeviceCommand(
+                        ip = device.ipAddress,
+                        port = device.ipPort,
+                        deviceName = device.name,
+                        deviceType = device.parsedType,
+                        powerOn = powerOn,
+                        numericValue = numericValue,
+                        tools = tools
+                    )
+                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to cmdRes.statusLabel)
+                }
             }
         }
 
@@ -626,6 +651,126 @@ class SmartHomeViewModel(
                 )
             } finally {
                 clearOptimisticPatch(device.id, patchVersion)
+            }
+        }
+    }
+
+    fun pairSamsungTv(device: SmartDevice) {
+        val ctx = appContext ?: return
+        val ip = device.ipAddress.trim()
+        val mac = device.parsedTools["macAddress"].orEmpty().trim()
+        if (!LanDeviceClient.isValidIpv4(ip)) {
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Save a valid Samsung TV IP first")
+            return
+        }
+        viewModelScope.launch {
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Connecting to TV — tap Allow on screen…")
+            val result = SamsungTizenTvClient.pairTv(
+                context = ctx,
+                ip = ip,
+                port = device.ipPort.takeIf { it in 1..65535 } ?: SamsungTizenTvClient.DEFAULT_SECURE_PORT,
+                macAddress = mac,
+                onProgress = { msg ->
+                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to msg)
+                }
+            )
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to result.statusLabel)
+            _feedbackMessage.value = result.statusLabel
+            if (result.paired) {
+                val hId = resolveActiveHousehold()?.id
+                if (hId != null) {
+                    val nextTools = device.parsedTools.toMutableMap().apply {
+                        put("lanProtocol", LanProtocol.SAMSUNG_TIZEN.id)
+                        put("samsungPaired", "true")
+                    }
+                    repository.updateDeviceState(hId, device, true, device.numericValue, nextTools)
+                }
+            }
+        }
+    }
+
+    fun sendSamsungTvKey(
+        device: SmartDevice,
+        key: SamsungTvKey,
+        stateUpdates: Map<String, String> = emptyMap(),
+        numericValueOverride: Long? = null,
+        wakeIfOff: Boolean = true
+    ) {
+        val ctx = appContext ?: return
+        val tools = device.parsedTools
+        val mac = tools["macAddress"].orEmpty().trim()
+        val mergedTools = tools.toMutableMap().apply {
+            putAll(stateUpdates)
+            put("lastKey", key.label)
+        }
+        val nextNumeric = numericValueOverride ?: device.numericValue
+        val nextPower = if (key == SamsungTvKey.POWER_OFF) false else true
+        val patchVersion = applyOptimisticPatch(
+            deviceId = device.id,
+            powerOn = nextPower,
+            numericValue = nextNumeric,
+            toolsStateJson = DeviceToolsHelper.encodeTools(mergedTools)
+        )
+        viewModelScope.launch {
+            try {
+                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Sending ${key.label}…")
+                val res = SamsungTizenTvClient.sendRemoteKey(
+                    context = ctx,
+                    ip = device.ipAddress,
+                    port = device.ipPort,
+                    key = key,
+                    macAddress = mac,
+                    wakeIfOff = wakeIfOff,
+                    onProgress = { msg ->
+                        _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to msg)
+                    }
+                )
+                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to res.statusLabel)
+                if (res.delivered) {
+                    val hId = resolveActiveHousehold()?.id
+                    if (hId != null) {
+                        repository.updateDeviceState(hId, device, nextPower, nextNumeric, mergedTools)
+                    }
+                }
+            } finally {
+                clearOptimisticPatch(device.id, patchVersion)
+            }
+        }
+    }
+
+    fun launchSamsungTvApp(
+        device: SmartDevice,
+        appId: String,
+        appLabel: String,
+        wakeIfOff: Boolean = true
+    ) {
+        val ctx = appContext ?: return
+        val tools = device.parsedTools
+        val mac = tools["macAddress"].orEmpty().trim()
+        val mergedTools = tools.toMutableMap().apply {
+            put("lastApp", appLabel)
+            put("input", appLabel)
+        }
+        viewModelScope.launch {
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to "Opening $appLabel…")
+            val res = SamsungTizenTvClient.launchApp(
+                context = ctx,
+                ip = device.ipAddress,
+                port = device.ipPort,
+                appId = appId,
+                appLabel = appLabel,
+                macAddress = mac,
+                wakeIfOff = wakeIfOff,
+                onProgress = { msg ->
+                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to msg)
+                }
+            )
+            _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (device.id to res.statusLabel)
+            if (res.delivered) {
+                val hId = resolveActiveHousehold()?.id
+                if (hId != null) {
+                    repository.updateDeviceState(hId, device, true, device.numericValue, mergedTools)
+                }
             }
         }
     }
@@ -873,42 +1018,6 @@ class SmartHomeViewModel(
         }
     }
 
-    fun importDevicesFromEcosystem(
-        ecosystem: TrustedEcosystem,
-        templates: List<EcosystemDeviceTemplate>,
-        isPremium: Boolean,
-        isInstalled: Boolean = true,
-        isLinked: Boolean = true
-    ) {
-        if (!isPremium) {
-            val msg = "Importing devices from ${ecosystem.displayName} requires EclipseHome Premium."
-            _feedbackMessage.value = msg
-            _upgradePromptEvent.value = msg
-            return
-        }
-        if (!isInstalled) {
-            _feedbackMessage.value = "${ecosystem.displayName} is not installed on this device. Install it first to import devices."
-            return
-        }
-        if (!isLinked) {
-            _feedbackMessage.value = "Link ${ecosystem.displayName} first before importing its devices."
-            return
-        }
-        val household = currentHousehold() ?: return
-        if (templates.isEmpty()) return
-        viewModelScope.launch {
-            val res = repository.importEcosystemDevices(
-                householdId = household.id,
-                memberUids = household.memberUids,
-                templates = templates
-            )
-            _feedbackMessage.value = res.fold(
-                onSuccess = { count -> "Imported $count device(s) from ${ecosystem.displayName}!" },
-                onFailure = { it.localizedMessage ?: "Failed to import devices from ${ecosystem.displayName}" }
-            )
-        }
-    }
-
     fun removeDevice(device: SmartDevice) {
         val hId = currentHousehold()?.id ?: return
         viewModelScope.launch {
@@ -1009,7 +1118,11 @@ class SmartHomeViewModel(
             viewModelScope.launch {
                 val summary = routine.allExecutableActions.take(3).joinToString(" • ") { act ->
                     when (act) {
-                        is RoutineAction.ControlDevice -> "${act.deviceName.take(12)} ${if (act.powerOn) "ON" else "OFF"}"
+                        is RoutineAction.ControlDevice -> when {
+                            act.tvAppName.isNotBlank() -> "${act.deviceName.take(10)}: ${act.tvAppName}"
+                            act.tvKey.isNotBlank() -> "${act.deviceName.take(10)}: ${SamsungTvKey.fromRawOrLabel(act.tvKey)?.label ?: act.tvKey}"
+                            else -> "${act.deviceName.take(12)} ${if (act.powerOn) "ON" else "OFF"}"
+                        }
                         is RoutineAction.Delay -> "Wait ${act.formattedDuration()}"
                         is RoutineAction.NotifyMembers -> "Notify"
                         is RoutineAction.SpeakOnSpeaker -> "Speak"
@@ -1165,23 +1278,97 @@ class SmartHomeViewModel(
                             val dev = effectiveDevices.value.firstOrNull { it.id == action.deviceId }
                             if (dev != null) {
                                 val targetVal = action.numericValue ?: dev.numericValue
+                                val proto = LanProtocol.fromId(dev.parsedTools["lanProtocol"])
+                                val isSamsungTv = proto == LanProtocol.SAMSUNG_TIZEN && dev.isIpLinked
+                                val ctx = appContext
+                                val actionDesc = when {
+                                    action.tvAppName.isNotBlank() -> "${dev.name} → Launch ${action.tvAppName}"
+                                    action.tvKey.isNotBlank() -> "${dev.name} → ${SamsungTvKey.fromRawOrLabel(action.tvKey)?.label ?: action.tvKey}"
+                                    else -> "${dev.name} → ${if (action.powerOn) "ON" else "OFF"}"
+                                }
                                 _routineProgress.value = RoutineExecutionProgress(
                                     routineId = routine.id,
                                     routineName = routine.name,
-                                    stepDescription = "${dev.name} → ${if (action.powerOn) "ON" else "OFF"}",
+                                    stepDescription = actionDesc,
                                     stepIndex = stepNum,
                                     totalSteps = total
                                 )
+                                val nextPower = if (action.tvAppId.isNotBlank() || action.tvKey.isNotBlank()) true else action.powerOn
                                 val patchVersion = applyOptimisticPatch(
                                     deviceId = dev.id,
-                                    powerOn = action.powerOn,
+                                    powerOn = nextPower,
                                     numericValue = targetVal
                                 )
-                                dispatchHardwareCommand(dev, action.powerOn, targetVal, dev.parsedTools)
+                                if (isSamsungTv && ctx != null) {
+                                    val mac = dev.parsedTools["macAddress"].orEmpty().trim()
+                                    val tvRes = when {
+                                        action.tvAppId.isNotBlank() -> SamsungTizenTvClient.launchApp(
+                                            context = ctx,
+                                            ip = dev.ipAddress,
+                                            port = dev.ipPort,
+                                            appId = action.tvAppId,
+                                            appLabel = action.tvAppName.ifBlank { SamsungTvApp.fromAppId(action.tvAppId)?.label ?: "App" },
+                                            macAddress = mac,
+                                            wakeIfOff = action.wakeIfOff,
+                                            onProgress = { msg ->
+                                                _routineProgress.value = RoutineExecutionProgress(
+                                                    routineId = routine.id,
+                                                    routineName = routine.name,
+                                                    stepDescription = msg,
+                                                    stepIndex = stepNum,
+                                                    totalSteps = total
+                                                )
+                                                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (dev.id to msg)
+                                            }
+                                        )
+                                        action.tvKey.isNotBlank() -> {
+                                            val key = SamsungTvKey.fromRawOrLabel(action.tvKey) ?: SamsungTvKey.HOME
+                                            SamsungTizenTvClient.sendRemoteKey(
+                                                context = ctx,
+                                                ip = dev.ipAddress,
+                                                port = dev.ipPort,
+                                                key = key,
+                                                macAddress = mac,
+                                                wakeIfOff = action.wakeIfOff,
+                                                onProgress = { msg ->
+                                                    _routineProgress.value = RoutineExecutionProgress(
+                                                        routineId = routine.id,
+                                                        routineName = routine.name,
+                                                        stepDescription = msg,
+                                                        stepIndex = stepNum,
+                                                        totalSteps = total
+                                                    )
+                                                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (dev.id to msg)
+                                                }
+                                            )
+                                        }
+                                        else -> SamsungTizenTvClient.sendPowerCommand(
+                                            context = ctx,
+                                            ip = dev.ipAddress,
+                                            port = dev.ipPort,
+                                            powerOn = action.powerOn,
+                                            macAddress = mac,
+                                            onProgress = { msg ->
+                                                _routineProgress.value = RoutineExecutionProgress(
+                                                    routineId = routine.id,
+                                                    routineName = routine.name,
+                                                    stepDescription = msg,
+                                                    stepIndex = stepNum,
+                                                    totalSteps = total
+                                                )
+                                                _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (dev.id to msg)
+                                            }
+                                        )
+                                    }
+                                    _lanStatusByDeviceId.value = _lanStatusByDeviceId.value + (dev.id to tvRes.statusLabel)
+                                    delay(300L)
+                                } else {
+                                    dispatchHardwareCommand(dev, action.powerOn, targetVal, dev.parsedTools)
+                                }
                                 try {
                                     val hId = resolveActiveHousehold()?.id
                                     if (hId != null) {
-                                        repository.updateDeviceState(hId, dev, action.powerOn, targetVal)
+                                        repository.updateDeviceState(hId, dev, nextPower, targetVal)
                                     }
                                 } finally {
                                     clearOptimisticPatch(dev.id, patchVersion)

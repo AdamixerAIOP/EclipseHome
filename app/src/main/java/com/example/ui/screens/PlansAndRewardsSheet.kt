@@ -112,7 +112,6 @@ import com.example.ui.theme.WhitePure
 enum class StudioSheetSection(val title: String) {
     PLANS_COINS("Plans & Coins"),
     APPEARANCE("Themes & Logo"),
-    ECOSYSTEMS("Trusted Apps"),
     HISTORY("History")
 }
 
@@ -131,7 +130,7 @@ fun PlansAndRewardsSheet(
     preferences: UserPreferencesDoc,
     aiThreads: List<CachedAiThreadEntity>,
     activityLogs: List<CachedActivityLogEntity>,
-    linkedEcosystems: List<LinkedEcosystemDoc>,
+    linkedEcosystems: List<LinkedEcosystemDoc> = emptyList(),
     isGeneratingLogo: Boolean,
     onRedeemPremiumLite: () -> Unit = {},
     onRedeemPremium: () -> Unit,
@@ -150,7 +149,7 @@ fun PlansAndRewardsSheet(
     generatedAiSvgLogo: com.example.ui.viewmodel.GeneratedAiSvgLogoState? = null,
     onGenerateAiSvgLogo: (String) -> Unit = {},
     onApplyGeneratedAiSvgLogo: () -> Unit = {},
-    onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit,
+    onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit = { _, _, _ -> },
     onLoadAiThread: (CachedAiThreadEntity) -> Unit,
     onStartSevenDayTrial: () -> Unit = {},
     onOpenGiftDialog: () -> Unit = {},
@@ -254,13 +253,6 @@ fun PlansAndRewardsSheet(
                     generatedAiSvgLogo = generatedAiSvgLogo,
                     onGenerateAiSvgLogo = onGenerateAiSvgLogo,
                     onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo,
-                    onSwitchToPlans = { activeSection = StudioSheetSection.PLANS_COINS }
-                )
-
-                StudioSheetSection.ECOSYSTEMS -> TrustedEcosystemsSection(
-                    isPremium = walletState.isFullPremium,
-                    linkedEcosystems = linkedEcosystems,
-                    onToggleEcosystem = onToggleEcosystem,
                     onSwitchToPlans = { activeSection = StudioSheetSection.PLANS_COINS }
                 )
 
@@ -475,13 +467,13 @@ private fun MinimalistUpgradePlanDialog(
                         val perks = remember(tier) {
                             when (tier) {
                                 UpgradeTierTab.FREE -> listOf(
-                                    "AI 1 Carbon unlimited · AI 2–4 (1k tokens/hr)",
+                                    "AI 1 Carbon unlimited · Per-model limits (24h reset)",
                                     "Up to 15 Devices, Sensors, Routines & Rules",
                                     "Up to 5 Household Admins & Emergency SOS",
                                     "Obsidian & Gold Dark or Light Mode"
                                 )
                                 UpgradeTierTab.LITE -> listOf(
-                                    "AI 3.5 Light (1M) · AI 1–4 (25k tokens/hr)",
+                                    "AI 3.5–3.9 unlocked · 3× per-model caps (8h reset)",
                                     "25% off all plan gifts (Lite, Premium & Free Gifting)",
                                     "Up to 25 Devices, Sensors, Admins & Rules",
                                     "3D Virtual House Map & Locate Lost Device",
@@ -984,110 +976,6 @@ private fun AppearanceLogoSection(
                     onGenerateAiSvgLogo = onGenerateAiSvgLogo,
                     onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrustedEcosystemsSection(
-    isPremium: Boolean,
-    linkedEcosystems: List<LinkedEcosystemDoc>,
-    onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit,
-    onSwitchToPlans: () -> Unit
-) {
-    val context = LocalContext.current
-    val palette = EclipseTheme.palette
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var installCheckTick by remember { mutableIntStateOf(0) }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                installCheckTick++
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    GlassCard(highlighted = true, accentColor = Color(0xFF16A34A), modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Security, contentDescription = null, tint = Color(0xFF16A34A))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("TRUSTED 3-APP ALLOWLIST ONLY", style = MaterialTheme.typography.labelSmall, color = Color(0xFF16A34A))
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "For maximum home security, EclipseHome permits linking ONLY SmartThings, Google Home, and SmartLife when installed on your phone.",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.inkSecondary
-        )
-    }
-
-    TrustedEcosystem.entries.forEach { eco ->
-        val doc = linkedEcosystems.firstOrNull { it.provider == eco.providerId }
-        val installed = remember(eco.packageName, installCheckTick) {
-            TrustedAppChecker.isInstalled(context, eco)
-        }
-        val isLinked = installed && (doc?.linked == true)
-
-        GlassCard(
-            highlighted = isLinked,
-            accentColor = if (isLinked) Color(0xFF16A34A) else palette.primary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("ecosystem_${eco.providerId.lowercase()}")
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (isLinked) Icons.Rounded.CheckCircle else Icons.Rounded.Link,
-                            contentDescription = null,
-                            tint = if (isLinked) Color(0xFF16A34A) else if (installed) palette.glow else CrimsonSos,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(eco.displayName, style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
-                    }
-                    Text(eco.capabilitiesSummary, style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
-                    Text(
-                        text = if (installed) "Installed on this device" else "Not installed on this device • Linking blocked",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (installed) Color(0xFF16A34A) else CrimsonSos
-                    )
-                }
-                if (!isPremium) {
-                    OutlinedButton(onClick = onSwitchToPlans) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Pro")
-                    }
-                } else if (!installed) {
-                    OutlinedButton(onClick = { TrustedAppChecker.openPlayStoreInstall(context, eco) }) {
-                        Text("Install")
-                    }
-                } else {
-                    Button(
-                        onClick = { onToggleEcosystem(eco, !isLinked, eco.displayName) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isLinked) palette.cardHighlightedColor else palette.geminiBlueAction,
-                            contentColor = if (isLinked) palette.inkPrimary else WhitePure
-                        )
-                    ) {
-                        Text(if (isLinked) "Unlink" else "Link")
-                    }
-                }
-            }
-            if (isLinked && installed) {
-                Spacer(modifier = Modifier.height(6.dp))
-                TextButton(onClick = { TrustedAppChecker.openInstalledApp(context, eco) }) {
-                    Text("Open ${eco.displayName}", color = palette.glow)
-                }
             }
         }
     }

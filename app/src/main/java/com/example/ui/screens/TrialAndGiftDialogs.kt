@@ -308,6 +308,9 @@ fun GiftSubscriptionDialog(
     currentCoins: Int,
     senderTier: EclipseTier = EclipseTier.FREE,
     hasFreeGiftingPass: Boolean = false,
+    freeGiftingCredits: Int = 0,
+    isPermanentFreeGifting: Boolean = false,
+    isOnline: Boolean = true,
     senderDisplayName: String = "",
     isFullPremium: Boolean = senderTier == EclipseTier.PREMIUM_FULL,
     isSending: Boolean,
@@ -324,18 +327,23 @@ fun GiftSubscriptionDialog(
     val aiModelLabel = if (isFullPremium) "Eclipse AI 5 Uranium" else "Eclipse AI 4 Radium"
 
     val isFreeOwner = remember(senderEmail) { EclipsePlanLimits.isOwnerEmail(senderEmail) }
-    val discountPercent = remember(senderEmail, senderTier, hasFreeGiftingPass) {
-        EclipsePlanLimits.giftingDiscountPercent(senderEmail, senderTier, hasFreeGiftingPass)
-    }
-    val isFreeGiftActive = discountPercent >= 100
-    val previewSenderLabel = remember(senderDisplayName, senderEmail) {
-        senderDisplayName.trim().ifBlank { senderEmail.substringBefore("@").trim().ifBlank { "Your name" } }
-    }
-
     var targetEmail by remember { mutableStateOf("") }
     var selectedGiftType by remember { mutableStateOf(GiftType.PREMIUM_LITE) }
     var hideSenderName by remember { mutableStateOf(false) }
     var durationInput by remember { mutableStateOf("1 year") }
+    var freeGiftCreditInput by remember { mutableStateOf("1") }
+    var freeGiftPermanent by remember { mutableStateOf(false) }
+
+    val effectiveFreePassApplies = hasFreeGiftingPass && selectedGiftType != GiftType.FREE_GIFTING
+    val discountPercent = remember(senderEmail, senderTier, hasFreeGiftingPass, selectedGiftType) {
+        EclipsePlanLimits.giftingDiscountPercent(senderEmail, senderTier, hasFreeGiftingPass, selectedGiftType)
+    }
+    val isFreeGiftActive = discountPercent >= 100
+    val willConsumeCredit = !isFreeOwner && !isPermanentFreeGifting && effectiveFreePassApplies && freeGiftingCredits > 0
+    val previewSenderLabel = remember(senderDisplayName, senderEmail) {
+        senderDisplayName.trim().ifBlank { senderEmail.substringBefore("@").trim().ifBlank { "Your name" } }
+    }
+
     var activeQuote by remember {
         mutableStateOf(
             EclipsePlanLimits.parseDurationTextFallback(
@@ -401,9 +409,36 @@ fun GiftSubscriptionDialog(
         }
     }
 
-    // Switching gift type or discount eligibility updates the displayed quote instantaneously
-    LaunchedEffect(selectedGiftType, senderTier, hasFreeGiftingPass, senderEmail) {
-        if (durationInput.isNotBlank()) {
+    // Switching gift type, credit count, or discount eligibility updates the displayed quote instantaneously
+    LaunchedEffect(selectedGiftType, senderTier, hasFreeGiftingPass, senderEmail, freeGiftCreditInput, freeGiftPermanent) {
+        if (selectedGiftType == GiftType.FREE_GIFTING) {
+            if (freeGiftPermanent) {
+                activeQuote = EclipsePlanLimits.calculateCustomGiftQuote(
+                    giftType = GiftType.FREE_GIFTING,
+                    unit = com.example.data.model.GiftDurationUnit.PERMANENT,
+                    rawAmount = 1,
+                    senderEmail = senderEmail,
+                    modelLabel = "Credit Rate",
+                    senderTier = senderTier,
+                    hasFreeGiftingPass = hasFreeGiftingPass
+                )
+            } else {
+                val parsedCount = freeGiftCreditInput.trim().toIntOrNull()
+                activeQuote = if (parsedCount != null && parsedCount > 0) {
+                    EclipsePlanLimits.calculateCustomGiftQuote(
+                        giftType = GiftType.FREE_GIFTING,
+                        unit = com.example.data.model.GiftDurationUnit.CREDITS,
+                        rawAmount = parsedCount,
+                        senderEmail = senderEmail,
+                        modelLabel = "Credit Rate",
+                        senderTier = senderTier,
+                        hasFreeGiftingPass = hasFreeGiftingPass
+                    )
+                } else {
+                    null
+                }
+            }
+        } else if (durationInput.isNotBlank()) {
             val quick = EclipsePlanLimits.parseDurationTextFallback(
                 rawText = durationInput,
                 giftType = selectedGiftType,
@@ -502,7 +537,7 @@ fun GiftSubscriptionDialog(
                         val subHint = when (giftType) {
                             GiftType.PREMIUM_LITE -> "300c/1y"
                             GiftType.PREMIUM_FULL -> "600c/1y"
-                            GiftType.FREE_GIFTING -> "150c/1y"
+                            GiftType.FREE_GIFTING -> "950c/ea"
                         }
                         Surface(
                             onClick = { selectedGiftType = giftType },
@@ -553,7 +588,11 @@ fun GiftSubscriptionDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Free Gifting Pass: lets the recipient send any plan gift for 0 coins (1 Year = 150c · Permanent = 350c base).",
+                            text = if (hasFreeGiftingPass && !isFreeOwner) {
+                                "1 free gifting = 950c · Permanent = 3500c base. Coins are required to gift Free Gifting (tier discounts apply)."
+                            } else {
+                                "Free Gifting Credits: lets the recipient send Lite or Premium gifts for 0 coins (1 = 950c · Permanent = 3500c base)."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.inkPrimary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
@@ -589,108 +628,162 @@ fun GiftSubscriptionDialog(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                if (selectedGiftType == GiftType.FREE_GIFTING) {
                     Text(
-                        text = "Duration",
+                        text = "How many Free Giftings?",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.inkSecondary
                     )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.accent.copy(alpha = 0.16f),
-                        modifier = Modifier.testTag("gift_ai_model_badge")
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = aiModelLabel,
-                                tint = palette.accent,
-                                modifier = Modifier.size(12.dp)
+                        items(listOf(1, 2, 3, 5)) { count ->
+                            FilterChip(
+                                selected = !freeGiftPermanent && freeGiftCreditInput == count.toString(),
+                                onClick = {
+                                    freeGiftPermanent = false
+                                    freeGiftCreditInput = count.toString()
+                                    localError = null
+                                },
+                                label = { Text("$count", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("gift_credit_preset_$count")
                             )
-                            Text(
-                                text = aiModelLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.accent,
-                                fontWeight = FontWeight.SemiBold
+                        }
+                        item {
+                            FilterChip(
+                                selected = freeGiftPermanent,
+                                onClick = {
+                                    freeGiftPermanent = true
+                                    localError = null
+                                },
+                                label = { Text("Permanent", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("gift_credit_preset_permanent")
                             )
                         }
                     }
-                }
-
-                OutlinedTextField(
-                    value = durationInput,
-                    onValueChange = {
-                        durationInput = it
-                        calcRequestSeq += 1
-                        isCalculating = false
-                        localError = null
-                        onClearError()
-                        activeQuote = if (it.isBlank()) null else EclipsePlanLimits.parseDurationTextFallback(
-                            rawText = it,
-                            giftType = selectedGiftType,
-                            senderEmail = senderEmail,
-                            modelLabel = aiModelLabel,
-                            senderTier = senderTier,
-                            hasFreeGiftingPass = hasFreeGiftingPass
-                        )
-                    },
-                    label = { Text("Type duration (e.g. 30 days)") },
-                    placeholder = { Text("30 days, 3 months, 1 year, permanent") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("gift_duration_input")
-                )
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(QuickGiftDurationPresets) { preset ->
-                        FilterChip(
-                            selected = durationInput.equals(preset, ignoreCase = true),
-                            onClick = {
-                                durationInput = preset
+                    if (!freeGiftPermanent) {
+                        OutlinedTextField(
+                            value = freeGiftCreditInput,
+                            onValueChange = { raw ->
+                                freeGiftCreditInput = raw.filter { it.isDigit() }.take(2)
                                 localError = null
-                                recalculate(preset, selectedGiftType, preferLocalImmediate = true)
+                                onClearError()
                             },
-                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("gift_preset_${preset.lowercase().replace(' ', '_')}")
+                            label = { Text("Number of free giftings (1–${EclipsePlanLimits.GIFT_FREE_GIFTING_MAX_CREDITS_PER_GIFT})") },
+                            placeholder = { Text("1") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gift_credit_count_input")
                         )
                     }
-                }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Duration",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.inkSecondary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.accent.copy(alpha = 0.16f),
+                            modifier = Modifier.testTag("gift_ai_model_badge")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = aiModelLabel,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = aiModelLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.accent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
 
-                OutlinedButton(
-                    onClick = { recalculate(durationInput, selectedGiftType, preferLocalImmediate = true) },
-                    enabled = !isCalculating && durationInput.isNotBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("gift_calculate_btn")
-                ) {
-                    if (isCalculating) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Calculating with $aiModelLabel…")
-                    } else {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Calculate Cost")
+                    OutlinedTextField(
+                        value = durationInput,
+                        onValueChange = {
+                            durationInput = it
+                            calcRequestSeq += 1
+                            isCalculating = false
+                            localError = null
+                            onClearError()
+                            activeQuote = if (it.isBlank()) null else EclipsePlanLimits.parseDurationTextFallback(
+                                rawText = it,
+                                giftType = selectedGiftType,
+                                senderEmail = senderEmail,
+                                modelLabel = aiModelLabel,
+                                senderTier = senderTier,
+                                hasFreeGiftingPass = hasFreeGiftingPass
+                            )
+                        },
+                        label = { Text("Type duration (e.g. 30 days)") },
+                        placeholder = { Text("30 days, 3 months, 1 year, permanent") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gift_duration_input")
+                    )
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(QuickGiftDurationPresets) { preset ->
+                            FilterChip(
+                                selected = durationInput.equals(preset, ignoreCase = true),
+                                onClick = {
+                                    durationInput = preset
+                                    localError = null
+                                    recalculate(preset, selectedGiftType, preferLocalImmediate = true)
+                                },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("gift_preset_${preset.lowercase().replace(' ', '_')}")
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { recalculate(durationInput, selectedGiftType, preferLocalImmediate = true) },
+                        enabled = !isCalculating && durationInput.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("gift_calculate_btn")
+                    ) {
+                        if (isCalculating) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Calculating with $aiModelLabel…")
+                        } else {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Calculate Cost")
+                        }
                     }
                 }
 
                 val quote = activeQuote
                 val discountBadgeText = when {
                     isFreeOwner -> "OWNER PASS · FREE"
-                    hasFreeGiftingPass -> "FREE GIFTING · 100% OFF"
+                    effectiveFreePassApplies && willConsumeCredit -> "FREE GIFTING · $freeGiftingCredits CREDIT${if (freeGiftingCredits == 1) "" else "S"}"
+                    effectiveFreePassApplies -> "FREE GIFTING · 100% OFF"
                     discountPercent == EclipsePlanLimits.GIFT_PREMIUM_DISCOUNT_PERCENT -> "PREMIUM · 75% OFF"
                     discountPercent == EclipsePlanLimits.GIFT_LITE_DISCOUNT_PERCENT -> "PREMIUM-LITE · 25% OFF"
                     else -> null
@@ -757,7 +850,8 @@ fun GiftSubscriptionDialog(
                             Text(
                                 text = when {
                                     isFreeOwner -> "Free (Owner)"
-                                    hasFreeGiftingPass -> "Free (Pass)"
+                                    willConsumeCredit -> "Free (uses 1 credit)"
+                                    effectiveFreePassApplies -> "Free (Pass)"
                                     quote != null -> "${quote.coinCost} Coins"
                                     else -> "—"
                                 },
@@ -787,7 +881,10 @@ fun GiftSubscriptionDialog(
                     }
                 }
 
-                val displayError = localError ?: errorMessage
+                val displayError = when {
+                    !isOnline -> "Your Internet connexion is missing, return later."
+                    else -> localError ?: errorMessage
+                }
                 if (!displayError.isNullOrBlank()) {
                     Text(
                         text = displayError,
@@ -804,11 +901,23 @@ fun GiftSubscriptionDialog(
                     val trimmedEmail = targetEmail.trim().lowercase()
                     val senderNorm = senderEmail.trim().lowercase()
                     when {
+                        !isOnline -> {
+                            localError = "Your Internet connexion is missing, return later."
+                        }
                         trimmedEmail.isBlank() || !trimmedEmail.contains("@") || !trimmedEmail.contains(".") -> {
                             localError = "Please enter a valid e-mail address."
                         }
                         trimmedEmail == senderNorm -> {
                             localError = "You cannot gift a plan to yourself."
+                        }
+                        selectedGiftType == GiftType.FREE_GIFTING -> {
+                            val resolved = activeQuote
+                            if (resolved == null) {
+                                localError = "Enter a valid number of free giftings (1–${EclipsePlanLimits.GIFT_FREE_GIFTING_MAX_CREDITS_PER_GIFT}) or choose Permanent."
+                            } else {
+                                localError = null
+                                onSendGift(trimmedEmail, selectedGiftType, resolved.durationEnum, resolved, hideSenderName)
+                            }
                         }
                         durationInput.isBlank() -> {
                             localError = "Please enter how long the gift should last."
@@ -831,7 +940,7 @@ fun GiftSubscriptionDialog(
                         }
                     }
                 },
-                enabled = !isSending && !isCalculating,
+                enabled = isOnline && !isSending && !isCalculating,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.primary,
                     contentColor = ctaTextColor
@@ -949,17 +1058,17 @@ fun GiftReceivedPopupDialog(
             GiftType.PREMIUM_LITE -> listOf(
                 "AI 3.5 Light, 3.7 Wave & 3.9 Portal unlocked",
                 "25% off all plan gifts",
-                "3D Virtual House Map & 25k tokens/hr"
+                "3D Virtual House Map & 3× AI limits (8h reset)"
             )
             GiftType.PREMIUM_FULL -> listOf(
                 "Eclipse AI 5 Uranium + unlimited AI tokens",
                 "75% off all plan gifts",
-                "Uranium Studio, Custom Themes & Trusted Apps"
+                "Uranium Studio, Custom Themes & File Studio"
             )
             GiftType.FREE_GIFTING -> listOf(
-                "Send Premium-Lite, Premium & Free Gifting for 0 coins",
-                "Active duration: ${notification.durationLabel}",
-                "Gift EclipseHome plans freely with zero coin cost"
+                "Send Premium-Lite or Premium gifts for 0 coins",
+                "Unlocked: ${notification.durationLabel}",
+                "Coins are still required when gifting Free Gifting"
             )
         }
     }

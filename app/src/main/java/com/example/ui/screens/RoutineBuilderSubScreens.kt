@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -83,6 +86,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.RoutineNotificationAndSpeechHelper
+import com.example.core.SamsungTvApp
+import com.example.core.SamsungTvKey
 import com.example.data.model.AdminContact
 import com.example.data.model.DeviceType
 import com.example.data.model.HouseholdLocationMode
@@ -697,6 +702,7 @@ fun ThenActionMenuScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ControlDeviceActionEditorScreen(
     devices: List<SmartDevice>,
@@ -721,24 +727,92 @@ fun ControlDeviceActionEditorScreen(
             (selectedDevice?.numericValue ?: 80L).coerceIn(0L, 100L).toFloat()
         )
     }
+    var tvActionMode by remember(selectedDevice?.id) { mutableIntStateOf(0) } // 0=Power, 1=Key, 2=App
+    var selectedTvKey by remember(selectedDevice?.id) { mutableStateOf(SamsungTvKey.HDMI1) }
+    var selectedTvApp by remember(selectedDevice?.id) { mutableStateOf<SamsungTvApp?>(SamsungTvApp.YOUTUBE) }
+    var customTvAppId by remember(selectedDevice?.id) { mutableStateOf("") }
+    var wakeIfOff by remember(selectedDevice?.id) { mutableStateOf(true) }
+
+    val routineTvKeys = remember {
+        listOf(
+            SamsungTvKey.HDMI1,
+            SamsungTvKey.HDMI2,
+            SamsungTvKey.HDMI3,
+            SamsungTvKey.HDMI4,
+            SamsungTvKey.TV,
+            SamsungTvKey.SOURCE,
+            SamsungTvKey.HOME,
+            SamsungTvKey.RETURN,
+            SamsungTvKey.MENU,
+            SamsungTvKey.MUTE,
+            SamsungTvKey.VOL_UP,
+            SamsungTvKey.VOL_DOWN,
+            SamsungTvKey.CH_UP,
+            SamsungTvKey.CH_DOWN,
+            SamsungTvKey.ENTER,
+            SamsungTvKey.PLAY,
+            SamsungTvKey.PAUSE,
+            SamsungTvKey.STOP
+        )
+    }
+
+    val isTvSelected = selectedDevice?.parsedType == DeviceType.TV
+    val effectiveCustomAppId = customTvAppId.trim()
+    val canConfirm = when {
+        selectedDevice == null -> false
+        isTvSelected && tvActionMode == 2 -> selectedTvApp != null || effectiveCustomAppId.isNotBlank()
+        else -> true
+    }
 
     RoutineSubScreenScaffold(
         title = stringResource(R.string.act_control_devices_title),
         onBack = onCancel,
         bottomCancelLabel = stringResource(R.string.routines_btn_cancel),
         bottomConfirmLabel = stringResource(R.string.routines_btn_done),
-        bottomConfirmEnabled = selectedDevice != null,
+        bottomConfirmEnabled = canConfirm,
         onBottomCancel = onCancel,
         onBottomConfirm = {
             selectedDevice?.let { dev ->
-                onConfirm(
+                val action = if (dev.parsedType == DeviceType.TV) {
+                    when (tvActionMode) {
+                        1 -> RoutineAction.ControlDevice(
+                            deviceId = dev.id,
+                            deviceName = dev.name,
+                            powerOn = selectedTvKey != SamsungTvKey.POWER_OFF,
+                            numericValue = null,
+                            tvKey = selectedTvKey.keyCode,
+                            wakeIfOff = wakeIfOff
+                        )
+                        2 -> {
+                            val appId = if (effectiveCustomAppId.isNotBlank()) effectiveCustomAppId else selectedTvApp?.appId.orEmpty()
+                            val appName = if (effectiveCustomAppId.isNotBlank()) effectiveCustomAppId else selectedTvApp?.label.orEmpty()
+                            RoutineAction.ControlDevice(
+                                deviceId = dev.id,
+                                deviceName = dev.name,
+                                powerOn = true,
+                                numericValue = null,
+                                tvAppId = appId,
+                                tvAppName = appName,
+                                wakeIfOff = wakeIfOff
+                            )
+                        }
+                        else -> RoutineAction.ControlDevice(
+                            deviceId = dev.id,
+                            deviceName = dev.name,
+                            powerOn = powerOn,
+                            numericValue = if (powerOn) level.toLong() else 0L,
+                            wakeIfOff = wakeIfOff
+                        )
+                    }
+                } else {
                     RoutineAction.ControlDevice(
                         deviceId = dev.id,
                         deviceName = dev.name,
                         powerOn = powerOn,
                         numericValue = if (powerOn) level.toLong() else 0L
                     )
-                )
+                }
+                onConfirm(action)
             }
         }
     ) {
@@ -867,9 +941,20 @@ fun ControlDeviceActionEditorScreen(
                                 else -> ""
                             }
                             val summary = buildString {
-                                append(if (act.powerOn) "ON" else "OFF")
-                                if (act.powerOn && act.numericValue != null && unit.isNotEmpty()) {
-                                    append(" • ${act.numericValue}$unit")
+                                when {
+                                    act.tvAppName.isNotBlank() || act.tvAppId.isNotBlank() -> {
+                                        append("Launch ${act.tvAppName.ifBlank { act.tvAppId }}")
+                                    }
+                                    act.tvKey.isNotBlank() -> {
+                                        val keyLabel = SamsungTvKey.fromRawOrLabel(act.tvKey)?.label ?: act.tvKey
+                                        append("TV Key: $keyLabel")
+                                    }
+                                    else -> {
+                                        append(if (act.powerOn) "ON" else "OFF")
+                                        if (act.powerOn && act.numericValue != null && unit.isNotEmpty()) {
+                                            append(" • ${act.numericValue}$unit")
+                                        }
+                                    }
                                 }
                                 if (act.modeOrPreset.isNotBlank()) {
                                     append(" • ${act.modeOrPreset}")
@@ -953,51 +1038,176 @@ fun ControlDeviceActionEditorScreen(
                 RoutineCardContainer {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        if (current.parsedType == DeviceType.TV) {
                             Text(
-                                text = if (powerOn) "Power ON" else "Power OFF",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "TV Action",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EclipseTheme.palette.inkSecondary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = tvActionMode == 0,
+                                        onClick = { tvActionMode = 0 },
+                                        label = { Text("Power") },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("act_tv_mode_power")
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = tvActionMode == 1,
+                                        onClick = { tvActionMode = 1 },
+                                        label = { Text("Remote Key / HDMI") },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("act_tv_mode_key")
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = tvActionMode == 2,
+                                        onClick = { tvActionMode = 2 },
+                                        label = { Text("Launch App") },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("act_tv_mode_app")
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = EclipseTheme.palette.hairline)
+                        }
+
+                        if (current.parsedType != DeviceType.TV || tvActionMode == 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (powerOn) "Power ON" else "Power OFF",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = EclipseTheme.palette.inkPrimary
+                                )
+                                Switch(
+                                    checked = powerOn,
+                                    onCheckedChange = { powerOn = it },
+                                    modifier = Modifier.testTag("act_dev_power_switch")
+                                )
+                            }
+                            if (powerOn && current.parsedType in listOf(
+                                    DeviceType.LIGHT,
+                                    DeviceType.SPEAKER,
+                                    DeviceType.TV,
+                                    DeviceType.AIR_CONDITIONER,
+                                    DeviceType.THERMOSTAT,
+                                    DeviceType.FAN_PURIFIER
+                                )
+                            ) {
+                                val range = when (current.parsedType) {
+                                    DeviceType.AIR_CONDITIONER, DeviceType.THERMOSTAT -> 16f..30f
+                                    else -> 5f..100f
+                                }
+                                val unit = when (current.parsedType) {
+                                    DeviceType.AIR_CONDITIONER, DeviceType.THERMOSTAT -> "°C"
+                                    else -> "%"
+                                }
+                                Text(
+                                    text = "Level: ${level.toInt()}$unit",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EclipseTheme.palette.accent
+                                )
+                                Slider(
+                                    value = level.coerceIn(range.start, range.endInclusive),
+                                    onValueChange = { level = it },
+                                    valueRange = range
+                                )
+                            }
+                        } else if (tvActionMode == 1) {
+                            Text(
+                                text = "Choose Remote Key or HDMI Input",
+                                style = MaterialTheme.typography.titleSmall,
                                 color = EclipseTheme.palette.inkPrimary
                             )
-                            Switch(
-                                checked = powerOn,
-                                onCheckedChange = { powerOn = it },
-                                modifier = Modifier.testTag("act_dev_power_switch")
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                routineTvKeys.forEach { key ->
+                                    FilterChip(
+                                        selected = selectedTvKey == key,
+                                        onClick = { selectedTvKey = key },
+                                        label = { Text(key.label) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("act_tv_key_${key.name.lowercase(Locale.US)}")
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Choose TV App to Launch",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EclipseTheme.palette.inkPrimary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SamsungTvApp.entries.forEach { app ->
+                                    FilterChip(
+                                        selected = customTvAppId.isBlank() && selectedTvApp == app,
+                                        onClick = {
+                                            selectedTvApp = app
+                                            customTvAppId = ""
+                                        },
+                                        label = { Text(app.label) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("act_tv_app_${app.name.lowercase(Locale.US)}")
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = customTvAppId,
+                                onValueChange = { customTvAppId = it },
+                                label = { Text("Custom Tizen App ID (optional)") },
+                                placeholder = { Text("e.g. 111299001912") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("act_tv_custom_app_input")
                             )
                         }
-                        if (powerOn && current.parsedType in listOf(
-                                DeviceType.LIGHT,
-                                DeviceType.SPEAKER,
-                                DeviceType.TV,
-                                DeviceType.AIR_CONDITIONER,
-                                DeviceType.THERMOSTAT,
-                                DeviceType.FAN_PURIFIER
-                            )
-                        ) {
-                            val range = when (current.parsedType) {
-                                DeviceType.AIR_CONDITIONER, DeviceType.THERMOSTAT -> 16f..30f
-                                else -> 5f..100f
+
+                        if (current.parsedType == DeviceType.TV) {
+                            HorizontalDivider(color = EclipseTheme.palette.hairline)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = "Wake TV first if off",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = EclipseTheme.palette.inkPrimary
+                                    )
+                                    Text(
+                                        text = "Sends Wake-on-LAN before executing this command when the TV is powered off.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = EclipseTheme.palette.inkSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = wakeIfOff,
+                                    onCheckedChange = { wakeIfOff = it },
+                                    modifier = Modifier.testTag("act_tv_wake_switch")
+                                )
                             }
-                            val unit = when (current.parsedType) {
-                                DeviceType.AIR_CONDITIONER, DeviceType.THERMOSTAT -> "°C"
-                                else -> "%"
-                            }
-                            Text(
-                                text = "Level: ${level.toInt()}$unit",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = EclipseTheme.palette.accent
-                            )
-                            Slider(
-                                value = level.coerceIn(range.start, range.endInclusive),
-                                onValueChange = { level = it },
-                                valueRange = range
-                            )
                         }
                     }
                 }
@@ -1574,9 +1784,23 @@ fun describeCondition(condition: RoutineCondition): String = when (condition) {
 @Composable
 fun describeAction(action: RoutineAction): String = when (action) {
     is RoutineAction.ControlDevice -> {
-        val state = if (action.powerOn) "ON" else "OFF"
-        val valSuffix = action.numericValue?.takeIf { action.powerOn && it > 0 }?.let { " ($it)" }.orEmpty()
-        "${action.deviceName} → $state$valSuffix"
+        val wakeSuffix = if (action.wakeIfOff && (action.tvAppId.isNotBlank() || action.tvKey.isNotBlank())) {
+            " (Wake if off)"
+        } else ""
+        when {
+            action.tvAppName.isNotBlank() || action.tvAppId.isNotBlank() -> {
+                "${action.deviceName} → Launch ${action.tvAppName.ifBlank { action.tvAppId }}$wakeSuffix"
+            }
+            action.tvKey.isNotBlank() -> {
+                val keyLabel = SamsungTvKey.fromRawOrLabel(action.tvKey)?.label ?: action.tvKey
+                "${action.deviceName} → $keyLabel$wakeSuffix"
+            }
+            else -> {
+                val state = if (action.powerOn) "ON" else "OFF"
+                val valSuffix = action.numericValue?.takeIf { action.powerOn && it > 0 }?.let { " ($it)" }.orEmpty()
+                "${action.deviceName} → $state$valSuffix"
+            }
+        }
     }
     is RoutineAction.Delay -> "${stringResource(R.string.act_delay_title)} • ${action.formattedDuration()}"
     is RoutineAction.NotifyMembers -> "${stringResource(R.string.act_notify_send_members)}: \"${action.message.take(28)}\""

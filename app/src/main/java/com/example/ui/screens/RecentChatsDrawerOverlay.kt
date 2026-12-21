@@ -505,14 +505,12 @@ fun RecentChatsDrawerOverlay(
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
-                            DropdownMenu(
+                            com.example.ui.components.LiquidGlassPopover(
                                 expanded = filterMenuExpanded,
                                 onDismissRequest = { filterMenuExpanded = false },
-                                containerColor = DrawerElevated,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier
-                                    .width(230.dp)
-                                    .testTag("drawer_filter_menu")
+                                popoverWidth = 248.dp,
+                                maxHeight = 360.dp,
+                                modifier = Modifier.testTag("drawer_filter_menu")
                             ) {
                                 DrawerFilterMenuItem(
                                     label = RecentChatFilter.ALL.label,
@@ -1013,31 +1011,30 @@ private fun DrawerFilterMenuItem(
     leading: @Composable () -> Unit,
     onClick: () -> Unit
 ) {
-    DropdownMenuItem(
-        text = {
-            Text(
-                text = label,
-                color = DrawerPrimaryText,
-                fontSize = 16.sp,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
-            )
-        },
-        leadingIcon = leading,
-        trailingIcon = if (selected) {
+    val palette = com.example.ui.theme.EclipseTheme.palette
+    com.example.ui.components.LiquidGlassMenuRow(
+        selected = selected,
+        leadingContent = leading,
+        trailingContent = if (selected) {
             {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Selected",
-                    tint = DrawerPrimaryText,
-                    modifier = Modifier.size(20.dp)
+                    tint = palette.navSelectedTint,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         } else null,
         onClick = onClick,
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .testTag(tag)
-    )
+        modifier = Modifier.testTag(tag)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) palette.navSelectedTint else palette.inkPrimary,
+            fontSize = 15.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+    }
 }
 
 @Composable

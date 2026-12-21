@@ -277,7 +277,7 @@ private fun AssistOverlayContent(
 
         val typedTokens = com.example.data.model.EclipsePlanLimits.countLetterTokens(clean)
         var reservedTokens = 0
-        if (assistModel.usesSharedFreePool && !effectivePremium) {
+        if (!effectivePremium && assistModel != EclipseAiModel.CARBON) {
             val reservation = walletStore.tryReserveTokensForModel(assistModel, typedTokens)
             if (reservation.isFailure) {
                 val reason = reservation.exceptionOrNull()?.localizedMessage
@@ -417,8 +417,8 @@ private fun AssistOverlayContent(
                                     Text(
                                         text = buildString {
                                             append(
-                                                if (effectivePremium) "Pro Assistant • ${assistModel.backendModelName}"
-                                                else "Default Phone Assistant • Voice Access (${assistModel.backendModelName})"
+                                                if (effectivePremium) "Pro Assistant"
+                                                else "Default Phone Assistant • Voice Access"
                                             )
                                             if (assistSnapshot.screenshot != null || assistSnapshot.summaryText.isNotBlank()) {
                                                 append(" • Screen ready")

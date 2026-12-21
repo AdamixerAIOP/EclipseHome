@@ -461,6 +461,22 @@ object RoutineAndGiftAiEngine {
         giftQuoteCache[cacheKey]?.let { return@withContext Result.success(it) }
 
         val modelLabel = modelLabelFor(isFullPremium)
+        if (giftType == com.example.data.model.GiftType.FREE_GIFTING) {
+            val parsed = EclipsePlanLimits.parseDurationTextFallback(
+                rawText = clean,
+                giftType = giftType,
+                senderEmail = senderEmail,
+                modelLabel = modelLabel,
+                senderTier = senderTier,
+                hasFreeGiftingPass = hasFreeGiftingPass
+            )
+            return@withContext if (parsed != null) {
+                giftQuoteCache[cacheKey] = parsed
+                Result.success(parsed)
+            } else {
+                Result.failure(IllegalArgumentException("Enter a number of free giftings (1–50) or \"Permanent\"."))
+            }
+        }
         try {
             val schema = Schema.obj(
                 properties = mapOf(

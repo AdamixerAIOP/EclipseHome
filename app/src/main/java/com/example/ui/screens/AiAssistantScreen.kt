@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -77,15 +78,27 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import com.example.core.HpsBackgroundMalwareGuard
+import com.example.core.HpsBackgroundThreatAlert
+import com.example.data.model.AiWorkMode
+import com.example.ui.components.AiMarkdownMessageBody
+import com.example.ui.components.AiPlanBlueprintCard
+import com.example.ui.components.AiPlanQuestionsCard
+import com.example.ui.components.HpsBackgroundGuardSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,19 +124,26 @@ import com.example.core.DeviceSearchEngineHelper
 import com.example.core.EclipseAccessibilityService
 import com.example.core.EclipseLiveCoordinator
 import com.example.core.WavPreviewPlayer
+import com.example.core.ActiveThreatAlert
+import com.example.core.EncryptedHpsThread
+import com.example.core.ThreatQuickAction
 import com.example.data.ai.UraniumCreationMode
+import com.example.data.model.HouseholdSecurityMode
 import com.example.data.model.AiSkill
 import com.example.data.model.AiSvgStylePreset
 import com.example.data.model.AttachedAiFile
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
+import com.example.data.model.EclipseThinkingLevel
 import com.example.data.model.SmartDevice
 import com.example.data.model.WalletUiState
 import com.example.ui.components.EclipseBadgeOrb
 import com.example.ui.components.StatusPill
 import com.example.data.model.VideoEditorApp
+import com.example.core.AllFilesPermissionHelper
 import com.example.core.UraniumFileEngine
 import com.example.data.model.UraniumFileArtifact
+import com.example.ui.components.UraniumAllFilesBrowserDialog
 import com.example.ui.components.UraniumCanvasPreviewCard
 import com.example.ui.components.UraniumFileArtifactCard
 import com.example.ui.components.UraniumFilePreviewDialog
@@ -166,6 +186,7 @@ fun AiAssistantScreen(
     onToggleSkill: (AiSkill, Boolean) -> Unit = { _, _ -> },
     onAttachFileUri: (Uri) -> Unit,
     onAttachMultipleFileUris: (List<Uri>) -> Unit = { uris -> uris.forEach(onAttachFileUri) },
+    onAttachMultipleLocalFiles: (List<File>) -> Unit = {},
     onAttachBitmap: (Bitmap) -> Unit = {},
     onAttachAudioFile: (File, String) -> Unit = { _, _ -> },
     onAttachEditedBitmap: (Bitmap, String) -> Unit = { _, _ -> },
@@ -189,6 +210,27 @@ fun AiAssistantScreen(
     onEditFileArtifact: (UraniumFileArtifact) -> Unit = {},
     onSaveFileArtifactInline: (String?, UraniumFileArtifact, String, (String) -> Unit) -> Unit = { _, _, _, _ -> },
     onShowFileNotice: (String) -> Unit = {},
+    thinkingLevel: EclipseThinkingLevel = EclipseThinkingLevel.MED,
+    onSelectThinkingLevel: (EclipseThinkingLevel) -> Unit = {},
+    workMode: AiWorkMode = AiWorkMode.DEFAULT,
+    onSelectWorkMode: (AiWorkMode) -> Unit = {},
+    quotaReachedEvent: com.example.ui.components.QuotaLimitAlertState? = null,
+    onConsumeQuotaReachedEvent: () -> Unit = {},
+    onOpenHpsBackgroundThreat: (HpsBackgroundThreatAlert) -> Unit = {},
+    hpsGhostModeEnabled: Boolean = false,
+    hpsVaultThreads: List<EncryptedHpsThread> = emptyList(),
+    hpsIsScanning: Boolean = false,
+    hpsSecurityMode: HouseholdSecurityMode = HouseholdSecurityMode.DISARMED,
+    hpsAlerts: List<ActiveThreatAlert> = emptyList(),
+    onToggleHpsGhostMode: () -> Unit = {},
+    onLoadHpsVaultThread: (EncryptedHpsThread) -> Unit = {},
+    onDeleteHpsVaultThread: (String) -> Unit = {},
+    onShredHpsVault: () -> Unit = {},
+    onRunHpsHomeAudit: () -> Unit = {},
+    onScanHpsContent: (String) -> Unit = {},
+    onInspectHpsFileUri: (Uri) -> Unit = {},
+    onHpsQuickAction: (ThreatQuickAction) -> Unit = {},
+    onHpsSetSecurityMode: (HouseholdSecurityMode) -> Unit = {},
     extraBottomPadding: Dp = 12.dp,
     modifier: Modifier = Modifier
 ) {
@@ -202,14 +244,47 @@ fun AiAssistantScreen(
     var showPlusSheet by remember { mutableStateOf(false) }
     var showGalleryOverlay by remember { mutableStateOf(false) }
     var pendingGateReason by remember { mutableStateOf<Pair<EclipseAiModel, String>?>(null) }
+    var pendingQuotaAlert by remember { mutableStateOf<com.example.ui.components.QuotaLimitAlertState?>(null) }
+    LaunchedEffect(quotaReachedEvent) {
+        if (quotaReachedEvent != null) {
+            pendingQuotaAlert = quotaReachedEvent
+            onConsumeQuotaReachedEvent()
+        }
+    }
     var showLiveDialog by remember { mutableStateOf(false) }
     var micListening by remember { mutableStateOf(false) }
     var showMediaDeckInChat by remember { mutableStateOf(false) }
     var activePreviewArtifact by remember { mutableStateOf<Pair<String?, UraniumFileArtifact>?>(null) }
     var pendingSaveArtifact by remember { mutableStateOf<UraniumFileArtifact?>(null) }
-    val canUseUraniumAllFiles = selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium
+    var showAllFilesBrowserDialog by remember { mutableStateOf(false) }
+    var showHpsScamScanner by remember { mutableStateOf(false) }
+    var showHpsVaultSheet by remember { mutableStateOf(false) }
+    var showHpsBgGuardSheet by remember { mutableStateOf(false) }
+    var showThinkingMenu by remember { mutableStateOf(false) }
+    val bgGuardStatus by HpsBackgroundMalwareGuard.status.collectAsStateWithLifecycle()
+    val uiScope = rememberCoroutineScope()
+    val canUseAllFilesBrowser = walletState.hasPremiumLiteOrFull
+    val canUseUraniumFileStudio = selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium
+
+    val hpsFileInspectorPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectHpsFileUri(uri)
+        }
+    }
 
     val listState = rememberLazyListState()
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total <= 1) false
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: total
+                lastVisible < total - 1
+            }
+        }
+    }
     val effectiveBottomPadding = if (isImeVisible) 2.dp else extraBottomPadding
     val isBusy = inputState is AiInputState.Thinking || inputState is AiInputState.Streaming
 
@@ -265,11 +340,23 @@ fun AiAssistantScreen(
     }
 
     val launchAllFilesPickerOrGate: () -> Unit = {
-        if (canUseUraniumAllFiles) {
-            multiFilePicker.launch(arrayOf("*/*"))
+        if (canUseAllFilesBrowser) {
+            showAllFilesBrowserDialog = true
+        } else {
+            pendingGateReason = EclipseAiModel.LIGHT_3_5 to
+                "Access to All Files (full storage permission and multi-file browser across any AI model) is included with EclipseHome Premium-Lite or Full Premium."
+        }
+    }
+
+    val launchFileStudioEditOrGate: (UraniumFileArtifact, Boolean) -> Unit = { artifact, closeNotice ->
+        if (canUseUraniumFileStudio) {
+            onEditFileArtifact(artifact)
+            if (closeNotice) {
+                onShowFileNotice("Attached ${artifact.fileName} in File Studio — describe your edits.")
+            }
         } else {
             pendingGateReason = EclipseAiModel.URANIUM to
-                "Access to All Files (multi-file explorer, read/create/edit any extension, previews, PDF, ZIP & source bundles) is exclusive to Eclipse AI 5 Uranium on Full Premium."
+                "Editing and creating files with Uranium File Studio requires Eclipse AI 5 Uranium on Full Premium."
         }
     }
 
@@ -323,9 +410,19 @@ fun AiAssistantScreen(
         userDisplayName.trim().substringBefore(" ").ifBlank { "Friend" }
     }
 
-    val refillMinutes = remember(walletState.nextTokenRefillEpochMs) {
-        val diff = walletState.nextTokenRefillEpochMs - System.currentTimeMillis()
-        if (diff <= 0L) 0 else ((diff / 60_000L).toInt().coerceAtLeast(1))
+    val refillCountdown = remember(
+        selectedModel,
+        walletState.modelLimitReachedAtMs,
+        walletState.tokenResetCooldownMs,
+        walletState.heliumTokensUsed,
+        walletState.hydrogenTokensUsed,
+        walletState.radiumTokensUsed,
+        walletState.light35TokensUsed,
+        walletState.wave37TokensUsed,
+        walletState.portal39TokensUsed,
+        walletState.tier
+    ) {
+        walletState.formatResetCountdownFor(selectedModel)
     }
 
     Box(
@@ -401,67 +498,91 @@ fun AiAssistantScreen(
                             }
                         }
 
-                        // 8-Model Dropdown Menu with custom AI logos
-                        DropdownMenu(
+                        // AI Models Liquid-Glass Popover matching bottom navigation bar
+                        com.example.ui.components.LiquidGlassPopover(
                             expanded = showModelMenu,
                             onDismissRequest = { showModelMenu = false },
-                            modifier = Modifier
-                                .width(332.dp)
-                                .background(palette.geminiMenuBg)
+                            popoverWidth = 336.dp,
+                            maxHeight = 540.dp,
+                            modifier = Modifier.testTag("ai_model_popover")
                         ) {
-                            if (!walletState.isPremium) {
-                                Column(
+                            if (!walletState.isFullPremium) {
+                                val tierLabel = if (walletState.hasPremiumLiteOrFull) "Lite (3× caps)" else "Free"
+                                val windowHours = walletState.tokenResetWindowHours
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (palette.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.55f),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (palette.isDark) Color.White.copy(alpha = 0.12f) else palette.hairline.copy(alpha = 0.6f)
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .padding(bottom = 4.dp)
                                 ) {
-                                    Text(
-                                        text = "Free Pool: ${walletState.freeTokensRemaining} / ${EclipsePlanLimits.FREE_SHARED_TOKEN_CAP} tokens (1 letter = 1 token)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (walletState.freeTokensRemaining > 0) palette.accent else CrimsonSos
-                                    )
-                                    Text(
-                                        text = if (walletState.freeTokensRemaining <= 0) {
-                                            "Models 2–4 stopped • Resets to 1,000 in ~${refillMinutes}m"
-                                        } else if (refillMinutes > 0) {
-                                            "Resets to 1,000 in ~${refillMinutes}m"
-                                        } else {
-                                            "Refill ready now"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.inkSecondary
-                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = "$tierLabel • Per-model limits (${windowHours}h reset)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.accent
+                                        )
+                                        Text(
+                                            text = "Each model has its own timer and resets from 0 to full cap after ${windowHours}h.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.inkSecondary
+                                        )
+                                    }
                                 }
                             }
 
                             EclipseAiModel.entries.forEach { model ->
                                 val isSelected = model == selectedModel
                                 val locked = isModelLocked(model)
+                                val modelCap = walletState.capForModel(model)
                                 val modelRem = walletState.remainingModelCurrency(model)
-                                val modelUsed = walletState.usedForModel(model)
+                                val modelCountdown = walletState.formatResetCountdownFor(model)
+                                val windowHours = walletState.tokenResetWindowHours
+                                val isStoppedByQuota = !walletState.isFullPremium &&
+                                    walletState.canAccessModel(model) &&
+                                    modelCap != null &&
+                                    modelCap > 0L &&
+                                    (modelRem ?: 0L) <= 0L
                                 val capacityText = when {
                                     walletState.isFullPremium -> {
                                         if (model.displayEngineBadge.isNotBlank()) "Unlimited (Premium) • ${model.displayEngineBadge}"
                                         else "Unlimited (Premium)"
                                     }
                                     model == EclipseAiModel.CARBON -> model.statedCapacityBadge
-                                    model.isCreativeLiteModel && walletState.hasPremiumLiteOrFull -> {
-                                        val remFmt = modelRem?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
+                                    !walletState.canAccessModel(model) -> {
                                         val engineSuffix = if (model.displayEngineBadge.isNotBlank()) " • ${model.displayEngineBadge}" else ""
-                                        "$remFmt left • Lite$engineSuffix"
+                                        if (model.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL) {
+                                            "Requires Full Premium"
+                                        } else {
+                                            "Requires Premium-Lite or Pro$engineSuffix"
+                                        }
                                     }
-                                    model.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL -> "Requires Full Premium"
-                                    model.requiresPremium -> {
-                                        val engineSuffix = if (model.displayEngineBadge.isNotBlank()) " • ${model.displayEngineBadge}" else ""
-                                        "Requires Premium-Lite or Pro$engineSuffix"
+                                    isStoppedByQuota -> {
+                                        val capFmt = EclipsePlanLimits.formatCompactTokenCount(modelCap)
+                                        val resetPart = if (modelCountdown.isNotBlank()) "Resets in $modelCountdown" else "Resets in ${windowHours}h"
+                                        "Stopped • 0 / $capFmt • $resetPart"
                                     }
-                                    modelRem != null && modelUsed > 0L ->
-                                        "${NumberFormat.getIntegerInstance(Locale.US).format(modelRem)} left • ${model.statedCapacityBadge}"
+                                    modelCap != null && modelRem != null -> {
+                                        val remFmt = EclipsePlanLimits.formatCompactTokenCount(modelRem)
+                                        val capFmt = EclipsePlanLimits.formatCompactTokenCount(modelCap)
+                                        val tierSuffix = if (walletState.hasPremiumLiteOrFull) " • Lite" else ""
+                                        "$remFmt / $capFmt left$tierSuffix (${windowHours}h reset)"
+                                    }
                                     else -> model.statedCapacityBadge
                                 }
-                                DropdownMenuItem(
+                                com.example.ui.components.LiquidGlassMenuRow(
+                                    selected = isSelected,
                                     modifier = Modifier.testTag("model_option_${model.id}"),
-                                    leadingIcon = {
+                                    leadingContent = {
                                         Box(modifier = Modifier.size(38.dp)) {
                                             AiModelLogoAvatar(
                                                 model = model,
@@ -490,44 +611,60 @@ fun AiAssistantScreen(
                                             }
                                         }
                                     },
-                                    text = {
-                                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                                            Text(
-                                                text = model.displayName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (locked) palette.inkSecondary else palette.inkPrimary
-                                            )
-                                            Text(
-                                                text = model.subtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = palette.inkSecondary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = if (locked && model.usesSharedFreePool && !walletState.isFullPremium && walletState.freeTokensRemaining <= 0) {
-                                                    "Stopped • 0 / ${NumberFormat.getIntegerInstance(Locale.US).format(walletState.sharedPoolCap)} tokens left"
-                                                } else capacityText,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = when {
-                                                    locked && model.usesSharedFreePool && !walletState.isFullPremium -> CrimsonSos
-                                                    model.requiresPremium -> palette.glow
-                                                    else -> palette.accent
-                                                }
+                                    trailingContent = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Active model",
+                                                tint = palette.navSelectedTint,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                    },
+                                    } else null,
                                     onClick = {
                                         showModelMenu = false
-                                        val reason = lockReasonFor(model)
-                                        if (reason != null) {
-                                            pendingGateReason = model to reason
+                                        val quotaAlert = com.example.ui.components.QuotaLimitAlertState.fromWallet(walletState, model)
+                                        if (quotaAlert != null) {
+                                            pendingQuotaAlert = quotaAlert
                                         } else {
-                                            onSelectModel(model)
+                                            val reason = lockReasonFor(model)
+                                            if (reason != null) {
+                                                pendingGateReason = model to reason
+                                            } else {
+                                                onSelectModel(model)
+                                            }
                                         }
                                     }
-                                )
+                                ) {
+                                    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                        Text(
+                                            text = model.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = when {
+                                                isSelected -> palette.navSelectedTint
+                                                locked -> palette.inkSecondary
+                                                else -> palette.inkPrimary
+                                            }
+                                        )
+                                        Text(
+                                            text = model.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.inkSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = capacityText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = when {
+                                                isStoppedByQuota -> CrimsonSos
+                                                model.requiresPremium -> palette.glow
+                                                else -> palette.accent
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -584,6 +721,29 @@ fun AiAssistantScreen(
                         EclipseBadgeOrb(size = 34.dp, customBadgeBase64 = customBadgeBase64)
                     }
                 }
+            }
+
+            if (selectedModel == EclipseAiModel.HPS_4_5) {
+                HpsSecurityStrip(
+                    ghostModeEnabled = hpsGhostModeEnabled,
+                    vaultCount = hpsVaultThreads.size,
+                    securityMode = hpsSecurityMode,
+                    alerts = hpsAlerts,
+                    onToggleGhostMode = onToggleHpsGhostMode,
+                    onOpenVault = { showHpsVaultSheet = true },
+                    onRunAudit = onRunHpsHomeAudit,
+                    onOpenScamScanner = { showHpsScamScanner = true },
+                    onOpenFileInspector = {
+                        hpsFileInspectorPicker.launch(arrayOf("*/*"))
+                    },
+                    onOpenBackgroundGuard = {
+                        HpsBackgroundMalwareGuard.loadStatus(context)
+                        showHpsBgGuardSheet = true
+                    },
+                    bgGuardEnabled = bgGuardStatus.enabled,
+                    onQuickAction = onHpsQuickAction,
+                    onSetSecurityMode = onHpsSetSecurityMode
+                )
             }
 
             // Main Chat, Photo 2 Mode Recommendations Gallery, or Zero-State Canvas
@@ -722,6 +882,11 @@ fun AiAssistantScreen(
                                     "Open Quick Settings on my phone",
                                     "Check my visible screen and smart home"
                                 )
+                                EclipseAiModel.HPS_4_5 -> listOf(
+                                    "Audit my locks, cameras, and security mode",
+                                    "Scan a suspicious SMS or phishing link",
+                                    "Switch household security to Armed Stay"
+                                )
                                 EclipseAiModel.URANIUM -> listOf(
                                     "Add a custom function to a device",
                                     "Run Deep Research on Matter smart bulbs",
@@ -743,9 +908,9 @@ fun AiAssistantScreen(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 16.dp),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 72.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                         itemsIndexed(messages, key = { _, it -> it.id }) { idx, msg ->
                             val retryPrompt = remember(messages, idx) {
@@ -776,52 +941,92 @@ fun AiAssistantScreen(
                                 onRegenerateVeoVideo = onRegenerateVeoVideo,
                                 onPreviewFile = { artifact -> activePreviewArtifact = msg.id to artifact },
                                 onEditFileWithUranium = { artifact ->
-                                    if (canUseUraniumAllFiles) {
-                                        onEditFileArtifact(artifact)
-                                        onShowFileNotice("Attached ${artifact.fileName} in File Studio — describe your edits.")
-                                    } else {
-                                        launchAllFilesPickerOrGate()
+                                    launchFileStudioEditOrGate(artifact, true)
+                                },
+                                onSaveFileToDevice = triggerSaveArtifact,
+                                onHpsQuickAction = onHpsQuickAction,
+                                onSubmitPlanAnswers = { answers ->
+                                    if (!readOnlyOffline && !isBusy) {
+                                        onSelectWorkMode(AiWorkMode.PLAN)
+                                        onSendPrompt(answers)
                                     }
                                 },
-                                onSaveFileToDevice = triggerSaveArtifact
+                                onApprovePlan = { blueprint ->
+                                    if (!readOnlyOffline && !isBusy) {
+                                        onSelectWorkMode(AiWorkMode.DEFAULT)
+                                        onSendPrompt("Execute this approved plan step by step:\n\n${blueprint.toMarkdown()}")
+                                    }
+                                },
+                                onRevisePlan = {
+                                    draftState.value = "Please revise the plan: "
+                                }
                             )
                         }
 
                         when (inputState) {
                             is AiInputState.Thinking -> item {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = palette.cardColor,
-                                    border = BorderStroke(1.dp, palette.hairline),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.glow)
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text("${selectedModel.shortTitle} is thinking…", color = palette.glow)
-                                    }
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.glow)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("${selectedModel.shortTitle} is thinking…", style = MaterialTheme.typography.bodyMedium, color = palette.inkSecondary)
                                 }
                             }
 
                             is AiInputState.Streaming -> item {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = palette.cardHighlightedColor,
-                                    border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.4f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Text(selectedModel.displayName, style = MaterialTheme.typography.labelSmall, color = palette.glow)
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(inputState.partialText, style = MaterialTheme.typography.bodyLarge, color = palette.inkPrimary)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AiModelLogoAvatar(model = selectedModel, size = 18.dp, showBorder = false)
+                                        Text(selectedModel.shortTitle, style = MaterialTheme.typography.labelMedium, color = palette.inkSecondary)
                                     }
+                                    AiMarkdownMessageBody(text = inputState.partialText)
                                 }
                             }
 
                             else -> Unit
+                        }
+                    }
+                }
+
+                // Floating scroll-to-bottom circular button matching screenshot
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showScrollToBottom && messages.isNotEmpty(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                ) {
+                    Surface(
+                        onClick = {
+                            uiScope.launch {
+                                val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                listState.animateScrollToItem(target)
+                            }
+                        },
+                        shape = CircleShape,
+                        color = palette.cardHighlightedColor,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("ai_scroll_to_bottom_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = "Scroll to latest message",
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -931,99 +1136,218 @@ fun AiAssistantScreen(
                 }
             }
 
-            // Uranium-only subtle trigger strip (All Files + Studio modes for Full Premium)
-            if (selectedModel == EclipseAiModel.URANIUM) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            // Universal Thinking Level + Skills strip (available on EVERY model)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Thinking Level Selector (Min / Med / High / Max / Ultra)
+                Box {
+                    Surface(
+                        onClick = { showThinkingMenu = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (thinkingLevel.rankAtLeastHigh()) {
+                            palette.geminiBlueAction.copy(alpha = 0.18f)
+                        } else {
+                            palette.cardColor
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (thinkingLevel.rankAtLeastHigh()) palette.geminiBlueAction.copy(alpha = 0.6f) else palette.hairline
+                        ),
+                        modifier = Modifier.testTag("ai_thinking_level_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Thinking level",
+                                tint = if (thinkingLevel.rankAtLeastHigh()) palette.glow else palette.inkSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (thinkingLevel.tokenMultiplier > 1) {
+                                    "Think: ${thinkingLevel.shortLabel} ×${thinkingLevel.tokenMultiplier}"
+                                } else {
+                                    "Think: ${thinkingLevel.shortLabel}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.inkPrimary,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
+                    com.example.ui.components.LiquidGlassPopover(
+                        expanded = showThinkingMenu,
+                        onDismissRequest = { showThinkingMenu = false },
+                        popoverWidth = 296.dp,
+                        maxHeight = 420.dp,
+                        modifier = Modifier.testTag("ai_thinking_popover")
+                    ) {
+                        EclipseThinkingLevel.entries.forEach { level ->
+                            val isSelected = level == thinkingLevel
+                            com.example.ui.components.LiquidGlassMenuRow(
+                                selected = isSelected,
+                                modifier = Modifier.testTag("thinking_option_${level.id}"),
+                                trailingContent = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected thinking level",
+                                            tint = palette.navSelectedTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    onSelectThinkingLevel(level)
+                                    showThinkingMenu = false
+                                }
+                            ) {
+                                Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = level.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) palette.navSelectedTint else palette.inkPrimary
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (level.tokenMultiplier > 1) {
+                                                palette.glow.copy(alpha = if (palette.isDark) 0.18f else 0.14f)
+                                            } else {
+                                                if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.cardHighlightedColor
+                                            },
+                                            border = BorderStroke(
+                                                0.8.dp,
+                                                if (level.tokenMultiplier > 1) {
+                                                    palette.glow.copy(alpha = 0.42f)
+                                                } else {
+                                                    palette.hairline.copy(alpha = 0.6f)
+                                                }
+                                            )
+                                        ) {
+                                            Text(
+                                                text = "×${level.tokenMultiplier}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (level.tokenMultiplier > 1) palette.glow else palette.inkSecondary,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = level.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.inkSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Modes & Skills pill (Uranium skills except Veo work on every model at x2 tokens)
+                Surface(
+                    onClick = { showPlusSheet = true },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (creationMode != null) palette.geminiBlueAction.copy(alpha = 0.16f) else palette.cardColor,
+                    border = BorderStroke(
+                        1.dp,
+                        if (creationMode != null) palette.geminiBlueAction.copy(alpha = 0.55f) else palette.hairline
+                    ),
+                    modifier = Modifier.testTag("uranium_studio_mode_button")
                 ) {
-                    // Dedicated All Files multi-file explorer button (Uranium + Full Premium)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = palette.glow,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (selectedModel == EclipseAiModel.URANIUM) "Skills" else "Skills ×2",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.inkPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (selectedModel == EclipseAiModel.URANIUM) {
                     Surface(
                         onClick = launchAllFilesPickerOrGate,
                         shape = RoundedCornerShape(999.dp),
-                        color = if (canUseUraniumAllFiles) palette.geminiBlueAction.copy(alpha = 0.16f) else palette.cardColor,
+                        color = if (canUseAllFilesBrowser) palette.geminiBlueAction.copy(alpha = 0.16f) else palette.cardColor,
                         border = BorderStroke(
                             1.dp,
-                            if (canUseUraniumAllFiles) palette.geminiBlueAction.copy(alpha = 0.55f) else palette.hairline
+                            if (canUseAllFilesBrowser) palette.geminiBlueAction.copy(alpha = 0.55f) else palette.hairline
                         ),
                         modifier = Modifier.testTag("uranium_all_files_button")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                         ) {
                             Icon(
-                                imageVector = if (canUseUraniumAllFiles) Icons.Rounded.FolderOpen else Icons.Rounded.Lock,
+                                imageVector = if (canUseAllFilesBrowser) Icons.Rounded.FolderOpen else Icons.Rounded.Lock,
                                 contentDescription = "Open All Files explorer",
-                                tint = if (canUseUraniumAllFiles) palette.glow else palette.inkSecondary,
-                                modifier = Modifier.size(16.dp)
+                                tint = if (canUseAllFilesBrowser) palette.glow else palette.inkSecondary,
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "All Files",
+                                text = "Files",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (canUseUraniumAllFiles) palette.inkPrimary else palette.inkSecondary
+                                color = if (canUseAllFilesBrowser) palette.inkPrimary else palette.inkSecondary,
+                                maxLines = 1
                             )
                         }
                     }
+                }
 
-                    if (walletState.isFullPremium && creationMode == null) {
-                        Surface(
-                            onClick = { showPlusSheet = true },
-                            shape = RoundedCornerShape(999.dp),
-                            color = palette.cardColor,
-                            border = BorderStroke(1.dp, palette.hairline),
-                            modifier = Modifier.testTag("uranium_studio_mode_button")
+                if (selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium && creationMode != null && messages.isNotEmpty()) {
+                    Surface(
+                        onClick = { showGalleryOverlay = !showGalleryOverlay },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (showGalleryOverlay) palette.geminiBlueAction.copy(alpha = 0.18f) else palette.cardColor,
+                        border = BorderStroke(1.dp, if (showGalleryOverlay) palette.geminiBlueAction else palette.hairline),
+                        modifier = Modifier.testTag("uranium_toggle_ideas_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = palette.glow,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Modes & Skills",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.inkPrimary
-                                )
-                            }
-                        }
-                    }
-                    if (walletState.isFullPremium && creationMode != null && messages.isNotEmpty()) {
-                        Surface(
-                            onClick = { showGalleryOverlay = !showGalleryOverlay },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (showGalleryOverlay) palette.geminiBlueAction.copy(alpha = 0.18f) else palette.cardColor,
-                            border = BorderStroke(1.dp, if (showGalleryOverlay) palette.geminiBlueAction else palette.hairline),
-                            modifier = Modifier.testTag("uranium_toggle_ideas_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = palette.glow,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (showGalleryOverlay) "Back to Chat" else "Ideas",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.inkPrimary
-                                )
-                            }
+                            Text(
+                                text = if (showGalleryOverlay) "Chat" else "Ideas",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.inkPrimary,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -1035,8 +1359,11 @@ fun AiAssistantScreen(
                 attachments = attachments,
                 selectedModel = selectedModel,
                 creationMode = creationMode,
+                thinkingLevel = thinkingLevel,
+                workMode = workMode,
+                onSelectWorkMode = onSelectWorkMode,
                 walletState = walletState,
-                refillMinutes = refillMinutes,
+                refillCountdown = refillCountdown,
                 defaultSearchEngineName = defaultSearchEngineName,
                 readOnlyOffline = readOnlyOffline,
                 isBusy = isBusy,
@@ -1064,6 +1391,7 @@ fun AiAssistantScreen(
                 },
                 onSendPrompt = onSendPrompt,
                 onShowGateReason = { model, reason -> pendingGateReason = model to reason },
+                onShowQuotaAlert = { alert -> pendingQuotaAlert = alert },
                 onLaunchLive = {
                     if (!walletState.isFullPremium) {
                         pendingGateReason = EclipseAiModel.URANIUM to
@@ -1080,8 +1408,11 @@ fun AiAssistantScreen(
 
     if (showPlusSheet) {
         UraniumComposerBottomSheet(
-            isUraniumSelected = selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium,
-            creationMode = if (selectedModel == EclipseAiModel.URANIUM && walletState.isFullPremium) creationMode else null,
+            isUraniumSelected = selectedModel == EclipseAiModel.URANIUM,
+            showCrossModelSkills = true,
+            workMode = workMode,
+            onSelectWorkMode = onSelectWorkMode,
+            creationMode = if (selectedModel != EclipseAiModel.URANIUM && creationMode == UraniumCreationMode.VEO_VIDEO) null else creationMode,
             disabledSkills = disabledSkills,
             defaultSearchEngineName = defaultSearchEngineName,
             svgStylePreset = svgStylePreset,
@@ -1107,7 +1438,7 @@ fun AiAssistantScreen(
                 }
             },
             onPickFiles = {
-                if (canUseUraniumAllFiles) {
+                if (canUseAllFilesBrowser) {
                     multiFilePicker.launch(arrayOf("*/*"))
                 } else {
                     anyFilePicker.launch(arrayOf("*/*"))
@@ -1116,6 +1447,22 @@ fun AiAssistantScreen(
             onSelectCreationMode = onSelectCreationMode,
             onToggleSkill = onToggleSkill,
             onDismiss = { showPlusSheet = false }
+        )
+    }
+
+    val quotaInfo = pendingQuotaAlert
+    if (quotaInfo != null) {
+        com.example.ui.components.QuotaLimitReachedDialog(
+            state = quotaInfo,
+            onUpgradePlan = {
+                pendingQuotaAlert = null
+                onOpenStudioSection(StudioSheetSection.PLANS_COINS)
+            },
+            onSwitchFallback = { fallback ->
+                pendingQuotaAlert = null
+                onSelectModel(fallback)
+            },
+            onDismiss = { pendingQuotaAlert = null }
         )
     }
 
@@ -1134,7 +1481,12 @@ fun AiAssistantScreen(
                     tint = palette.glow
                 )
             },
-            title = { Text("${gatedModel.displayName} Locked") },
+            title = {
+                Text(
+                    if (reason.startsWith("Access to All Files")) "All Files Access Locked"
+                    else "${gatedModel.displayName} Locked"
+                )
+            },
             text = { Text(reason) },
             confirmButton = {
                 Button(
@@ -1175,11 +1527,23 @@ fun AiAssistantScreen(
             liveMessages = liveMessages,
             inputState = inputState,
             onAttachFileClick = {
-                if (canUseUraniumAllFiles) multiFilePicker.launch(arrayOf("*/*"))
+                if (canUseAllFilesBrowser) multiFilePicker.launch(arrayOf("*/*"))
                 else anyFilePicker.launch(arrayOf("*/*"))
             },
             onSendLiveTurn = onSendLiveTurn,
             onDismiss = { showLiveDialog = false }
+        )
+    }
+
+    if (showAllFilesBrowserDialog) {
+        UraniumAllFilesBrowserDialog(
+            onDismiss = { showAllFilesBrowserDialog = false },
+            onAttachFiles = { chosenFiles ->
+                onAttachMultipleLocalFiles(chosenFiles)
+            },
+            onOpenSystemPickerFallback = {
+                multiFilePicker.launch(arrayOf("*/*"))
+            }
         )
     }
 
@@ -1188,12 +1552,7 @@ fun AiAssistantScreen(
             artifact = artifact,
             onDismiss = { activePreviewArtifact = null },
             onEditWithUranium = { art ->
-                if (canUseUraniumAllFiles) {
-                    onEditFileArtifact(art)
-                    onShowFileNotice("Attached ${art.fileName} in File Studio — describe your edits.")
-                } else {
-                    launchAllFilesPickerOrGate()
-                }
+                launchFileStudioEditOrGate(art, true)
             },
             onSaveToDevice = triggerSaveArtifact,
             onSaveInlineText = { art, newText, onDone ->
@@ -1201,6 +1560,35 @@ fun AiAssistantScreen(
                     onDone(msg)
                 }
             }
+        )
+    }
+
+    if (showHpsScamScanner) {
+        HpsScamScannerDialog(
+            isScanning = hpsIsScanning,
+            onDismiss = { showHpsScamScanner = false },
+            onScan = { content ->
+                onScanHpsContent(content)
+                showHpsScamScanner = false
+            }
+        )
+    }
+
+    if (showHpsVaultSheet) {
+        HpsVaultBottomSheet(
+            threads = hpsVaultThreads,
+            ghostModeEnabled = hpsGhostModeEnabled,
+            onDismiss = { showHpsVaultSheet = false },
+            onSelectThread = onLoadHpsVaultThread,
+            onDeleteThread = onDeleteHpsVaultThread,
+            onShredAll = onShredHpsVault
+        )
+    }
+
+    if (showHpsBgGuardSheet) {
+        HpsBackgroundGuardSheet(
+            onInspectThreat = { alert -> onOpenHpsBackgroundThreat(alert) },
+            onDismiss = { showHpsBgGuardSheet = false }
         )
     }
 }
@@ -1221,52 +1609,22 @@ private fun AiMessageCard(
     onRegenerateVeoVideo: ((AiChatMessage, String, String) -> Unit)? = null,
     onPreviewFile: (UraniumFileArtifact) -> Unit = {},
     onEditFileWithUranium: (UraniumFileArtifact) -> Unit = {},
-    onSaveFileToDevice: (UraniumFileArtifact) -> Unit = {}
+    onSaveFileToDevice: (UraniumFileArtifact) -> Unit = {},
+    onHpsQuickAction: (ThreatQuickAction) -> Unit = {},
+    onSubmitPlanAnswers: (String) -> Unit = {},
+    onApprovePlan: (com.example.data.model.AiPlanBlueprintPayload) -> Unit = {},
+    onRevisePlan: () -> Unit = {}
 ) {
     val palette = EclipseTheme.palette
     val msgModel = EclipseAiModel.fromId(msg.modelId)
-    val modelLabel = msgModel.displayName
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = if (msg.fromUser) palette.primaryDeep.copy(alpha = 0.16f) else palette.cardColor,
-        border = BorderStroke(1.dp, if (msg.failed) CrimsonSos.copy(alpha = 0.5f) else palette.hairline)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (!msg.fromUser) {
-                        AiModelLogoAvatar(model = msgModel, size = 18.dp, showBorder = false)
-                    }
-                    Text(
-                        text = if (msg.fromUser) "YOU" else modelLabel.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (msg.failed) CrimsonSos else palette.glow
-                    )
-                }
-                if (msg.failed) {
-                    val lowerErr = msg.text.lowercase()
-                    val badgeLabel = when {
-                        "blaze" in lowerErr || "billing" in lowerErr -> "Blaze Plan Required"
-                        "app check" in lowerErr || "403" in lowerErr -> "App Check 403"
-                        "quota" in lowerErr || "429" in lowerErr -> "Cloud Quota Limit"
-                        "timed out" in lowerErr -> "Timed Out"
-                        else -> "Request Error"
-                    }
-                    StatusPill(
-                        text = badgeLabel,
-                        accentColor = if ("blaze" in lowerErr || "quota" in lowerErr) AmberWarning else CrimsonSos
-                    )
-                }
-            }
 
+    if (msg.fromUser) {
+        // Right-aligned dark rounded-pill user bubble matching the screenshot
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             if (msg.attachmentLabels.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(msg.attachmentLabels) { lbl ->
@@ -1274,14 +1632,86 @@ private fun AiMessageCard(
                     }
                 }
             }
-
             if (msg.text.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = palette.cardHighlightedColor,
+                    modifier = Modifier.widthIn(max = 310.dp)
+                ) {
+                    Text(
+                        text = msg.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.inkPrimary,
+                        lineHeight = 24.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    // Full-width borderless AI response matching the screenshot
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AiModelLogoAvatar(model = msgModel, size = 18.dp, showBorder = false)
                 Text(
-                    text = msg.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.inkPrimary
+                    text = msgModel.shortTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (msg.failed) CrimsonSos else palette.inkSecondary
                 )
             }
+            if (msg.failed) {
+                val lowerErr = msg.text.lowercase()
+                val badgeLabel = when {
+                    "blaze" in lowerErr || "billing" in lowerErr -> "Blaze Plan Required"
+                    "app check" in lowerErr || "403" in lowerErr -> "App Check 403"
+                    "quota" in lowerErr || "429" in lowerErr -> "Cloud Quota Limit"
+                    "timed out" in lowerErr -> "Timed Out"
+                    else -> "Request Error"
+                }
+                StatusPill(
+                    text = badgeLabel,
+                    accentColor = if ("blaze" in lowerErr || "quota" in lowerErr) AmberWarning else CrimsonSos
+                )
+            }
+        }
+
+        if (msg.text.isNotBlank()) {
+            AiMarkdownMessageBody(
+                text = msg.text,
+                textColor = if (msg.failed) CrimsonSos else palette.inkPrimary
+            )
+        }
+
+        if (msg.planQuestions != null) {
+            AiPlanQuestionsCard(
+                payload = msg.planQuestions,
+                enabled = !isBusy,
+                onSubmitAnswers = onSubmitPlanAnswers
+            )
+        }
+
+        if (msg.planBlueprint != null) {
+            AiPlanBlueprintCard(
+                blueprint = msg.planBlueprint,
+                enabled = !isBusy,
+                onApproveAndExecute = { onApprovePlan(msg.planBlueprint) },
+                onRevise = onRevisePlan
+            )
+        }
 
             if (msg.failed && onRetryFailed != null) {
                 Row(
@@ -1406,6 +1836,21 @@ private fun AiMessageCard(
 
             if (msg.guidedLesson != null) {
                 UraniumGuidedLearningCard(lesson = msg.guidedLesson)
+            }
+
+            if (msg.securityAuditReport != null) {
+                HpsSecurityAuditCard(
+                    report = msg.securityAuditReport,
+                    onQuickAction = onHpsQuickAction
+                )
+            }
+
+            if (msg.phishingScanResult != null) {
+                HpsPhishingScanCard(scan = msg.phishingScanResult)
+            }
+
+            if (msg.fileMalwareReport != null) {
+                HpsFileMalwareScanCard(report = msg.fileMalwareReport)
             }
 
             if (msg.fileArtifacts.isNotEmpty()) {
@@ -1583,7 +2028,6 @@ private fun AiMessageCard(
             msg.executedActions.forEach { action ->
                 StatusPill(text = "EXECUTED: $action", accentColor = EmeraldSafe)
             }
-        }
     }
 }
 
@@ -1625,8 +2069,11 @@ private fun AiComposerSection(
     attachments: List<AttachedAiFile>,
     selectedModel: EclipseAiModel,
     creationMode: UraniumCreationMode?,
+    thinkingLevel: EclipseThinkingLevel,
+    workMode: AiWorkMode = AiWorkMode.DEFAULT,
+    onSelectWorkMode: (AiWorkMode) -> Unit = {},
     walletState: WalletUiState,
-    refillMinutes: Int,
+    refillCountdown: String,
     defaultSearchEngineName: String,
     readOnlyOffline: Boolean,
     isBusy: Boolean,
@@ -1640,6 +2087,7 @@ private fun AiComposerSection(
     onRequestMic: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onShowGateReason: (EclipseAiModel, String) -> Unit,
+    onShowQuotaAlert: (com.example.ui.components.QuotaLimitAlertState) -> Unit = {},
     onLaunchLive: () -> Unit
 ) {
     val palette = EclipseTheme.palette
@@ -1699,8 +2147,18 @@ private fun AiComposerSection(
         }
     }
 
+    val activeComposerMode = if (selectedModel != EclipseAiModel.URANIUM && creationMode == UraniumCreationMode.VEO_VIDEO) {
+        null
+    } else {
+        creationMode
+    }
+    val skillMultiplier = if (selectedModel != EclipseAiModel.URANIUM && activeComposerMode != null) 2 else 1
+    val totalMultiplier = skillMultiplier * thinkingLevel.tokenMultiplier
     val typedTokens = remember(draft, attachments.size) {
         EclipsePlanLimits.countLetterTokens(draft, attachments.size)
+    }
+    val effectiveTokens = remember(typedTokens, skillMultiplier, thinkingLevel) {
+        EclipsePlanLimits.effectiveTokenCost(typedTokens, skillMultiplier, thinkingLevel)
     }
     val availableTokens = remember(selectedModel, walletState) {
         walletState.effectiveRemainingFor(selectedModel)
@@ -1709,9 +2167,9 @@ private fun AiComposerSection(
         walletState.remainingModelCurrency(selectedModel)
     }
     val isStoppedByLimit = !walletState.isFullPremium && availableTokens != null && availableTokens <= 0L
-    val isOverLimit = !walletState.isFullPremium && availableTokens != null && typedTokens.toLong() > availableTokens
+    val isOverLimit = !walletState.isFullPremium && availableTokens != null && effectiveTokens.toLong() > availableTokens
 
-    // Live 1-token = 1-letter meter & Stop Indicator
+    // Live multiplicative token meter & 24h/8h limit-triggered reset countdown
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1719,34 +2177,37 @@ private fun AiComposerSection(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        val poolCapFmt = remember(walletState.sharedPoolCap) {
-            NumberFormat.getIntegerInstance(Locale.US).format(walletState.sharedPoolCap)
+        val selectedModelCap = remember(selectedModel, walletState.tier) {
+            walletState.capForModel(selectedModel)
         }
+        val selectedCapFmt = remember(selectedModelCap) {
+            selectedModelCap?.let { EclipsePlanLimits.formatCompactTokenCount(it) } ?: "∞"
+        }
+        val windowHours = walletState.tokenResetWindowHours
+        val multLabel = if (totalMultiplier > 1) " ×$totalMultiplier" else ""
         val meterText = when {
             walletState.isFullPremium ->
-                "${selectedModel.shortTitle} • $typedTokens letters • Unlimited Premium"
+                "${selectedModel.shortTitle} • $typedTokens letters$multLabel • Unlimited Premium"
             selectedModel == EclipseAiModel.CARBON ->
-                "Carbon • $typedTokens letters • Unlimited app guide"
-            selectedModel.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL ->
-                "${selectedModel.shortTitle} • Full Premium required"
-            selectedModel.isCreativeLiteModel && walletState.hasPremiumLiteOrFull -> {
-                val remFmt = availableTokens?.let { NumberFormat.getIntegerInstance(Locale.US).format(it) } ?: "0"
-                val capFmt = "1,000,000"
-                if (isStoppedByLimit) {
-                    "${selectedModel.shortTitle} stopped • 0 / $capFmt Lite tokens left"
+                "Carbon • $typedTokens letters$multLabel • Unlimited app guide"
+            !walletState.canAccessModel(selectedModel) ->
+                if (selectedModel.minimumTier == com.example.data.model.EclipseTier.PREMIUM_FULL) {
+                    "${selectedModel.shortTitle} • Full Premium required"
                 } else {
-                    "${selectedModel.shortTitle} • $typedTokens letters • $remFmt / $capFmt Lite left"
+                    "${selectedModel.shortTitle} • Premium-Lite required"
                 }
+            isStoppedByLimit -> {
+                val resetPart = if (refillCountdown.isNotBlank()) "Resets in $refillCountdown" else "Resets in ${windowHours}h"
+                "${selectedModel.shortTitle} stopped • 0 / $selectedCapFmt • $resetPart"
             }
-            isStoppedByLimit ->
-                "${selectedModel.shortTitle} stopped • 0 / $poolCapFmt tokens left (~${refillMinutes}m reset)"
-            isOverLimit ->
-                "Over limit: $typedTokens letters > $availableTokens left (1 token = 1 letter)"
+            isOverLimit -> {
+                val availFmt = EclipsePlanLimits.formatCompactTokenCount(availableTokens)
+                "Over limit: $effectiveTokens tok ($typedTokens×$totalMultiplier) > $availFmt left"
+            }
             else -> {
-                val modelRemLabel = modelCurrencyRemaining?.let {
-                    NumberFormat.getIntegerInstance(Locale.US).format(it)
-                } ?: "∞"
-                "$typedTokens letters = $typedTokens tokens • $availableTokens / $poolCapFmt left (Model: $modelRemLabel)"
+                val availFmt = availableTokens?.let { EclipsePlanLimits.formatCompactTokenCount(it) } ?: "∞"
+                val tierLabel = if (walletState.hasPremiumLiteOrFull) "Lite" else "Free"
+                "${selectedModel.shortTitle} • $effectiveTokens tok$multLabel • $availFmt / $selectedCapFmt $tierLabel (${windowHours}h)"
             }
         }
         Text(
@@ -1773,8 +2234,7 @@ private fun AiComposerSection(
         }
     }
 
-    // Bottom Floating Composer Card (with dismissible mode chip in Uranium mode)
-    val activeComposerMode = if (selectedModel == EclipseAiModel.URANIUM) creationMode else null
+    // Bottom Floating Composer Card (with dismissible mode chip on any model)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1796,6 +2256,51 @@ private fun AiComposerSection(
                     bottom = 6.dp
                 )
         ) {
+            if (workMode == AiWorkMode.PLAN && activeComposerMode == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.geminiBlueAction.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, palette.geminiBlueAction.copy(alpha = 0.6f)),
+                        modifier = Modifier.testTag("active_plan_mode_chip")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                        ) {
+                            Text(
+                                text = "Plan Mode",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.glow
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.inkPrimary)
+                                    .clickable { onSelectWorkMode(AiWorkMode.DEFAULT) }
+                                    .testTag("clear_plan_mode_chip"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Switch back to Default mode",
+                                    tint = palette.geminiComposerBg,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (activeComposerMode != null) {
                 Row(
                     modifier = Modifier
@@ -1822,7 +2327,11 @@ private fun AiComposerSection(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = uraniumModeShortLabel(activeComposerMode),
+                                text = if (skillMultiplier > 1) {
+                                    "${uraniumModeShortLabel(activeComposerMode)} • ×2"
+                                } else {
+                                    uraniumModeShortLabel(activeComposerMode)
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.inkPrimary
@@ -1906,11 +2415,13 @@ private fun AiComposerSection(
                             text = when {
                                 readOnlyOffline -> "Offline cached mode"
                                 isStoppedByLimit -> "${selectedModel.shortTitle} stopped — 0 tokens left"
+                                workMode == AiWorkMode.PLAN -> "Ask to plan — I'll ask questions first…"
                                 selectedModel == EclipseAiModel.URANIUM -> uraniumComposerPlaceholder(activeComposerMode, defaultSearchEngineName)
                                 selectedModel == EclipseAiModel.LIGHT_3_5 -> "Describe your video project for CapCut or InShot…"
                                 selectedModel == EclipseAiModel.WAVE_3_7 -> "Describe audio to edit, mix, or compose with Wave…"
                                 selectedModel == EclipseAiModel.PORTAL_3_9 -> "Create an image, coach a photo, or edit with Portal…"
-                                else -> "Ask ${selectedModel.shortTitle} • Try @ for devices…"
+                                selectedModel == EclipseAiModel.HPS_4_5 -> "Ask H.P.S to audit, scan a link, or inspect a file…"
+                                else -> "Ask ${selectedModel.shortTitle}…"
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (isStoppedByLimit) CrimsonSos else palette.inkSecondary,
@@ -1957,17 +2468,24 @@ private fun AiComposerSection(
                                 .clip(CircleShape)
                                 .background(if (isStoppedByLimit || isOverLimit) CrimsonSos else palette.geminiBlueAction)
                                 .clickable(enabled = !readOnlyOffline && !isBusy) {
-                                    if (isStoppedByLimit) {
-                                        onShowGateReason(
-                                            selectedModel,
-                                            lockReasonFor(selectedModel)
-                                                ?: "${selectedModel.displayName} stopped: token limit reached."
+                                    if (isStoppedByLimit || isOverLimit) {
+                                        val alert = com.example.ui.components.QuotaLimitAlertState.fromWallet(
+                                            wallet = walletState,
+                                            model = selectedModel,
+                                            requiredTokens = effectiveTokens.toLong()
                                         )
+                                        if (alert != null) {
+                                            onShowQuotaAlert(alert)
+                                        } else {
+                                            onShowGateReason(
+                                                selectedModel,
+                                                lockReasonFor(selectedModel)
+                                                    ?: "${selectedModel.displayName} stopped: token limit reached."
+                                            )
+                                        }
                                     } else {
                                         val prompt = draftState.value
-                                        if (!isOverLimit) {
-                                            draftState.value = ""
-                                        }
+                                        draftState.value = ""
                                         onSendPrompt(prompt)
                                     }
                                 }
@@ -2053,17 +2571,24 @@ private fun AiComposerSection(
                                 )
                                 .clickable(enabled = !readOnlyOffline && !isBusy) {
                                     if (hasSendContent) {
-                                        if (isStoppedByLimit) {
-                                            onShowGateReason(
-                                                selectedModel,
-                                                lockReasonFor(selectedModel)
-                                                    ?: "${selectedModel.displayName} stopped: token limit reached."
+                                        if (isStoppedByLimit || isOverLimit) {
+                                            val alert = com.example.ui.components.QuotaLimitAlertState.fromWallet(
+                                                wallet = walletState,
+                                                model = selectedModel,
+                                                requiredTokens = effectiveTokens.toLong()
                                             )
+                                            if (alert != null) {
+                                                onShowQuotaAlert(alert)
+                                            } else {
+                                                onShowGateReason(
+                                                    selectedModel,
+                                                    lockReasonFor(selectedModel)
+                                                        ?: "${selectedModel.displayName} stopped: token limit reached."
+                                                )
+                                            }
                                         } else {
                                             val prompt = draftState.value
-                                            if (!isOverLimit) {
-                                                draftState.value = ""
-                                            }
+                                            draftState.value = ""
                                             onSendPrompt(prompt)
                                         }
                                     } else {

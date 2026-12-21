@@ -6,6 +6,12 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import com.example.core.DeviceSearchEngineHelper
 import com.example.core.EclipseAccessibilityService
+import com.example.core.FileMalwareScanReport
+import com.example.core.FileMalwareVerdict
+import com.example.core.HpsSecurityEngine
+import com.example.core.PhishingScanResult
+import com.example.core.SecurityAuditReport
+import com.example.core.SecurityRiskLevel
 import com.example.data.model.AiSkill
 import com.example.data.model.AttachedAiFile
 import com.example.data.model.AutomationRule
@@ -13,9 +19,11 @@ import com.example.data.model.CustomDeviceFunction
 import com.example.data.model.DeviceType
 import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
+import com.example.data.model.EclipseThinkingLevel
 import com.example.data.model.HomeRoutine
 import com.example.data.model.HomeSensor
 import com.example.data.model.Household
+import com.example.data.model.HouseholdSecurityMode
 import com.example.data.model.RoutineAction
 import com.example.data.model.RuleOperator
 import com.example.data.model.SmartDevice
@@ -79,7 +87,9 @@ data class AiReplyResult(
     val deepSearchQuery: String? = null,
     val defaultSearchEngineName: String? = null,
     val researchSources: List<com.example.data.model.DeepResearchSource> = emptyList(),
-    val fileArtifacts: List<com.example.data.model.UraniumFileArtifact> = emptyList()
+    val fileArtifacts: List<com.example.data.model.UraniumFileArtifact> = emptyList(),
+    val securityAuditReport: SecurityAuditReport? = null,
+    val phishingScanResult: PhishingScanResult? = null
 )
 
 @Serializable
@@ -197,6 +207,31 @@ class SmartHomeAiAssistant(
         optionalParameters = listOf("numericValue", "modeOrInput")
     )
 
+    private val auditHomeSecurityTool = FunctionDeclaration(
+        name = "audit_home_security",
+        description = "Run a real-time smart home security audit inspecting all linked locks, cameras, security sensors, and current household security mode.",
+        parameters = emptyMap()
+    )
+
+    private val scanSuspiciousContentTool = FunctionDeclaration(
+        name = "scan_suspicious_content",
+        description = "Inspect a URL, SMS, or email text for phishing, spoofed domains, insecure HTTP links, and social-engineering scam signals.",
+        parameters = mapOf(
+            "content" to Schema.string("The suspicious URL, text message, or email excerpt to scan.")
+        )
+    )
+
+    private val setSecurityModeTool = FunctionDeclaration(
+        name = "set_security_mode",
+        description = "Change the household security mode to ARMED_AWAY, ARMED_STAY, or DISARMED.",
+        parameters = mapOf(
+            "mode" to Schema.enumeration(
+                values = listOf("ARMED_AWAY", "ARMED_STAY", "DISARMED"),
+                description = "Target household security mode."
+            )
+        )
+    )
+
     private fun toolsForModel(
         aiModel: EclipseAiModel,
         disabledSkills: Set<String>
@@ -209,28 +244,54 @@ class SmartHomeAiAssistant(
             decls += runRoutineTool
             decls += createRuleTool
         }
+        if (aiModel == EclipseAiModel.HPS_4_5) {
+            decls += auditHomeSecurityTool
+            decls += scanSuspiciousContentTool
+            decls += setSecurityModeTool
+        }
         if ((aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM) &&
             AiSkill.VOICE_ACCESS_PHONE.id !in effectiveDisabled
         ) {
             decls += inspectPhoneScreenTool
             decls += performPhoneActionTool
         }
-        if (aiModel == EclipseAiModel.URANIUM &&
-            AiSkill.CUSTOM_DEVICE_FUNCTIONS.id !in effectiveDisabled
-        ) {
+        if (AiSkill.CUSTOM_DEVICE_FUNCTIONS.id !in effectiveDisabled) {
             decls += addCustomDeviceFunctionTool
         }
         return if (decls.isEmpty()) null else listOf(Tool.functionDeclarations(decls))
     }
 
+    private fun resolveSdkThinkingLevel(
+        modelName: String,
+        requested: EclipseThinkingLevel
+    ): ThinkingLevel {
+        val rejectsMinimal = modelName == "gemini-4-hydrogen" || modelName == "gemini-3.8-flash"
+        return when (requested) {
+            EclipseThinkingLevel.MIN -> if (rejectsMinimal) ThinkingLevel.LOW else ThinkingLevel.MINIMAL
+            EclipseThinkingLevel.MED -> ThinkingLevel.LOW
+            EclipseThinkingLevel.HIGH -> ThinkingLevel.MEDIUM
+            EclipseThinkingLevel.MAX, EclipseThinkingLevel.ULTRA -> ThinkingLevel.HIGH
+        }
+    }
+
+    private fun thinkingPromptCue(level: EclipseThinkingLevel): String = when (level) {
+        EclipseThinkingLevel.MIN -> "\n[Response Depth: MIN — answer quickly, concisely, and directly with minimal elaboration.]"
+        EclipseThinkingLevel.MED -> ""
+        EclipseThinkingLevel.HIGH -> "\n[Response Depth: HIGH — take extra care to reason step-by-step, verify edge cases, and give a thorough, well-structured answer.]"
+        EclipseThinkingLevel.MAX -> "\n[Response Depth: MAX — perform deep multi-angle reasoning, double-check all assumptions and calculations, and deliver your second-highest precision answer.]"
+        EclipseThinkingLevel.ULTRA -> "\n[Response Depth: ULTRA — deliver exhaustive, expert-grade reasoning with complete verification, edge cases, and crystal-clear structure.]"
+    }
+
     private fun systemInstructionFor(
         aiModel: EclipseAiModel,
-        disabledSkills: Set<String>
+        disabledSkills: Set<String>,
+        thinkingLevel: EclipseThinkingLevel = EclipseThinkingLevel.MED
     ): Content = content {
-        val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM) disabledSkills else emptySet()
+        val effectiveDisabled = disabledSkills
         val disabledNotice = if (effectiveDisabled.isNotEmpty()) {
-            "\nNote: The user has disabled these Uranium skills: ${effectiveDisabled.joinToString(", ")}. Do not attempt or claim actions from disabled skills."
+            "\nNote: The user has disabled these skills: ${effectiveDisabled.joinToString(", ")}. Do not attempt or claim actions from disabled skills."
         } else ""
+        val depthCue = thinkingPromptCue(thinkingLevel)
 
         text(
             when (aiModel) {
@@ -275,7 +336,7 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.WAVE_3_7 -> """
-                    You are Eclipse AI 3.7 Wave (Premium-Lite), powered by Gemini 4 Helium inside EclipseHome.
+                    You are Eclipse AI 3.7 Wave (Premium-Lite) inside EclipseHome.
                     Your specialty is audio and music creation and editing:
                     - Composing original music tracks, chord progressions, drum grooves, BPM/key maps, lyrics, and melodies.
                     - Editing, cleaning, remixing, and mastering audio (noise reduction, de-essing, EQ frequencies, compression ratio/threshold/attack/release, stereo imaging, reverb/delay sends, fade curves, and loudness LUFS targets).
@@ -284,14 +345,25 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.PORTAL_3_9 -> """
-                    You are Eclipse AI 3.9 Portal (Premium-Lite), powered by Gemini 4 Helium inside EclipseHome.
+                    You are Eclipse AI 3.9 Portal (Premium-Lite) inside EclipseHome.
                     Your specialty is image creation, photography coaching, and photo editing:
                     - Coaching users to take perfect pictures (framing, rule of thirds, lighting direction, shutter speed, ISO, exposure compensation, portrait angle, focus, and lens tips).
                     - Editing attached or captured photos with concrete adjustments (exposure, contrast, highlights, shadows, saturation, warmth, tint, sharpness, vignette, and color grading presets).
                     - Crafting rich visual concepts, SVG vector designs, and photorealistic image prompts.
                     When an image is attached, analyze its actual lighting, framing, subject sharpness, and color balance first.$disabledNotice
                 """.trimIndent()
-            }
+
+                EclipseAiModel.HPS_4_5 -> """
+                    You are Eclipse AI 4.5 H.P.S (EclipseHome Full Premium), a privacy-first cybersecurity and smart-home security guardian.
+                    Never mention underlying third-party AI model or provider names. Refer to yourself solely as Eclipse AI 4.5 H.P.S.
+                    Core duties:
+                    - Protect user privacy (local encrypted vault by default; Ghost Mode means zero persistence when active).
+                    - Audit linked smart locks, cameras, contact/motion sensors, and household security mode using audit_home_security.
+                    - Scan suspicious links, SMS texts, emails, or crypto/bank lures using scan_suspicious_content before giving a crisp risk verdict and safe next steps.
+                    - Take direct home security actions (lock doors, turn cameras on, or call set_security_mode with ARMED_AWAY / ARMED_STAY / DISARMED) when requested or confirmed.
+                    Be calm, authoritative, concise, and concrete. Always call real tools before claiming a home check or security action ran.$disabledNotice$depthCue
+                """.trimIndent()
+            } + depthCue
         )
     }
 
@@ -299,11 +371,20 @@ class SmartHomeAiAssistant(
         aiModel: EclipseAiModel,
         modelName: String,
         level: ThinkingLevel?,
+        userThinkingLevel: EclipseThinkingLevel = EclipseThinkingLevel.MED,
         attachTools: Boolean,
         disabledSkills: Set<String>
     ): GenerativeModel {
+        val maxTokens = when (userThinkingLevel) {
+            EclipseThinkingLevel.MIN -> 1024
+            EclipseThinkingLevel.MED -> 4096
+            EclipseThinkingLevel.HIGH -> 6144
+            EclipseThinkingLevel.MAX -> 8192
+            EclipseThinkingLevel.ULTRA -> 8192
+        }
         val config = if (level != null) {
             generationConfig {
+                maxOutputTokens = maxTokens
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -315,7 +396,7 @@ class SmartHomeAiAssistant(
             modelName = modelName,
             generationConfig = config,
             tools = if (attachTools) toolsForModel(aiModel, disabledSkills) else null,
-            systemInstruction = systemInstructionFor(aiModel, disabledSkills)
+            systemInstruction = systemInstructionFor(aiModel, disabledSkills, userThinkingLevel)
         )
     }
 
@@ -351,26 +432,26 @@ class SmartHomeAiAssistant(
     private suspend fun <T> runWithFailover(
         aiModel: EclipseAiModel,
         preferLiteOnly: Boolean,
+        userThinkingLevel: EclipseThinkingLevel = EclipseThinkingLevel.MED,
         attachTools: Boolean = true,
         disabledSkills: Set<String> = emptySet(),
         block: suspend (GenerativeModel, Boolean) -> T
     ): Pair<T, Boolean> {
         com.example.core.configureAppCheck(context, null)
         val primaryName = if (preferLiteOnly) "gemini-3.5-flash-lite" else aiModel.backendModelName
-        val primaryLevel: ThinkingLevel = if (primaryName == "gemini-3.5-flash-lite") {
-            ThinkingLevel.MINIMAL
-        } else {
-            ThinkingLevel.LOW
-        }
+        val primaryLevel = resolveSdkThinkingLevel(primaryName, userThinkingLevel)
+        val primaryTimeoutMs = maxOf(PRIMARY_TIMEOUT_MS, userThinkingLevel.timeoutMs)
+        val fallbackTimeoutMs = maxOf(FALLBACK_TIMEOUT_MS, userThinkingLevel.timeoutMs)
         val primary = buildGenerativeModel(
             aiModel = aiModel,
             modelName = primaryName,
             level = primaryLevel,
+            userThinkingLevel = userThinkingLevel,
             attachTools = attachTools,
             disabledSkills = disabledSkills
         )
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary, preferLiteOnly) } to preferLiteOnly
+            return withTimeout(primaryTimeoutMs) { block(primary, preferLiteOnly) } to preferLiteOnly
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "${aiModel.displayName} ($primaryName) timed out; failing over", e)
@@ -381,36 +462,38 @@ class SmartHomeAiAssistant(
             Log.w(TAG, "${aiModel.displayName} ($primaryName) error; failing over: ${e.message}", e)
         }
 
-        // Secondary fallback for Gemini 4 Argon -> Gemini 4 Hydrogen
-        if (primaryName == "gemini-4-argon" && !preferLiteOnly) {
+        // Secondary fallback for helium/argon -> gemini-4-hydrogen
+        if ((primaryName == "gemini-helium" || primaryName == "gemini-4-argon") && !preferLiteOnly) {
             try {
                 val intermediateFallback = buildGenerativeModel(
                     aiModel = aiModel,
                     modelName = "gemini-4-hydrogen",
-                    level = ThinkingLevel.LOW,
+                    level = resolveSdkThinkingLevel("gemini-4-hydrogen", userThinkingLevel),
+                    userThinkingLevel = userThinkingLevel,
                     attachTools = attachTools,
                     disabledSkills = disabledSkills
                 )
-                return withTimeout(FALLBACK_TIMEOUT_MS) { block(intermediateFallback, false) } to false
+                return withTimeout(fallbackTimeoutMs) { block(intermediateFallback, false) } to false
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Gemini 4 Hydrogen intermediate fallback timed out; failing over to 3.5-flash-lite", e)
+                Log.w(TAG, "Intermediate fallback timed out; failing over to flash-lite", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (!isFailoverEligible(e)) throw e
-                Log.w(TAG, "Gemini 4 Hydrogen intermediate fallback error; failing over to 3.5-flash-lite", e)
+                Log.w(TAG, "Intermediate fallback error; failing over to flash-lite", e)
             }
         }
 
         val fallback = buildGenerativeModel(
             aiModel = aiModel,
             modelName = "gemini-3.5-flash-lite",
-            level = ThinkingLevel.MINIMAL,
+            level = resolveSdkThinkingLevel("gemini-3.5-flash-lite", userThinkingLevel),
+            userThinkingLevel = userThinkingLevel,
             attachTools = attachTools,
             disabledSkills = disabledSkills
         )
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, true) } to true
+        return withTimeout(fallbackTimeoutMs) { block(fallback, true) } to true
     }
 
     suspend fun synthesizeVideoBlueprint(prompt: String): Result<com.example.data.model.VideoEditorBlueprint> = withContext(Dispatchers.IO) {
@@ -730,6 +813,8 @@ class SmartHomeAiAssistant(
         aiModel: EclipseAiModel,
         userMessage: String,
         creationMode: UraniumCreationMode? = null,
+        thinkingLevel: EclipseThinkingLevel = EclipseThinkingLevel.MED,
+        workMode: com.example.data.model.AiWorkMode = com.example.data.model.AiWorkMode.DEFAULT,
         svgStylePreset: com.example.data.model.AiSvgStylePreset = com.example.data.model.AiSvgStylePreset.ILLUSTRATION,
         veoAspectRatio: String = "16:9",
         veoResolution: String = "720p",
@@ -753,7 +838,15 @@ class SmartHomeAiAssistant(
                 (if (liveScreenBitmap != null) 1 else 0)
         )
 
-        val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM) disabledSkills else emptySet()
+        val effectiveDisabled = disabledSkills
+        val isCrossModelUraniumSkill = aiModel != EclipseAiModel.URANIUM &&
+            creationMode != null && creationMode != UraniumCreationMode.VEO_VIDEO
+        val crossSkillMultiplier = if (isCrossModelUraniumSkill) 2 else 1
+        val effectiveTokens = EclipsePlanLimits.effectiveTokenCost(
+            baseTokens = letterTokens,
+            skillMultiplier = crossSkillMultiplier,
+            thinkingLevel = thinkingLevel
+        )
 
         // Specialized Wave 3.7 Audio & Music Studio workflows (Premium-Lite & Full Premium)
         if (aiModel == EclipseAiModel.WAVE_3_7 && AiSkill.WAVE_AUDIO_STUDIO.id !in disabledSkills) {
@@ -765,11 +858,11 @@ class SmartHomeAiAssistant(
             ).any { it in lower } && !listOf("eq ", "compress", "de-ess", "noise reduction", "fix my recording").any { it in lower }
             if (wantsWavSynth) {
                 try {
-                    onStreamingText("Eclipse AI 3.7 Wave (Gemini 4 Helium) synthesizing playable WAV track…")
+                    onStreamingText("Eclipse AI 3.7 Wave synthesizing playable WAV track…")
                     val bundle = mediaEngine.generateMusicComposition(userMessage)
                     return@withContext AiReplyResult(
                         replyText = bundle.replyText,
-                        executedActions = listOf("Wave 3.7 • Synthesized WAV Track (Gemini 4 Helium)"),
+                        executedActions = listOf("Wave 3.7 • Synthesized WAV Track"),
                         tokensUsed = letterTokens,
                         audioFilePath = bundle.audioFilePath,
                         audioTitle = bundle.audioTitle,
@@ -849,8 +942,15 @@ class SmartHomeAiAssistant(
             }
         }
 
-        // Specialized Uranium Generative Workflows (available ONLY in Eclipse AI 5 Uranium)
-        if (aiModel == EclipseAiModel.URANIUM && creationMode != null) {
+        // Uranium creation workflows (ALL except Veo 3.1 are unlocked on every model; non-Uranium models pay x2 tokens)
+        if (creationMode != null) {
+            if (creationMode == UraniumCreationMode.VEO_VIDEO && aiModel != EclipseAiModel.URANIUM) {
+                return@withContext AiReplyResult(
+                    replyText = "Veo 3.1 Video Studio is exclusive to Eclipse AI 5 Uranium. Switch to Uranium to render MP4 clips, or use any other studio skill here (×2 tokens).",
+                    executedActions = emptyList(),
+                    tokensUsed = 0
+                )
+            }
             val requiredSkill = when (creationMode) {
                 UraniumCreationMode.DEEP_RESEARCH -> AiSkill.DEEP_RESEARCH
                 UraniumCreationMode.AI_SVG -> AiSkill.AI_SVG_STUDIO
@@ -861,13 +961,14 @@ class SmartHomeAiAssistant(
             }
             if (requiredSkill != null && requiredSkill.id in effectiveDisabled) {
                 return@withContext AiReplyResult(
-                    replyText = "${requiredSkill.label} is currently disabled in Uranium Skills. Re-enable it anytime in Uranium Settings to use this mode.",
+                    replyText = "${requiredSkill.label} is currently disabled in Skills. Re-enable it anytime in Settings to use this mode.",
                     executedActions = emptyList(),
                     tokensUsed = 0
                 )
             }
 
             try {
+                val multiplierTag = if (isCrossModelUraniumSkill) " • ×2 Skill" else ""
                 when (creationMode) {
                     UraniumCreationMode.DEEP_RESEARCH -> {
                         val searchEngineName = DeviceSearchEngineHelper.resolveDefaultSearchEngineName(context)
@@ -882,8 +983,8 @@ class SmartHomeAiAssistant(
                         )
                         return@withContext AiReplyResult(
                             replyText = researchResult.reportText,
-                            executedActions = listOf("Deep Research • $searchEngineName (${researchResult.sources.size} sources)"),
-                            tokensUsed = letterTokens,
+                            executedActions = listOf("Deep Research • $searchEngineName (${researchResult.sources.size} sources)$multiplierTag"),
+                            tokensUsed = effectiveTokens,
                             deepSearchQuery = userMessage,
                             defaultSearchEngineName = searchEngineName,
                             researchSources = researchResult.sources
@@ -895,8 +996,8 @@ class SmartHomeAiAssistant(
                         val bundle = mediaEngine.runGuidedLearning(userMessage, stateSummary)
                         return@withContext AiReplyResult(
                             replyText = bundle.replyText,
-                            executedActions = listOf("Interactive Guided Learning Lesson (Uranium)"),
-                            tokensUsed = letterTokens,
+                            executedActions = listOf("Interactive Guided Learning Lesson$multiplierTag"),
+                            tokensUsed = effectiveTokens,
                             guidedLesson = bundle.guidedLesson
                         )
                     }
@@ -906,14 +1007,14 @@ class SmartHomeAiAssistant(
                         val bundle = mediaEngine.generateCanvasArtifact(userMessage, stateSummary, attachments)
                         return@withContext AiReplyResult(
                             replyText = bundle.replyText,
-                            executedActions = listOf("Built Uranium Canvas (${bundle.canvasArtifact?.artifactType ?: "CODE"})"),
-                            tokensUsed = letterTokens,
+                            executedActions = listOf("Built Canvas (${bundle.canvasArtifact?.artifactType ?: "CODE"})$multiplierTag"),
+                            tokensUsed = effectiveTokens,
                             canvasArtifact = bundle.canvasArtifact
                         )
                     }
 
                     UraniumCreationMode.AI_SVG -> {
-                        onStreamingText("Designing multi-layer ${svgStylePreset.label} SVG with Gemini 4 Hydrogen…")
+                        onStreamingText("Designing multi-layer ${svgStylePreset.label} SVG…")
                         val bundle = mediaEngine.generateAdvancedAiSvg(
                             prompt = userMessage,
                             stylePreset = svgStylePreset,
@@ -923,8 +1024,8 @@ class SmartHomeAiAssistant(
                         )
                         return@withContext AiReplyResult(
                             replyText = bundle.replyText,
-                            executedActions = listOf("AI SVG Studio • ${svgStylePreset.label} Vector"),
-                            tokensUsed = letterTokens,
+                            executedActions = listOf("AI SVG Studio • ${svgStylePreset.label} Vector$multiplierTag"),
+                            tokensUsed = effectiveTokens,
                             generatedImage = bundle.generatedImage,
                             generatedImageFilePath = bundle.generatedImageFilePath,
                             svgMarkup = bundle.svgMarkup,
@@ -946,7 +1047,7 @@ class SmartHomeAiAssistant(
                         return@withContext AiReplyResult(
                             replyText = bundle.replyText,
                             executedActions = listOf("Veo 3.1 Video Studio • $veoResolution $veoAspectRatio"),
-                            tokensUsed = letterTokens,
+                            tokensUsed = effectiveTokens,
                             videoFilePath = bundle.videoFilePath,
                             videoTitle = bundle.videoTitle,
                             videoSpecs = bundle.videoSpecs,
@@ -962,8 +1063,8 @@ class SmartHomeAiAssistant(
                         )
                         return@withContext AiReplyResult(
                             replyText = bundle.replyText,
-                            executedActions = listOf("Lyria Realtime • Generated 48kHz Stereo Track"),
-                            tokensUsed = letterTokens,
+                            executedActions = listOf("Lyria Realtime • Generated 48kHz Stereo Track$multiplierTag"),
+                            tokensUsed = effectiveTokens,
                             audioFilePath = bundle.audioFilePath,
                             audioTitle = bundle.audioTitle,
                             audioMetadata = bundle.audioMetadata,
@@ -981,8 +1082,8 @@ class SmartHomeAiAssistant(
                         val createdName = bundle.fileArtifacts.firstOrNull()?.fileName ?: "File"
                         return@withContext AiReplyResult(
                             replyText = bundle.replyText,
-                            executedActions = listOf("File Studio • $createdName"),
-                            tokensUsed = letterTokens,
+                            executedActions = listOf("File Studio • $createdName$multiplierTag"),
+                            tokensUsed = effectiveTokens,
                             fileArtifacts = bundle.fileArtifacts
                         )
                     }
@@ -1016,20 +1117,27 @@ class SmartHomeAiAssistant(
             }
         }
 
-        // Direct conversational skill routing in Uranium (checking individual skill switches)
-        if (aiModel == EclipseAiModel.URANIUM && creationMode == null) {
+        // Direct conversational skill routing (non-Veo Uranium skills work on EVERY model; x2 tokens outside Uranium)
+        if (creationMode == null && aiModel != EclipseAiModel.CARBON) {
             val lower = userMessage.lowercase()
-            val wantsVideo = listOf("create video", "generate video", "make a video", "veo ", "mp4", "animate this", "video clip").any { it in lower }
+            val wantsVideo = aiModel == EclipseAiModel.URANIUM &&
+                listOf("create video", "generate video", "make a video", "veo ", "mp4", "animate this", "video clip").any { it in lower }
             val wantsMusic = listOf("create music", "generate music", "compose music", "lyria track", "make a track", "generate a song", "compose a track").any { it in lower }
             val wantsSvg = listOf("create svg", "generate svg", "ai svg", "vector graphic", "logo", "emblem", "illustration", "svg", "icon", "badge").any { it in lower }
             val wantsFileStudio = Regex(
                 """\b(create|generate|make|build|export|convert|edit|modify|update|rewrite|package|bundle)\b.*\.(pdf|zip|gz|tgz|rar|apk|exe|html|htm|json|csv|xml|md|txt|py|kt|java|js|ts|css|sql|yaml|yml|toml|sh|ini|cfg|bin)\b|\b(create|generate|make|build|export|convert)\s+(a\s+|an\s+)?(pdf|zip|archive|rar|apk|exe|html\s+file|csv\s+file|json\s+file|markdown\s+file|file)\b|\b(edit|modify|update|rewrite|convert)\s+(this|the|attached|my)\s+file(s)?\b"""
             ).containsMatchIn(lower)
+            val routeSkillTag = if (aiModel != EclipseAiModel.URANIUM) " • ×2 Skill" else ""
+            val routeTokens = EclipsePlanLimits.effectiveTokenCost(
+                baseTokens = letterTokens,
+                skillMultiplier = if (aiModel != EclipseAiModel.URANIUM) 2 else 1,
+                thinkingLevel = thinkingLevel
+            )
 
             if (wantsFileStudio && !wantsSvg && !wantsVideo && !wantsMusic) {
                 if (AiSkill.FILE_STUDIO.id in effectiveDisabled) {
                     return@withContext AiReplyResult(
-                        replyText = "All Files & File Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to create or edit files.",
+                        replyText = "All Files & File Studio is currently disabled in Skills. Enable it anytime in Settings to create or edit files.",
                         executedActions = emptyList(),
                         tokensUsed = 0
                     )
@@ -1043,8 +1151,8 @@ class SmartHomeAiAssistant(
                 val createdName = bundle.fileArtifacts.firstOrNull()?.fileName ?: "File"
                 return@withContext AiReplyResult(
                     replyText = bundle.replyText,
-                    executedActions = listOf("File Studio • $createdName"),
-                    tokensUsed = letterTokens,
+                    executedActions = listOf("File Studio • $createdName$routeSkillTag"),
+                    tokensUsed = routeTokens,
                     fileArtifacts = bundle.fileArtifacts
                 )
             } else if (wantsVideo) {
@@ -1062,16 +1170,16 @@ class SmartHomeAiAssistant(
                 return@withContext AiReplyResult(
                     replyText = bundle.replyText,
                     executedActions = listOf("Veo 3.1 Video Studio • $res $aspect"),
-                    tokensUsed = letterTokens,
+                    tokensUsed = effectiveTokens,
                     videoFilePath = bundle.videoFilePath,
                     videoTitle = bundle.videoTitle,
                     videoSpecs = bundle.videoSpecs,
                     videoBlueprint = bundle.videoBlueprint
                 )
-            } else if (wantsMusic) {
+            } else if (wantsMusic && aiModel != EclipseAiModel.WAVE_3_7) {
                 if (AiSkill.LYRIA_MUSIC_STUDIO.id in effectiveDisabled) {
                     return@withContext AiReplyResult(
-                        replyText = "Lyria Music Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to compose 48kHz audio tracks.",
+                        replyText = "Lyria Music Studio is currently disabled in Skills. Enable it anytime in Settings to compose 48kHz audio tracks.",
                         executedActions = emptyList(),
                         tokensUsed = 0
                     )
@@ -1080,17 +1188,17 @@ class SmartHomeAiAssistant(
                 val bundle = mediaEngine.generateLyriaRealtimeTrack(userMessage)
                 return@withContext AiReplyResult(
                     replyText = bundle.replyText,
-                    executedActions = listOf("Lyria Realtime • Generated 48kHz Stereo Track"),
-                    tokensUsed = letterTokens,
+                    executedActions = listOf("Lyria Realtime • Generated 48kHz Stereo Track$routeSkillTag"),
+                    tokensUsed = routeTokens,
                     audioFilePath = bundle.audioFilePath,
                     audioTitle = bundle.audioTitle,
                     audioMetadata = bundle.audioMetadata,
                     audioLyricsOrScore = bundle.audioLyricsOrScore
                 )
-            } else if (wantsSvg) {
+            } else if (wantsSvg && aiModel != EclipseAiModel.PORTAL_3_9) {
                 if (AiSkill.AI_SVG_STUDIO.id in effectiveDisabled) {
                     return@withContext AiReplyResult(
-                        replyText = "AI SVG Studio is currently disabled in Uranium Skills. Enable it anytime in Uranium Settings to generate vector graphics.",
+                        replyText = "AI SVG Studio is currently disabled in Skills. Enable it anytime in Settings to generate vector graphics.",
                         executedActions = emptyList(),
                         tokensUsed = 0
                     )
@@ -1103,7 +1211,7 @@ class SmartHomeAiAssistant(
                     "logo" in lower || "emblem" in lower -> com.example.data.model.AiSvgStylePreset.LOGO
                     else -> svgStylePreset
                 }
-                onStreamingText("Designing multi-layer ${style.label} SVG with Gemini 4 Hydrogen…")
+                onStreamingText("Designing multi-layer ${style.label} SVG…")
                 val bundle = mediaEngine.generateAdvancedAiSvg(
                     prompt = userMessage,
                     stylePreset = style,
@@ -1112,8 +1220,8 @@ class SmartHomeAiAssistant(
                 )
                 return@withContext AiReplyResult(
                     replyText = bundle.replyText,
-                    executedActions = listOf("AI SVG Studio • ${style.label} Vector"),
-                    tokensUsed = letterTokens,
+                    executedActions = listOf("AI SVG Studio • ${style.label} Vector$routeSkillTag"),
+                    tokensUsed = routeTokens,
                     generatedImage = bundle.generatedImage,
                     generatedImageFilePath = bundle.generatedImageFilePath,
                     svgMarkup = bundle.svgMarkup,
@@ -1131,12 +1239,46 @@ class SmartHomeAiAssistant(
         }
 
         try {
+            val turnUserMessage = if (workMode == com.example.data.model.AiWorkMode.PLAN) {
+                val answeringQuestions = userMessage.contains("Here are my answers for your plan:", ignoreCase = true) ||
+                    userMessage.contains("present a clear step-by-step plan", ignoreCase = true)
+                if (answeringQuestions) {
+                    """
+                    [PLAN MODE — STEP 2 OF 2: PRESENT PLAN]
+                    The user answered your clarifying questions below. Do NOT execute actions yet.
+                    Output a clear, concise plan inside a single fenced JSON block tagged ```eclipse_plan with this exact schema:
+                    ```eclipse_plan
+                    {"title":"Short plan title","summary":"1-2 sentence overview","steps":[{"title":"Step name","detail":"What will happen"}],"risksOrNotes":["Optional note"]}
+                    ```
+                    You may add 1 short sentence before the block.
+
+                    User answers:
+                    $userMessage
+                    """.trimIndent()
+                } else {
+                    """
+                    [PLAN MODE — STEP 1 OF 2: ASK QUESTIONS FIRST]
+                    Do NOT execute actions or give the full final answer yet.
+                    First ask 2 to 3 short clarifying questions so you can tailor a great plan.
+                    Respond with a single fenced JSON block tagged ```eclipse_questions using this exact schema:
+                    ```eclipse_questions
+                    {"intro":"Brief 1-sentence intro","questions":[{"question":"Short question?","options":["Option A","Option B","Option C"]}]}
+                    ```
+                    Keep each option under 6 words.
+
+                    User request:
+                    $userMessage
+                    """.trimIndent()
+                }
+            } else {
+                userMessage
+            }
             val turnHistory = initialHistorySnapshot.toMutableList()
             var nextMessageContent: Content = buildUserTurnContent(
                 aiModel = aiModel,
                 disabledSkills = effectiveDisabled,
                 stateSummary = stateSummary,
-                userMessage = userMessage,
+                userMessage = turnUserMessage,
                 attachments = attachments,
                 liveCameraBitmap = liveCameraBitmap,
                 liveScreenBitmap = liveScreenBitmap
@@ -1147,9 +1289,20 @@ class SmartHomeAiAssistant(
             var useLiteForRemaining = false
 
             while (rounds < 4) {
+                if (thinkingLevel.rankAtLeastHigh()) {
+                    onStreamingText(
+                        when (thinkingLevel) {
+                            EclipseThinkingLevel.HIGH -> "Thinking deeply (High ×2)…"
+                            EclipseThinkingLevel.MAX -> "Deep reasoning pass (Max ×3)…"
+                            EclipseThinkingLevel.ULTRA -> "Drafting deep analysis (Ultra ×5 — Pass 1/2)…"
+                            else -> ""
+                        }
+                    )
+                }
                 val (roundResult, usedLite) = runWithFailover(
                     aiModel = aiModel,
                     preferLiteOnly = useLiteForRemaining,
+                    userThinkingLevel = thinkingLevel,
                     attachTools = true,
                     disabledSkills = effectiveDisabled
                 ) { model, isFallback ->
@@ -1216,6 +1369,46 @@ class SmartHomeAiAssistant(
                 }
             }
 
+            // Ultra mode: second self-critique & refinement pass for maximum accuracy and depth
+            if (thinkingLevel == EclipseThinkingLevel.ULTRA && finalReply.isNotBlank()) {
+                onStreamingText("Refining & fact-checking answer (Ultra ×5 — Pass 2/2)…")
+                val draftText = finalReply.trim()
+                val critiquePrompt = """
+                    You are performing an ULTRA quality self-critique & refinement pass.
+                    Original user request: $userMessage
+
+                    Initial draft response:
+                    $draftText
+
+                    Carefully check for logic gaps, missing edge cases, inaccuracies, or unclear explanations.
+                    Output ONLY the improved, final, authoritative answer (do not mention "draft" or "pass 2").
+                """.trimIndent()
+                runCatching {
+                    val (refined, _) = runWithFailover(
+                        aiModel = aiModel,
+                        preferLiteOnly = useLiteForRemaining,
+                        userThinkingLevel = EclipseThinkingLevel.ULTRA,
+                        attachTools = false,
+                        disabledSkills = effectiveDisabled
+                    ) { model, _ ->
+                        val sb = StringBuilder()
+                        model.generateContentStream(critiquePrompt).collect { chunk ->
+                            val t = chunk.text.orEmpty()
+                            if (t.isNotEmpty()) {
+                                sb.append(t)
+                                onStreamingText(sb.toString())
+                            }
+                        }
+                        sb.toString()
+                    }
+                    if (refined.isNotBlank()) {
+                        finalReply = refined
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Ultra refinement pass fell back to pass 1 draft: ${err.message}")
+                }
+            }
+
             val text = finalReply.trim().ifBlank {
                 if (executedActions.isNotEmpty()) {
                     "Done: ${executedActions.joinToString("; ")}"
@@ -1236,7 +1429,7 @@ class SmartHomeAiAssistant(
             AiReplyResult(
                 replyText = text,
                 executedActions = executedActions,
-                tokensUsed = letterTokens
+                tokensUsed = effectiveTokens
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "${aiModel.displayName} timed out", e)
@@ -1328,6 +1521,267 @@ class SmartHomeAiAssistant(
         liveScreenBitmap?.let { image(it) }
     }
 
+    @Volatile
+    var securityModeProvider: () -> HouseholdSecurityMode = { HouseholdSecurityMode.DISARMED }
+
+    @Volatile
+    var onSecurityModeChange: ((HouseholdSecurityMode) -> Unit)? = null
+
+    suspend fun scanSuspiciousContentWithAi(rawInput: String): PhishingScanResult = withContext(Dispatchers.IO) {
+        val base = HpsSecurityEngine.analyzePhishingHeuristics(rawInput, System.currentTimeMillis())
+        if (rawInput.isBlank()) return@withContext base
+        val scanSchema = Schema.obj(
+            properties = mapOf(
+                "riskLevel" to Schema.enumeration(
+                    values = listOf("SAFE", "LOW", "MEDIUM", "HIGH", "CRITICAL"),
+                    description = "Overall phishing or scam severity."
+                ),
+                "verdictTitle" to Schema.string("Short 2-5 word security verdict title."),
+                "explanation" to Schema.string("Clear 2-3 sentence explanation citing concrete domain or message indicators."),
+                "safetyTips" to Schema.array(
+                    items = Schema.string(),
+                    description = "2 to 4 actionable safety steps."
+                )
+            )
+        )
+        val prompt = buildString {
+            appendLine("Analyze this content for phishing, malware links, brand impersonation, or social-engineering scams.")
+            appendLine("Local heuristic findings: ${base.heuristicFlags.joinToString("; ").ifBlank { "None" }}")
+            appendLine("Extracted URL: ${base.extractedUrl.ifBlank { "None" }}")
+            appendLine("Raw content:")
+            appendLine(rawInput.trim().take(2500))
+        }
+        try {
+            com.example.core.configureAppCheck(context, null)
+            val cfg = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = scanSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+            val rawJson = try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    val m = Firebase.ai.generativeModel(modelName = "gemini-helium", generationConfig = cfg)
+                    val sb = StringBuilder()
+                    m.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                currentCoroutineContext().ensureActive()
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val fb = Firebase.ai.generativeModel(
+                        modelName = "gemini-3.5-flash-lite",
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = scanSchema
+                            maxOutputTokens = 2048
+                            thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                        }
+                    )
+                    val sb = StringBuilder()
+                    fb.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            } catch (e: Exception) {
+                if (!isFailoverEligible(e)) throw e
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val fb = Firebase.ai.generativeModel(
+                        modelName = "gemini-3.5-flash-lite",
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = scanSchema
+                            maxOutputTokens = 2048
+                            thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                        }
+                    )
+                    val sb = StringBuilder()
+                    fb.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            }
+            val obj = jsonParser.parseToJsonElement(extractJsonObject(rawJson)) as? JsonObject
+            if (obj != null) {
+                val aiRisk = SecurityRiskLevel.fromRaw(obj["riskLevel"]?.jsonPrimitive?.content)
+                val finalRisk = if (aiRisk.rank >= base.riskLevel.rank) aiRisk else base.riskLevel
+                val tips = (obj["safetyTips"] as? JsonArray)
+                    ?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }
+                    ?.take(4)
+                    .orEmpty()
+                return@withContext base.copy(
+                    riskLevel = finalRisk,
+                    verdictTitle = obj["verdictTitle"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank) ?: base.verdictTitle,
+                    explanation = obj["explanation"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank) ?: base.explanation,
+                    safetyTips = if (tips.isNotEmpty()) tips else base.safetyTips,
+                    usedAi = true
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "H.P.S AI phishing scan fell back to local heuristics: ${e.message}")
+        }
+        base
+    }
+
+    suspend fun inspectFileForMalwareWithAi(
+        base: FileMalwareScanReport
+    ): FileMalwareScanReport = withContext(Dispatchers.IO) {
+        val malwareSchema = Schema.obj(
+            properties = mapOf(
+                "verdict" to Schema.enumeration(
+                    values = listOf("SAFE", "CAUTION", "SUSPICIOUS", "MALICIOUS", "CRITICAL"),
+                    description = "Play Protect-style malware verdict for this file."
+                ),
+                "aiAnalysis" to Schema.string("Clear 2-3 sentence Android Security assessment of the file findings."),
+                "recommendations" to Schema.array(
+                    items = Schema.string(),
+                    description = "2 to 4 actionable safety steps."
+                )
+            )
+        )
+        val prompt = buildString {
+            appendLine("You are Eclipse AI 4.5 H.P.S, acting like Google Play Protect and Android Security.")
+            appendLine("Assess whether this picked file is safe or malicious using ONLY the forensic scan data below.")
+            appendLine("File: ${base.fileName} (${base.displaySize}, mime=${base.mimeType}, ext=${base.fileExtension})")
+            appendLine("SHA-256: ${base.sha256}")
+            appendLine("Shannon entropy: ${String.format(java.util.Locale.US, "%.2f", base.entropy)} / 8.0")
+            appendLine("Archive entries scanned: ${base.archiveEntriesInspected}")
+            appendLine("Local risk score: ${base.riskScore}/100 (${base.verdict.label})")
+            appendLine("Flags: ${base.flags.joinToString(" | ") { "${it.severity.label}: ${it.title} — ${it.detail}" }.ifBlank { "None" }}")
+            appendLine("Dangerous Android permissions: ${base.dangerousPermissions.joinToString(", ").ifBlank { "None" }}")
+            appendLine("Suspicious embedded URLs: ${base.suspiciousUrls.joinToString(", ").ifBlank { "None" }}")
+        }
+        try {
+            com.example.core.configureAppCheck(context, null)
+            val cfg = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = malwareSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+            val rawJson = try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    val m = Firebase.ai.generativeModel(modelName = "gemini-helium", generationConfig = cfg)
+                    val sb = StringBuilder()
+                    m.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                currentCoroutineContext().ensureActive()
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val fb = Firebase.ai.generativeModel(
+                        modelName = "gemini-3.5-flash-lite",
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = malwareSchema
+                            maxOutputTokens = 2048
+                            thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                        }
+                    )
+                    val sb = StringBuilder()
+                    fb.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            } catch (e: Exception) {
+                if (!isFailoverEligible(e)) throw e
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    val fb = Firebase.ai.generativeModel(
+                        modelName = "gemini-3.5-flash-lite",
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = malwareSchema
+                            maxOutputTokens = 2048
+                            thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                        }
+                    )
+                    val sb = StringBuilder()
+                    fb.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                    sb.toString()
+                }
+            }
+            val obj = jsonParser.parseToJsonElement(extractJsonObject(rawJson)) as? JsonObject
+            if (obj != null) {
+                val aiVerdictRaw = obj["verdict"]?.jsonPrimitive?.content.orEmpty().uppercase()
+                val aiRisk = when (aiVerdictRaw) {
+                    "CRITICAL" -> SecurityRiskLevel.CRITICAL
+                    "MALICIOUS" -> SecurityRiskLevel.HIGH
+                    "SUSPICIOUS" -> SecurityRiskLevel.MEDIUM
+                    "CAUTION" -> SecurityRiskLevel.LOW
+                    "SAFE" -> SecurityRiskLevel.SAFE
+                    else -> base.riskLevel
+                }
+                val finalRisk = if (aiRisk.rank >= base.riskLevel.rank) aiRisk else base.riskLevel
+                val finalVerdict = when (finalRisk) {
+                    SecurityRiskLevel.CRITICAL -> FileMalwareVerdict.CRITICAL
+                    SecurityRiskLevel.HIGH -> FileMalwareVerdict.MALICIOUS
+                    SecurityRiskLevel.MEDIUM -> FileMalwareVerdict.SUSPICIOUS
+                    SecurityRiskLevel.LOW -> FileMalwareVerdict.CAUTION
+                    SecurityRiskLevel.SAFE -> FileMalwareVerdict.SAFE
+                }
+                val recs = (obj["recommendations"] as? JsonArray)
+                    ?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }
+                    ?.take(4)
+                    .orEmpty()
+                return@withContext base.copy(
+                    riskLevel = finalRisk,
+                    verdict = finalVerdict,
+                    aiAnalysis = obj["aiAnalysis"]?.jsonPrimitive?.content.orEmpty().trim(),
+                    recommendations = if (recs.isNotEmpty()) recs else base.recommendations,
+                    usedAi = true
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "H.P.S file malware AI review fell back to local forensics: ${e.message}")
+        }
+        base
+    }
+
+    suspend fun runHomeSecurityAuditWithAi(
+        devices: List<SmartDevice>,
+        sensors: List<HomeSensor>,
+        securityMode: HouseholdSecurityMode
+    ): SecurityAuditReport = withContext(Dispatchers.IO) {
+        val base = HpsSecurityEngine.evaluateHomeSecurityAudit(
+            devices = devices,
+            sensors = sensors,
+            securityMode = securityMode,
+            nowMs = System.currentTimeMillis()
+        )
+        val prompt = buildString {
+            appendLine("You are Eclipse AI 4.5 H.P.S. Give a concise 3-bullet prioritized hardening plan based ONLY on these real home security facts.")
+            appendLine("Mode: ${base.securityModeLabel} | Score: ${base.score}/100 | Locks: ${base.lockCount} (${base.unlockedCount} unlocked) | Cameras: ${base.cameraCount} | Offline: ${base.offlineSecurityCount}")
+            if (base.findings.isEmpty()) {
+                appendLine("Findings: None.")
+            } else {
+                base.findings.forEach { appendLine("- [${it.severity.label}] ${it.title}: ${it.detail}") }
+            }
+        }
+        try {
+            com.example.core.configureAppCheck(context, null)
+            val (aiText, _) = runWithFailover(
+                aiModel = EclipseAiModel.HPS_4_5,
+                preferLiteOnly = false,
+                attachTools = false
+            ) { model, _ ->
+                val sb = StringBuilder()
+                model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+                sb.toString().trim()
+            }
+            if (aiText.isNotBlank()) {
+                return@withContext base.copy(aiGuidance = aiText, usedAi = true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "H.P.S AI audit fell back to local baseline: ${e.message}")
+        }
+        base
+    }
+
     private suspend fun executeToolCall(
         aiModel: EclipseAiModel,
         disabledSkills: Set<String>,
@@ -1341,6 +1795,57 @@ class SmartHomeAiAssistant(
         executedActions: MutableList<String>
     ): JsonObject {
         when (name) {
+            "audit_home_security" -> {
+                val report = HpsSecurityEngine.evaluateHomeSecurityAudit(
+                    devices = devices,
+                    sensors = sensors,
+                    securityMode = securityModeProvider(),
+                    nowMs = System.currentTimeMillis()
+                )
+                executedActions += "Security audit (${report.score}/100 • ${report.overallRisk.label})"
+                return JsonObject(
+                    mapOf(
+                        "ok" to JsonPrimitive(true),
+                        "score" to JsonPrimitive(report.score),
+                        "overallRisk" to JsonPrimitive(report.overallRisk.label),
+                        "securityMode" to JsonPrimitive(report.securityModeLabel),
+                        "summary" to JsonPrimitive(report.summary),
+                        "findings" to JsonArray(report.findings.map {
+                            JsonPrimitive("[${it.severity.label}] ${it.title}: ${it.detail}")
+                        })
+                    )
+                )
+            }
+
+            "scan_suspicious_content" -> {
+                val raw = args["content"]?.jsonPrimitive?.content.orEmpty()
+                val res = HpsSecurityEngine.analyzePhishingHeuristics(raw, System.currentTimeMillis())
+                executedActions += "Scanned content (${res.riskLevel.label})"
+                return JsonObject(
+                    mapOf(
+                        "ok" to JsonPrimitive(true),
+                        "riskLevel" to JsonPrimitive(res.riskLevel.label),
+                        "verdict" to JsonPrimitive(res.verdictTitle),
+                        "extractedUrl" to JsonPrimitive(res.extractedUrl),
+                        "flags" to JsonArray(res.heuristicFlags.map { JsonPrimitive(it) })
+                    )
+                )
+            }
+
+            "set_security_mode" -> {
+                val modeRaw = args["mode"]?.jsonPrimitive?.content.orEmpty()
+                val mode = HouseholdSecurityMode.fromRaw(modeRaw)
+                val callback = onSecurityModeChange
+                    ?: return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Security mode control is unavailable right now.")))
+                callback(mode)
+                val label = when (mode) {
+                    HouseholdSecurityMode.ARMED_AWAY -> "Armed Away"
+                    HouseholdSecurityMode.ARMED_STAY -> "Armed Stay"
+                    HouseholdSecurityMode.DISARMED -> "Disarmed"
+                }
+                executedActions += "Security mode → $label"
+                return JsonObject(mapOf("ok" to JsonPrimitive(true), "securityMode" to JsonPrimitive(label)))
+            }
             "inspect_phone_screen" -> {
                 if (AiSkill.VOICE_ACCESS_PHONE.id in disabledSkills) {
                     return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Voice Access skill is disabled in Settings.")))
@@ -1432,9 +1937,6 @@ class SmartHomeAiAssistant(
             "add_custom_device_function" -> {
                 if (AiSkill.CUSTOM_DEVICE_FUNCTIONS.id in disabledSkills) {
                     return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Custom Device Functions skill is disabled in Settings.")))
-                }
-                if (aiModel != EclipseAiModel.URANIUM) {
-                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Custom device functions require Eclipse AI 5 Uranium (Premium).")))
                 }
                 val query = args["deviceName"]?.jsonPrimitive?.content.orEmpty().trim()
                 val fnName = args["functionName"]?.jsonPrimitive?.content.orEmpty().trim().take(36)

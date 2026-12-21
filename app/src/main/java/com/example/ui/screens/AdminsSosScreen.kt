@@ -194,12 +194,12 @@ fun AdminsSosScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = if (isPremium) "EclipseHome Studio (Premium Active)" else "Plans, Themes & Trusted Apps",
+                                text = if (isPremium) "EclipseHome Studio (Premium Active)" else "Plans, Themes & Studio",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = InkPrimary
                             )
                             Text(
-                                text = "Coins, Light/Dark & Custom Themes, App Logo, SmartThings/Google Home/SmartLife & History",
+                                text = "Coins, Light/Dark & Custom Themes, App Logo & AI History",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InkSecondary
                             )

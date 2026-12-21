@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.SamsungTvKey
 import com.example.data.model.HouseholdLocationMode
 import com.example.data.model.HouseholdSecurityMode
 import com.example.data.model.MemberPresenceTrigger
@@ -81,7 +82,15 @@ fun formatAiConditionLabel(cond: RoutineCondition): String = when (cond) {
 }
 
 fun formatAiActionLabel(act: RoutineAction): String = when (act) {
-    is RoutineAction.ControlDevice -> "${act.deviceName}: ${if (act.powerOn) "ON" else "OFF"}${if (act.powerOn && act.numericValue != null) " • ${act.numericValue}" else ""}${if (act.modeOrPreset.isNotBlank()) " • ${act.modeOrPreset}" else ""}"
+    is RoutineAction.ControlDevice -> {
+        val actionDesc = when {
+            act.tvAppName.isNotBlank() || act.tvAppId.isNotBlank() -> "Launch ${act.tvAppName.ifBlank { act.tvAppId }}"
+            act.tvKey.isNotBlank() -> SamsungTvKey.fromRawOrLabel(act.tvKey)?.label ?: act.tvKey
+            else -> "${if (act.powerOn) "ON" else "OFF"}${if (act.powerOn && act.numericValue != null) " • ${act.numericValue}" else ""}"
+        }
+        val presetSuffix = if (act.modeOrPreset.isNotBlank()) " • ${act.modeOrPreset}" else ""
+        "${act.deviceName}: $actionDesc$presetSuffix"
+    }
     is RoutineAction.Delay -> "Wait ${act.formattedDuration()}"
     is RoutineAction.NotifyMembers -> "Notify: \"${act.message}\""
     is RoutineAction.SpeakOnSpeaker -> "Speak: \"${act.message}\""

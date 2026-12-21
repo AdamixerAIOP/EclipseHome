@@ -203,6 +203,9 @@ class EclipseAccountViewModel(
     val cloudSyncState: StateFlow<CloudSyncUiState> = _cloudSyncState.asStateFlow()
 
     private var lastSyncedStreakDays = -1
+    private var lastSyncedCoins = -1
+    private var lastSyncedYearlyClaimed = false
+    private var lastMinuteCoinSyncElapsedMs = 0L
 
     init {
         val loaded = walletStore.loadForUser(
@@ -211,6 +214,8 @@ class EclipseAccountViewModel(
             emailVerified = activeEmailVerified
         )
         lastSyncedStreakDays = loaded.streakDays
+        lastSyncedCoins = loaded.coins
+        lastSyncedYearlyClaimed = loaded.yearlyStreakRewardClaimed
 
         // Heal any stale duplicate launcher alias from older builds and keep UI synced with OS state
         val activeAliasPreset = LauncherIconManager.reconcileSingleActiveAlias(
@@ -281,36 +286,7 @@ class EclipseAccountViewModel(
                 }
         }
 
-        viewModelScope.launch {
-            linkedEcosystems.collect { list ->
-                if (list.any { it.linked }) {
-                    reconcileInstalledEcosystems(list)
-                }
-            }
-        }
-
         startIncomingGiftListenerIfReady()
-    }
-
-    fun reconcileInstalledEcosystems(list: List<LinkedEcosystemDoc> = linkedEcosystems.value) {
-        if (!walletState.value.isPremium || currentUserId == SmartHomeRepository.GUEST_USER_ID) return
-        val linkedDocs = list.filter { it.linked }
-        if (linkedDocs.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            linkedDocs.forEach { doc ->
-                val eco = TrustedEcosystem.fromRaw(doc.provider) ?: return@forEach
-                if (!TrustedAppChecker.isInstalled(appContext, eco)) {
-                    cloudRepository.setTrustedEcosystemLink(
-                        userId = currentUserId,
-                        isPremium = true,
-                        providerInput = eco.providerId,
-                        linked = false,
-                        accountLabel = doc.accountLabel.ifBlank { eco.displayName },
-                        syncedDeviceCount = 0
-                    )
-                }
-            }
-        }
     }
 
     fun updateSignedInIdentity(email: String, emailVerified: Boolean) {
@@ -413,32 +389,66 @@ class EclipseAccountViewModel(
         TrustedAppChecker.invalidateCache()
         val updated = walletStore.onForegroundSessionStart()
         syncStreakAwardIfChanged(updated)
-        reconcileInstalledEcosystems()
     }
 
     fun onForegroundTick() {
         val updated = walletStore.onForegroundTick()
         syncStreakAwardIfChanged(updated)
+        syncHourlyCoinsIfDue(updated, force = false)
+    }
+
+    fun onAppBackground() {
+        val flushed = walletStore.flushActiveProgress()
+        syncHourlyCoinsIfDue(flushed, force = true)
+    }
+
+    private fun syncHourlyCoinsIfDue(updated: WalletUiState, force: Boolean) {
+        if (currentUserId == SmartHomeRepository.GUEST_USER_ID) return
+        if (updated.coins <= lastSyncedCoins) {
+            lastSyncedCoins = updated.coins
+            return
+        }
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        val deltaCoins = updated.coins - lastSyncedCoins
+        val shouldSync = force || deltaCoins >= 1
+        if (!shouldSync) return
+        lastSyncedCoins = updated.coins
+        lastMinuteCoinSyncElapsedMs = nowElapsed
+        viewModelScope.launch {
+            cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = false)
+        }
     }
 
     private fun syncStreakAwardIfChanged(updated: WalletUiState) {
-        if (updated.streakDays > lastSyncedStreakDays && updated.todayStreakCompleted) {
+        val streakIncreased = updated.streakDays > lastSyncedStreakDays && updated.todayStreakCompleted
+        val yearlyJustClaimed = updated.yearlyStreakRewardClaimed && !lastSyncedYearlyClaimed
+        if (streakIncreased || yearlyJustClaimed) {
             val prevStreak = lastSyncedStreakDays
             lastSyncedStreakDays = updated.streakDays
+            lastSyncedCoins = updated.coins
+            lastSyncedYearlyClaimed = updated.yearlyStreakRewardClaimed
+            lastMinuteCoinSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
             viewModelScope.launch {
                 cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = false)
-                val weeklyMsg = if (updated.streakDays > 0 && updated.streakDays % 7 == 0) {
+                val weeklyMsg = if (streakIncreased && updated.streakDays > 0 && updated.streakDays % 7 == 0) {
                     " (+${EclipsePlanLimits.WEEKLY_STREAK_BONUS_COINS} weekly bonus!)"
                 } else ""
-                if (prevStreak >= 0) {
-                    _feedbackMessage.value = "Daily streak ${updated.streakDays}d! Earned coins$weeklyMsg"
+                val yearlyMsg = if (yearlyJustClaimed) {
+                    " 1-Year Streak! Unlocked 1 free month of Premium + ${EclipsePlanLimits.YEARLY_STREAK_BONUS_COINS} coins!"
+                } else ""
+                if (prevStreak >= 0 || yearlyJustClaimed) {
+                    _feedbackMessage.value = when {
+                        yearlyJustClaimed -> yearlyMsg.trim()
+                        weeklyMsg.isNotBlank() -> "Day ${updated.streakDays} streak!$weeklyMsg"
+                        else -> "Day ${updated.streakDays} streak completed!"
+                    }
                 }
                 cloudRepository.recordActivity(
                     userId = currentUserId,
                     isPremium = updated.hasPremiumLiteOrFull,
                     category = "STREAK",
-                    title = "Day ${updated.streakDays} Streak Completed",
-                    details = "Earned daily streak coins$weeklyMsg",
+                    title = if (yearlyJustClaimed) "1-Year Streak Reward Unlocked" else "Day ${updated.streakDays} Streak Completed",
+                    details = (weeklyMsg + yearlyMsg).trim().ifBlank { "Streak kept alive! Earn 1 coin per hour in the app." },
                     maxSavedHistory = updated.maxSavedHistory
                 )
             }
@@ -457,7 +467,7 @@ class EclipseAccountViewModel(
             res.fold(
                 onSuccess = {
                     cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
-                    _feedbackMessage.value = "EclipseHome Premium-Lite unlocked! Enjoy AI 3.5 Light (1M), 25k/hr pool, 25-item caps & 3D Map."
+                    _feedbackMessage.value = "EclipseHome Premium-Lite unlocked! Enjoy AI 3.5–3.9, 3× per-model limits (8h reset), 25-item caps & 3D Map."
                 },
                 onFailure = { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "Need ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST} coins or a ${EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS}-day streak."
@@ -624,7 +634,7 @@ class EclipseAccountViewModel(
         val clean = prompt.trim().ifBlank { "Sleek minimalist glowing cosmic cobalt eclipse emblem with EH monogram" }
         viewModelScope.launch {
             _isGeneratingAiSvg.value = true
-            _aiSvgProgressText.value = "Designing vector geometry with Gemini 4 Hydrogen…"
+            _aiSvgProgressText.value = "Designing vector geometry…"
             _logoErrorMessage.value = null
             try {
                 val bundle = mediaEngine.generateAiSvgLogo(
@@ -700,38 +710,6 @@ class EclipseAccountViewModel(
 
     fun saveSelectedAiModel(model: EclipseAiModel) {
         updatePreferences(_preferences.value.copy(selectedAiModel = model.id))
-    }
-
-    fun toggleTrustedEcosystem(
-        ecosystem: TrustedEcosystem,
-        link: Boolean,
-        accountLabel: String,
-        currentDeviceCount: Int
-    ) {
-        if (!walletState.value.isPremium) {
-            _feedbackMessage.value = "Trusted ecosystem bridges require EclipseHome Premium."
-            return
-        }
-        if (link && !TrustedAppChecker.isInstalled(appContext, ecosystem)) {
-            _feedbackMessage.value = "${ecosystem.displayName} is not installed on this device. Install it from Google Play to link."
-            return
-        }
-        viewModelScope.launch {
-            val res = cloudRepository.setTrustedEcosystemLink(
-                userId = currentUserId,
-                isPremium = true,
-                providerInput = ecosystem.providerId,
-                linked = link,
-                accountLabel = accountLabel.ifBlank { activeUserEmail.ifBlank { ecosystem.displayName } },
-                syncedDeviceCount = if (link) currentDeviceCount.coerceAtLeast(1) else 0
-            )
-            _feedbackMessage.value = res.fold(
-                onSuccess = {
-                    if (link) "${ecosystem.displayName} linked securely!" else "${ecosystem.displayName} disconnected."
-                },
-                onFailure = { it.localizedMessage ?: "Could not update ecosystem bridge." }
-            )
-        }
     }
 
     fun saveAiThreadIfPremium(
@@ -912,7 +890,8 @@ class EclipseAccountViewModel(
         val discountPercent = EclipsePlanLimits.giftingDiscountPercent(
             senderEmail = normSender,
             senderTier = currentWallet.tier,
-            hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass
+            hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass,
+            giftType = giftType
         )
         val effectiveDuration = quote?.durationEnum ?: duration
         val cost = if (discountPercent >= 100) {

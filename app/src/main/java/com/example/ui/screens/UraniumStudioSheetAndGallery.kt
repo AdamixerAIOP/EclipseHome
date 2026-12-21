@@ -172,6 +172,9 @@ private fun skillIcon(skill: AiSkill): ImageVector = when (skill) {
 @Composable
 fun UraniumComposerBottomSheet(
     isUraniumSelected: Boolean,
+    showCrossModelSkills: Boolean = true,
+    workMode: com.example.data.model.AiWorkMode = com.example.data.model.AiWorkMode.DEFAULT,
+    onSelectWorkMode: (com.example.data.model.AiWorkMode) -> Unit = {},
     creationMode: UraniumCreationMode?,
     disabledSkills: Set<String>,
     defaultSearchEngineName: String,
@@ -247,21 +250,67 @@ fun UraniumComposerBottomSheet(
                 )
             }
 
-            if (isUraniumSelected) {
+            // Work Mode selector (Default vs Plan) available on EVERY AI model
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                com.example.data.model.AiWorkMode.entries.forEach { mode ->
+                    val selected = mode == workMode
+                    Surface(
+                        onClick = {
+                            onSelectWorkMode(mode)
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) palette.geminiBlueAction.copy(alpha = 0.22f) else palette.cardColor,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (selected) palette.geminiBlueAction else palette.hairline
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sheet_work_mode_${mode.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) palette.glow else palette.inkPrimary
+                            )
+                            Text(
+                                text = mode.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkSecondary,
+                                maxLines = 2
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isUraniumSelected || showCrossModelSkills) {
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Uranium Modes List WITHOUT checkmarks
-                val modes = listOf(
-                    UraniumCreationMode.FILE_STUDIO,
-                    UraniumCreationMode.AUTO_CHAT,
-                    UraniumCreationMode.DEEP_RESEARCH,
-                    UraniumCreationMode.GUIDED_LEARNING,
-                    UraniumCreationMode.AI_SVG,
-                    UraniumCreationMode.VEO_VIDEO,
-                    UraniumCreationMode.LYRIA_MUSIC
-                )
+                // Uranium Modes (all except Veo 3.1 are unlocked on every model; x2 tokens outside Uranium)
+                val modes = buildList {
+                    add(UraniumCreationMode.FILE_STUDIO)
+                    add(UraniumCreationMode.AUTO_CHAT)
+                    add(UraniumCreationMode.DEEP_RESEARCH)
+                    add(UraniumCreationMode.GUIDED_LEARNING)
+                    add(UraniumCreationMode.AI_SVG)
+                    if (isUraniumSelected) add(UraniumCreationMode.VEO_VIDEO)
+                    add(UraniumCreationMode.LYRIA_MUSIC)
+                }
                 modes.forEach { mode ->
                     val isActive = creationMode == mode
+                    val isCrossModelCost = !isUraniumSelected
                     Surface(
                         onClick = {
                             onSelectCreationMode(mode)
@@ -287,12 +336,31 @@ fun UraniumComposerBottomSheet(
                             )
                             Spacer(modifier = Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = uraniumModeSheetTitle(mode),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = palette.inkPrimary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = uraniumModeSheetTitle(mode),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = palette.inkPrimary
+                                    )
+                                    if (isCrossModelCost) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = palette.geminiBlueAction.copy(alpha = 0.18f)
+                                        ) {
+                                            Text(
+                                                text = "×2 tokens",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = palette.glow,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = uraniumModeSubtitle(mode, defaultSearchEngineName),
                                     style = MaterialTheme.typography.bodySmall,
@@ -326,56 +394,72 @@ fun UraniumComposerBottomSheet(
                 )
 
                 Text(
-                    text = "Uranium Skills",
+                    text = if (isUraniumSelected) "Uranium Skills" else "Skills (Non-Uranium studio skills use ×2 tokens)",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.glow,
                     modifier = Modifier.padding(horizontal = 10.dp)
                 )
 
-                // Uranium Skills Rows WITHOUT checkmarks — uses Switch matching bottom of Photo 1
-                AiSkill.entries.forEach { skill ->
-                    val enabled = skill.id !in disabledSkills
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleSkill(skill, !enabled) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                            .testTag("uranium_skill_row_${skill.id}"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = skillIcon(skill),
-                            contentDescription = null,
-                            tint = if (enabled) palette.inkPrimary else palette.inkSecondary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(
+                // Skill rows (Veo 3.1 stays Uranium-only)
+                AiSkill.entries
+                    .filter { skill -> isUraniumSelected || skill != AiSkill.VEO_VIDEO_STUDIO }
+                    .forEach { skill ->
+                        val enabled = skill.id !in disabledSkills
+                        val showsMultiplier = !isUraniumSelected && skill.isUraniumSkill
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 10.dp)
+                                .fillMaxWidth()
+                                .clickable { onToggleSkill(skill, !enabled) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("uranium_skill_row_${skill.id}"),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = skill.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = palette.inkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                imageVector = skillIcon(skill),
+                                contentDescription = null,
+                                tint = if (enabled) palette.inkPrimary else palette.inkSecondary,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Text(
-                                text = skill.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.inkSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = skill.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (showsMultiplier) {
+                                        Text(
+                                            text = "×2",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.glow
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = skill.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { onToggleSkill(skill, it) }
                             )
                         }
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = { onToggleSkill(skill, it) }
-                        )
                     }
-                }
             }
         }
     }

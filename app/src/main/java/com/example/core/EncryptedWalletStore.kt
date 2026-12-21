@@ -139,8 +139,14 @@ class EncryptedWalletStore(context: Context) {
         var payload = rollDayIfNeededLocked(before)
         payload = applyTokenRefillIfDueLocked(payload)
         if (deltaSec > 0L) {
+            val totalSecondsForCoin = payload.activeSecondsTowardCoin + deltaSec
+            val earnedHours = (totalSecondsForCoin / EclipsePlanLimits.SECONDS_PER_COIN).toInt()
+            val remainderSeconds = totalSecondsForCoin % EclipsePlanLimits.SECONDS_PER_COIN
+            val hourlyCoins = earnedHours * EclipsePlanLimits.COINS_PER_ACTIVE_HOUR
             payload = payload.copy(
-                todayActiveSeconds = (payload.todayActiveSeconds + deltaSec).coerceAtMost(86_400L)
+                todayActiveSeconds = (payload.todayActiveSeconds + deltaSec).coerceAtMost(86_400L),
+                activeSecondsTowardCoin = remainderSeconds,
+                coins = (payload.coins + hourlyCoins).coerceAtMost(1_000_000)
             )
         }
         payload = evaluateDailyStreakLocked(payload)
@@ -151,11 +157,19 @@ class EncryptedWalletStore(context: Context) {
         val milestoneChanged = payload.todayStreakRewarded != before.todayStreakRewarded ||
             payload.streakDays != before.streakDays ||
             payload.coins != before.coins ||
+            payload.yearlyStreakRewardClaimed != before.yearlyStreakRewardClaimed ||
             payload.todayEpochDay != before.todayEpochDay ||
             payload.freeTokensRemaining != before.freeTokensRemaining
         if (!milestoneChanged) {
             return _walletState.value
         }
+        persistEncryptedLocked(payload)
+        emitStateLocked(payload, true)
+    }
+
+    fun flushActiveProgress(): WalletUiState = synchronized(lock) {
+        if (activeUserId.isBlank()) return _walletState.value
+        val payload = cachedPayload
         persistEncryptedLocked(payload)
         emitStateLocked(payload, true)
     }
@@ -184,6 +198,27 @@ class EncryptedWalletStore(context: Context) {
         EclipseTier.PREMIUM_FULL -> EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
     }
 
+    private fun resetCooldownMsFor(payload: EncryptedWalletPayload): Long =
+        EclipsePlanLimits.tokenResetCooldownMs(payload.tier)
+
+    private fun formatResetWindow(cooldownMs: Long): String {
+        val hours = (cooldownMs / 3_600_000L).toInt().coerceAtLeast(1)
+        return "${hours}h"
+    }
+
+    private fun formatRemainingDuration(ms: Long): String {
+        val diff = ms.coerceAtLeast(0L)
+        if (diff == 0L) return "now"
+        val totalMin = ((diff + 59_999L) / 60_000L).toInt()
+        val h = totalMin / 60
+        val m = totalMin % 60
+        return when {
+            h > 0 && m > 0 -> "${h}h ${m}m"
+            h > 0 -> "${h}h"
+            else -> "${m.coerceAtLeast(1)}m"
+        }
+    }
+
     fun canUseSharedFreePool(requiredTokens: Int = 1): Boolean = synchronized(lock) {
         val refreshed = applyEntitlementAndHourlyResetLocked(cachedPayload)
         if (refreshed != cachedPayload) {
@@ -192,7 +227,16 @@ class EncryptedWalletStore(context: Context) {
             emitStateLocked(refreshed, true)
         }
         if (refreshed.isFullPremium) return true
-        refreshed.freeTokensRemaining >= requiredTokens.coerceAtLeast(1)
+        val need = requiredTokens.coerceAtLeast(1).toLong()
+        EclipseAiModel.entries.any { model ->
+            val cap = EclipsePlanLimits.modelCapFor(model, refreshed.tier)
+            when {
+                model == EclipseAiModel.CARBON -> true
+                cap == null -> true
+                cap <= 0L -> false
+                else -> (cap - usedForModelLocked(refreshed, model)) >= need
+            }
+        }
     }
 
     fun tryReserveTokensForModel(model: EclipseAiModel, tokenCost: Int): Result<WalletUiState> = synchronized(lock) {
@@ -221,52 +265,61 @@ class EncryptedWalletStore(context: Context) {
             )
         }
 
-        val cost = tokenCost.coerceAtLeast(1)
+        val cost = tokenCost.coerceAtLeast(1).toLong()
+        val cap = EclipsePlanLimits.modelCapFor(model, payload.tier)
+            ?: return Result.success(emitStateLocked(payload, true))
+        val capFmt = EclipsePlanLimits.formatCompactTokenCount(cap)
         val modelRem = remainingModelCurrencyLocked(payload, model)
-        val poolCap = sharedPoolCapFor(payload)
+        val now = safeNowMsLocked(payload)
+        val cooldownMs = resetCooldownMsFor(payload)
 
-        if (model.isCreativeLiteModel) {
-            if (modelRem < cost.toLong()) {
-                return Result.failure(
-                    IllegalStateException(
-                        "${model.displayName} stopped: Premium-Lite limit of 1,000,000 tokens reached. Upgrade to Full Premium for unlimited access."
-                    )
-                )
+        if (modelRem <= 0L || modelRem < cost) {
+            val existingReachedAt = payload.modelLimitReachedAtMs[model.id] ?: 0L
+            val nextTimers = if (modelRem <= 0L && existingReachedAt <= 0L) {
+                payload.modelLimitReachedAtMs + (model.id to now)
+            } else {
+                payload.modelLimitReachedAtMs
             }
-            payload = withAddedModelUsageLocked(payload, model, cost.toLong())
-            cachedPayload = payload
-            persistEncryptedLocked(payload)
-            return Result.success(emitStateLocked(payload, true))
-        }
-
-        if (!model.usesSharedFreePool) {
-            return Result.success(emitStateLocked(payload, true))
-        }
-
-        if (modelRem <= 0L || payload.freeTokensRemaining < cost) {
+            if (nextTimers != payload.modelLimitReachedAtMs) {
+                payload = payload.copy(modelLimitReachedAtMs = nextTimers)
+                cachedPayload = payload
+                persistEncryptedLocked(payload)
+            } else if (payload != cachedPayload) {
+                cachedPayload = payload
+                persistEncryptedLocked(payload)
+            }
             emitStateLocked(payload, true)
-            cachedPayload = payload
-            persistEncryptedLocked(payload)
+
+            val reachedAt = payload.modelLimitReachedAtMs[model.id] ?: 0L
+            val resetText = if (modelRem <= 0L && reachedAt > 0L) {
+                val leftMs = (reachedAt + cooldownMs) - now
+                "Resets to $capFmt tokens in ${formatRemainingDuration(leftMs)}."
+            } else {
+                val remFmt = EclipsePlanLimits.formatCompactTokenCount(modelRem)
+                "Need ${EclipsePlanLimits.formatFullTokenCount(cost)} tokens, only $remFmt left on ${model.shortTitle}. Once at 0, ${model.shortTitle} resets to $capFmt after ${formatResetWindow(cooldownMs)}."
+            }
             return Result.failure(
                 IllegalStateException(
-                    "${model.displayName} stopped: token limit reached (1 token = 1 letter). Pool resets hourly to $poolCap tokens, or upgrade to Premium for unlimited access."
+                    "${model.displayName} stopped: limit of $capFmt tokens reached (1 token = 1 letter). $resetText Upgrade to Premium for unlimited access."
                 )
             )
         }
 
-        val refillAnchor = if (payload.lastTokenRefillEpochMs <= 0L) {
-            safeNowMsLocked(payload)
+        val nextUsed = (usedForModelLocked(payload, model) + cost).coerceIn(0L, cap)
+        val nextRem = (cap - nextUsed).coerceAtLeast(0L)
+        val nextTimers = if (nextRem <= 0L) {
+            val existing = payload.modelLimitReachedAtMs[model.id] ?: 0L
+            payload.modelLimitReachedAtMs + (model.id to (if (existing > 0L) existing else now))
         } else {
-            payload.lastTokenRefillEpochMs
+            payload.modelLimitReachedAtMs - model.id
         }
-        val nextPool = (payload.freeTokensRemaining - cost).coerceAtLeast(0)
-        payload = withAddedModelUsageLocked(
+        payload = withSetModelUsageLocked(
             payload = payload.copy(
-                freeTokensRemaining = nextPool,
-                lastTokenRefillEpochMs = refillAnchor
+                modelLimitReachedAtMs = nextTimers,
+                lastTokenRefillEpochMs = payload.lastTokenRefillEpochMs.takeIf { it > 0L } ?: now
             ),
             model = model,
-            delta = cost.toLong()
+            used = nextUsed
         )
         cachedPayload = payload
         persistEncryptedLocked(payload)
@@ -277,21 +330,19 @@ class EncryptedWalletStore(context: Context) {
         if (tokenCost <= 0 || cachedPayload.isFullPremium || model == EclipseAiModel.CARBON) {
             return _walletState.value
         }
-        if (model.isCreativeLiteModel) {
-            val updated = withAddedModelUsageLocked(cachedPayload, model, -tokenCost.toLong())
-            cachedPayload = updated
-            persistEncryptedLocked(updated)
-            return emitStateLocked(updated, true)
+        val cap = EclipsePlanLimits.modelCapFor(model, cachedPayload.tier) ?: return _walletState.value
+        if (cap <= 0L) return _walletState.value
+        val nextUsed = (usedForModelLocked(cachedPayload, model) - tokenCost.toLong()).coerceIn(0L, cap)
+        val nextRem = (cap - nextUsed).coerceAtLeast(0L)
+        val nextTimers = if (nextRem > 0L) {
+            cachedPayload.modelLimitReachedAtMs - model.id
+        } else {
+            cachedPayload.modelLimitReachedAtMs
         }
-        if (!model.usesSharedFreePool) {
-            return _walletState.value
-        }
-        val poolCap = sharedPoolCapFor(cachedPayload)
-        val restoredPool = (cachedPayload.freeTokensRemaining + tokenCost).coerceIn(0, poolCap)
-        val updated = withAddedModelUsageLocked(
-            payload = cachedPayload.copy(freeTokensRemaining = restoredPool),
+        val updated = withSetModelUsageLocked(
+            payload = cachedPayload.copy(modelLimitReachedAtMs = nextTimers),
             model = model,
-            delta = -tokenCost.toLong()
+            used = nextUsed
         )
         cachedPayload = updated
         persistEncryptedLocked(updated)
@@ -299,62 +350,62 @@ class EncryptedWalletStore(context: Context) {
     }
 
     fun consumeFreePoolTokens(tokensUsed: Int): WalletUiState = synchronized(lock) {
-        var payload = applyEntitlementAndHourlyResetLocked(cachedPayload)
-        if (!payload.isFullPremium && tokensUsed > 0) {
-            val poolCap = sharedPoolCapFor(payload)
-            val debit = tokensUsed.coerceIn(0, poolCap)
-            val remaining = (payload.freeTokensRemaining - debit).coerceAtLeast(0)
-            val refillAnchor = if (payload.lastTokenRefillEpochMs <= 0L) {
-                safeNowMsLocked(payload)
-            } else {
-                payload.lastTokenRefillEpochMs
-            }
-            payload = payload.copy(
-                freeTokensRemaining = remaining,
-                lastTokenRefillEpochMs = refillAnchor
-            )
+        val payload = applyEntitlementAndHourlyResetLocked(cachedPayload)
+        if (payload != cachedPayload) {
+            cachedPayload = payload
+            persistEncryptedLocked(payload)
         }
-        cachedPayload = payload
-        persistEncryptedLocked(payload)
         emitStateLocked(payload, true)
+    }
+
+    private fun usedForModelLocked(payload: EncryptedWalletPayload, model: EclipseAiModel): Long = when (model) {
+        EclipseAiModel.HELIUM -> payload.heliumTokensUsed
+        EclipseAiModel.HYDROGEN -> payload.hydrogenTokensUsed
+        EclipseAiModel.RADIUM -> payload.radiumTokensUsed
+        EclipseAiModel.URANIUM -> payload.uraniumTokensUsed
+        EclipseAiModel.LIGHT_3_5 -> payload.light35TokensUsed
+        EclipseAiModel.WAVE_3_7 -> payload.wave37TokensUsed
+        EclipseAiModel.PORTAL_3_9 -> payload.portal39TokensUsed
+        else -> 0L
     }
 
     private fun remainingModelCurrencyLocked(payload: EncryptedWalletPayload, model: EclipseAiModel): Long {
         if (payload.isFullPremium) return Long.MAX_VALUE
-        val cap = when (model) {
-            EclipseAiModel.URANIUM -> 0L
-            EclipseAiModel.LIGHT_3_5 -> if (payload.hasPremiumLiteAccess) EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP else 0L
-            EclipseAiModel.WAVE_3_7 -> if (payload.hasPremiumLiteAccess) EclipsePlanLimits.LITE_WAVE_3_7_TOKEN_CAP else 0L
-            EclipseAiModel.PORTAL_3_9 -> if (payload.hasPremiumLiteAccess) EclipsePlanLimits.LITE_PORTAL_3_9_TOKEN_CAP else 0L
-            else -> model.maxCurrencyTokens ?: return Long.MAX_VALUE
-        }
-        val used = when (model) {
-            EclipseAiModel.HELIUM -> payload.heliumTokensUsed
-            EclipseAiModel.HYDROGEN -> payload.hydrogenTokensUsed
-            EclipseAiModel.RADIUM -> payload.radiumTokensUsed
-            EclipseAiModel.URANIUM -> payload.uraniumTokensUsed
-            EclipseAiModel.LIGHT_3_5 -> payload.light35TokensUsed
-            EclipseAiModel.WAVE_3_7 -> payload.wave37TokensUsed
-            EclipseAiModel.PORTAL_3_9 -> payload.portal39TokensUsed
-            else -> 0L
-        }
-        return (cap - used).coerceAtLeast(0L)
+        val cap = EclipsePlanLimits.modelCapFor(model, payload.tier) ?: return Long.MAX_VALUE
+        if (cap <= 0L) return 0L
+        return (cap - usedForModelLocked(payload, model)).coerceAtLeast(0L)
     }
 
-    private fun withAddedModelUsageLocked(
+    private fun withSetModelUsageLocked(
         payload: EncryptedWalletPayload,
         model: EclipseAiModel,
-        delta: Long
-    ): EncryptedWalletPayload = when (model) {
-        EclipseAiModel.HELIUM -> payload.copy(heliumTokensUsed = (payload.heliumTokensUsed + delta).coerceAtLeast(0L))
-        EclipseAiModel.HYDROGEN -> payload.copy(hydrogenTokensUsed = (payload.hydrogenTokensUsed + delta).coerceAtLeast(0L))
-        EclipseAiModel.RADIUM -> payload.copy(radiumTokensUsed = (payload.radiumTokensUsed + delta).coerceAtLeast(0L))
-        EclipseAiModel.URANIUM -> payload.copy(uraniumTokensUsed = (payload.uraniumTokensUsed + delta).coerceAtLeast(0L))
-        EclipseAiModel.LIGHT_3_5 -> payload.copy(light35TokensUsed = (payload.light35TokensUsed + delta).coerceAtLeast(0L))
-        EclipseAiModel.WAVE_3_7 -> payload.copy(wave37TokensUsed = (payload.wave37TokensUsed + delta).coerceAtLeast(0L))
-        EclipseAiModel.PORTAL_3_9 -> payload.copy(portal39TokensUsed = (payload.portal39TokensUsed + delta).coerceAtLeast(0L))
-        else -> payload
+        used: Long
+    ): EncryptedWalletPayload {
+        val safe = used.coerceAtLeast(0L)
+        return when (model) {
+            EclipseAiModel.HELIUM -> payload.copy(heliumTokensUsed = safe)
+            EclipseAiModel.HYDROGEN -> payload.copy(hydrogenTokensUsed = safe)
+            EclipseAiModel.RADIUM -> payload.copy(radiumTokensUsed = safe)
+            EclipseAiModel.URANIUM -> payload.copy(uraniumTokensUsed = safe)
+            EclipseAiModel.LIGHT_3_5 -> payload.copy(light35TokensUsed = safe)
+            EclipseAiModel.WAVE_3_7 -> payload.copy(wave37TokensUsed = safe)
+            EclipseAiModel.PORTAL_3_9 -> payload.copy(portal39TokensUsed = safe)
+            else -> payload
+        }
     }
+
+    private fun withAllModelUsageResetLocked(payload: EncryptedWalletPayload): EncryptedWalletPayload =
+        payload.copy(
+            heliumTokensUsed = 0L,
+            hydrogenTokensUsed = 0L,
+            radiumTokensUsed = 0L,
+            uraniumTokensUsed = 0L,
+            light35TokensUsed = 0L,
+            wave37TokensUsed = 0L,
+            portal39TokensUsed = 0L,
+            modelLimitReachedAtMs = emptyMap(),
+            tokenLimitReachedAtMs = 0L
+        )
 
     fun redeemPremiumLiteWithCoins(): Result<WalletUiState> = synchronized(lock) {
         val current = applyEntitlementAndHourlyResetLocked(cachedPayload)
@@ -369,10 +420,12 @@ class EncryptedWalletStore(context: Context) {
             )
         }
         val upgraded = applyEntitlementAndHourlyResetLocked(
-            current.copy(
-                coins = current.coins - EclipsePlanLimits.PREMIUM_LITE_COIN_COST,
-                premiumLiteUnlocked = true,
-                freeTokensRemaining = maxOf(current.freeTokensRemaining, EclipsePlanLimits.LITE_SHARED_TOKEN_CAP)
+            withAllModelUsageResetLocked(
+                current.copy(
+                    coins = current.coins - EclipsePlanLimits.PREMIUM_LITE_COIN_COST,
+                    premiumLiteUnlocked = true,
+                    freeTokensRemaining = EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+                )
             )
         )
         cachedPayload = upgraded
@@ -454,7 +507,7 @@ class EncryptedWalletStore(context: Context) {
 
     fun spendCoinsForGift(costCoins: Int): Result<WalletUiState> = synchronized(lock) {
         val current = applyEntitlementAndHourlyResetLocked(cachedPayload)
-        if (costCoins <= 0 || isVerifiedOwnerEmail() || current.hasActiveFreeGiftingPass) {
+        if (costCoins <= 0 || isVerifiedOwnerEmail()) {
             return Result.success(emitStateLocked(current, true))
         }
         if (current.coins < costCoins) {
@@ -467,10 +520,33 @@ class EncryptedWalletStore(context: Context) {
     }
 
     fun refundGiftCoins(costCoins: Int): WalletUiState = synchronized(lock) {
-        if (costCoins <= 0 || isVerifiedOwnerEmail() || cachedPayload.hasActiveFreeGiftingPass) {
+        if (costCoins <= 0 || isVerifiedOwnerEmail()) {
             return _walletState.value
         }
         val updated = cachedPayload.copy(coins = (cachedPayload.coins + costCoins).coerceAtMost(1_000_000))
+        cachedPayload = updated
+        persistEncryptedLocked(updated)
+        emitStateLocked(updated, true)
+    }
+
+    fun consumeFreeGiftingCredit(): Result<WalletUiState> = synchronized(lock) {
+        val current = applyEntitlementAndHourlyResetLocked(cachedPayload)
+        val now = safeNowMsLocked(current)
+        if (current.giftedFreeGiftingPermanent || (current.giftedFreeGiftingUntilMs > 0L && now < current.giftedFreeGiftingUntilMs)) {
+            return Result.success(emitStateLocked(current, true))
+        }
+        if (current.giftedFreeGiftingCredits <= 0) {
+            return Result.failure(IllegalStateException("No Free Gifting credits remaining."))
+        }
+        val updated = current.copy(giftedFreeGiftingCredits = (current.giftedFreeGiftingCredits - 1).coerceAtLeast(0))
+        cachedPayload = updated
+        persistEncryptedLocked(updated)
+        Result.success(emitStateLocked(updated, true))
+    }
+
+    fun refundFreeGiftingCredit(): WalletUiState = synchronized(lock) {
+        val current = cachedPayload
+        val updated = current.copy(giftedFreeGiftingCredits = (current.giftedFreeGiftingCredits + 1).coerceAtMost(1_000))
         cachedPayload = updated
         persistEncryptedLocked(updated)
         emitStateLocked(updated, true)
@@ -480,7 +556,8 @@ class EncryptedWalletStore(context: Context) {
         giftType: GiftType,
         duration: GiftDuration,
         durationDays: Int = 0,
-        claimedGiftId: String = ""
+        claimedGiftId: String = "",
+        creditCount: Int = 1
     ): WalletUiState = synchronized(lock) {
         val current = cachedPayload
         val now = safeNowMsLocked(current)
@@ -529,9 +606,9 @@ class EncryptedWalletStore(context: Context) {
                         lastClaimedGiftId = resolvedGiftId
                     )
                 } else {
-                    val base = maxOf(now, current.giftedFreeGiftingUntilMs)
+                    val creditsToAdd = creditCount.coerceIn(1, EclipsePlanLimits.GIFT_FREE_GIFTING_MAX_CREDITS_PER_GIFT)
                     current.copy(
-                        giftedFreeGiftingUntilMs = base + addMillis,
+                        giftedFreeGiftingCredits = (current.giftedFreeGiftingCredits + creditsToAdd).coerceAtMost(1_000),
                         lastClaimedGiftId = resolvedGiftId
                     )
                 }
@@ -588,11 +665,19 @@ class EncryptedWalletStore(context: Context) {
         cloudGiftedLitePermanent: Boolean = false,
         cloudGiftedPremiumPermanent: Boolean = false,
         cloudGiftedFreeGiftingUntilMs: Long = 0L,
+        cloudGiftedFreeGiftingCredits: Int = 0,
         cloudGiftedFreeGiftingPermanent: Boolean = false,
-        cloudLastClaimedGiftId: String = ""
+        cloudLastClaimedGiftId: String = "",
+        cloudYearlyStreakRewardClaimed: Boolean = false,
+        cloudYearlyStreakPremiumUntilMs: Long = 0L,
+        cloudTokenLimitReachedAtMs: Long = 0L,
+        cloudModelTokensUsed: Map<String, Long> = emptyMap(),
+        cloudModelLimitReachedAtMs: Map<String, Long> = emptyMap()
     ): WalletUiState = synchronized(lock) {
         val local = cachedPayload
         val mergedStreak = maxOf(local.streakDays, cloudStreakDays).coerceIn(0, 36_500)
+        val mergedYearlyClaimed = local.yearlyStreakRewardClaimed || cloudYearlyStreakRewardClaimed
+        val mergedYearlyPremiumUntil = maxOf(local.yearlyStreakPremiumUntilMs, cloudYearlyStreakPremiumUntilMs)
         val mergedLite = local.premiumLiteUnlocked || cloudPremiumLiteUnlocked ||
             mergedStreak >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
         val mergedPremium = local.premiumUnlocked || cloudPremiumUnlocked
@@ -623,12 +708,88 @@ class EncryptedWalletStore(context: Context) {
         val mergedGiftedLitePerm = local.giftedLitePermanent || cloudGiftedLitePermanent
         val mergedGiftedProPerm = local.giftedPremiumPermanent || cloudGiftedPremiumPermanent
         val mergedGiftedFreeGiftingUntil = maxOf(local.giftedFreeGiftingUntilMs, cloudGiftedFreeGiftingUntilMs)
+        val mergedGiftedFreeGiftingCredits = maxOf(local.giftedFreeGiftingCredits, cloudGiftedFreeGiftingCredits).coerceIn(0, 1_000)
         val mergedGiftedFreeGiftingPerm = local.giftedFreeGiftingPermanent || cloudGiftedFreeGiftingPermanent
         val mergedLastClaimedGiftId = local.lastClaimedGiftId.ifBlank { cloudLastClaimedGiftId.trim().take(128) }
         val maxPool = if (mergedLite || mergedPremium || mergedLifetime || mergedGiftedLitePerm || mergedGiftedProPerm || mergedGiftedLiteUntil > mergedServerTime || mergedGiftedProUntil > mergedServerTime || mergedTrialExpires > mergedServerTime) {
             EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
         } else {
             EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
+        }
+
+        val isFullAfterMerge = mergedPremium || mergedLifetime || mergedYearlyPremiumUntil > mergedServerTime
+        val isLiteAfterMerge = !isFullAfterMerge && (mergedLite || mergedGiftedLitePerm || mergedGiftedLiteUntil > mergedServerTime)
+        val upgradedToLiteFromCloud = local.tier == EclipseTier.FREE && isLiteAfterMerge
+        val mergedTokens = if (isFullAfterMerge) {
+            EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+        } else if (upgradedToLiteFromCloud && cloudFreeTokensRemaining > local.freeTokensRemaining) {
+            cloudFreeTokensRemaining.coerceIn(0, maxPool)
+        } else if (cloudLastRefillEpochMs > local.lastTokenRefillEpochMs) {
+            cloudFreeTokensRemaining.coerceIn(0, maxPool)
+        } else {
+            local.freeTokensRemaining.coerceIn(0, maxPool)
+        }
+        val mergedLimitReachedAt = if (mergedTokens > 0 || mergedPremium || mergedLifetime) {
+            0L
+        } else {
+            listOf(local.tokenLimitReachedAtMs, cloudTokenLimitReachedAtMs)
+                .filter { it > 0L }
+                .minOrNull() ?: 0L
+        }
+
+        val mergedTierAfter = when {
+            isFullAfterMerge -> EclipseTier.PREMIUM_FULL
+            isLiteAfterMerge -> EclipseTier.PREMIUM_LITE
+            else -> EclipseTier.FREE
+        }
+        val mergedTimers = mutableMapOf<String, Long>()
+        var mergedHelium = local.heliumTokensUsed
+        var mergedHydrogen = local.hydrogenTokensUsed
+        var mergedRadium = local.radiumTokensUsed
+        var mergedLight35 = local.light35TokensUsed
+        var mergedWave37 = local.wave37TokensUsed
+        var mergedPortal39 = local.portal39TokensUsed
+        var mergedUranium = local.uraniumTokensUsed
+
+        if (!isFullAfterMerge) {
+            val cloudRefillNewer = cloudLastRefillEpochMs > local.lastTokenRefillEpochMs
+            EclipsePlanLimits.LIMITED_QUOTA_MODELS.forEach { model ->
+                val cap = EclipsePlanLimits.modelCapFor(model, mergedTierAfter) ?: return@forEach
+                val localUsed = usedForModelLocked(local, model).coerceIn(0L, cap.coerceAtLeast(0L))
+                val cloudUsed = (cloudModelTokensUsed[model.id] ?: 0L).coerceIn(0L, cap.coerceAtLeast(0L))
+                val cloudHasEntry = cloudModelTokensUsed.containsKey(model.id)
+                val mergedUsed = when {
+                    !cloudHasEntry -> localUsed
+                    cloudRefillNewer && cloudUsed == 0L && localUsed >= cap && cap > 0L -> 0L
+                    else -> maxOf(localUsed, cloudUsed)
+                }.coerceIn(0L, cap.coerceAtLeast(0L))
+                when (model) {
+                    EclipseAiModel.HELIUM -> mergedHelium = mergedUsed
+                    EclipseAiModel.HYDROGEN -> mergedHydrogen = mergedUsed
+                    EclipseAiModel.RADIUM -> mergedRadium = mergedUsed
+                    EclipseAiModel.LIGHT_3_5 -> mergedLight35 = mergedUsed
+                    EclipseAiModel.WAVE_3_7 -> mergedWave37 = mergedUsed
+                    EclipseAiModel.PORTAL_3_9 -> mergedPortal39 = mergedUsed
+                    else -> Unit
+                }
+                if (cap > 0L && mergedUsed >= cap) {
+                    val earliest = listOf(
+                        local.modelLimitReachedAtMs[model.id] ?: 0L,
+                        cloudModelLimitReachedAtMs[model.id] ?: 0L
+                    ).filter { it > 0L }.minOrNull()
+                    if (earliest != null) {
+                        mergedTimers[model.id] = earliest
+                    }
+                }
+            }
+        } else {
+            mergedHelium = 0L
+            mergedHydrogen = 0L
+            mergedRadium = 0L
+            mergedLight35 = 0L
+            mergedWave37 = 0L
+            mergedPortal39 = 0L
+            mergedUranium = 0L
         }
 
         var merged = local.copy(
@@ -639,14 +800,17 @@ class EncryptedWalletStore(context: Context) {
             premiumLiteUnlocked = mergedLite,
             premiumUnlocked = mergedPremium,
             lifetimeOwner = mergedLifetime,
-            freeTokensRemaining = if (mergedPremium || mergedLifetime) {
-                EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
-            } else if (cloudLastRefillEpochMs > local.lastTokenRefillEpochMs) {
-                cloudFreeTokensRemaining.coerceIn(0, maxPool)
-            } else {
-                local.freeTokensRemaining.coerceIn(0, maxPool)
-            },
+            freeTokensRemaining = mergedTokens,
+            heliumTokensUsed = mergedHelium,
+            hydrogenTokensUsed = mergedHydrogen,
+            radiumTokensUsed = mergedRadium,
+            uraniumTokensUsed = mergedUranium,
+            light35TokensUsed = mergedLight35,
+            wave37TokensUsed = mergedWave37,
+            portal39TokensUsed = mergedPortal39,
             lastTokenRefillEpochMs = maxOf(local.lastTokenRefillEpochMs, cloudLastRefillEpochMs),
+            tokenLimitReachedAtMs = mergedLimitReachedAt,
+            modelLimitReachedAtMs = mergedTimers,
             lastKnownServerEpochMs = mergedServerTime,
             trialStartedAtMs = mergedTrialStart,
             trialExpiresAtMs = mergedTrialExpires,
@@ -657,8 +821,11 @@ class EncryptedWalletStore(context: Context) {
             giftedLitePermanent = mergedGiftedLitePerm,
             giftedPremiumPermanent = mergedGiftedProPerm,
             giftedFreeGiftingUntilMs = mergedGiftedFreeGiftingUntil,
+            giftedFreeGiftingCredits = mergedGiftedFreeGiftingCredits,
             giftedFreeGiftingPermanent = mergedGiftedFreeGiftingPerm,
-            lastClaimedGiftId = mergedLastClaimedGiftId
+            lastClaimedGiftId = mergedLastClaimedGiftId,
+            yearlyStreakRewardClaimed = mergedYearlyClaimed,
+            yearlyStreakPremiumUntilMs = mergedYearlyPremiumUntil
         )
         merged = applyEntitlementAndHourlyResetLocked(merged)
         cachedPayload = merged
@@ -700,21 +867,42 @@ class EncryptedWalletStore(context: Context) {
     private fun applyTokenRefillIfDueLocked(payload: EncryptedWalletPayload): EncryptedWalletPayload {
         val cap = sharedPoolCapFor(payload)
         if (payload.isFullPremium) {
-            return payload.copy(freeTokensRemaining = cap)
+            return withAllModelUsageResetLocked(
+                payload.copy(freeTokensRemaining = cap)
+            )
         }
         val now = safeNowMsLocked(payload)
-        val anchor = payload.lastTokenRefillEpochMs
-        if (anchor <= 0L) {
-            return payload.copy(lastTokenRefillEpochMs = now)
+        val cooldownMs = resetCooldownMsFor(payload)
+        var next = payload
+        val nextTimers = payload.modelLimitReachedAtMs.toMutableMap()
+        var anyReset = false
+
+        EclipsePlanLimits.LIMITED_QUOTA_MODELS.forEach { model ->
+            val modelCap = EclipsePlanLimits.modelCapFor(model, next.tier) ?: return@forEach
+            if (modelCap <= 0L) return@forEach
+            val used = usedForModelLocked(next, model)
+            val rem = (modelCap - used).coerceAtLeast(0L)
+            if (rem > 0L) {
+                nextTimers.remove(model.id)
+            } else {
+                val reachedAt = nextTimers[model.id] ?: 0L
+                if (reachedAt <= 0L) {
+                    nextTimers[model.id] = now
+                } else if ((now - reachedAt) >= cooldownMs) {
+                    next = withSetModelUsageLocked(next, model, 0L)
+                    nextTimers.remove(model.id)
+                    anyReset = true
+                }
+            }
         }
-        return if ((now - anchor) >= EclipsePlanLimits.TOKEN_REFILL_INTERVAL_MS) {
-            payload.copy(
-                freeTokensRemaining = cap,
-                lastTokenRefillEpochMs = now
-            )
-        } else {
-            payload
-        }
+
+        val cleanedTimers = nextTimers.toMap()
+        val soonestReached = cleanedTimers.values.filter { it > 0L }.minOrNull() ?: 0L
+        return next.copy(
+            modelLimitReachedAtMs = cleanedTimers,
+            tokenLimitReachedAtMs = soonestReached,
+            lastTokenRefillEpochMs = if (anyReset) now else next.lastTokenRefillEpochMs
+        )
     }
 
     private fun evaluateDailyStreakLocked(payload: EncryptedWalletPayload): EncryptedWalletPayload {
@@ -731,7 +919,16 @@ class EncryptedWalletStore(context: Context) {
         } else {
             0
         }
-        val earned = EclipsePlanLimits.DAILY_STREAK_COINS + weeklyBonus
+        val earnedYearlyNow = !payload.yearlyStreakRewardClaimed &&
+            newStreak >= EclipsePlanLimits.YEARLY_STREAK_DAYS
+        val yearlyBonusCoins = if (earnedYearlyNow) EclipsePlanLimits.YEARLY_STREAK_BONUS_COINS else 0
+        val nowMs = safeNowMsLocked(payload)
+        val nextYearlyPremiumUntil = if (earnedYearlyNow) {
+            maxOf(payload.yearlyStreakPremiumUntilMs, nowMs + EclipsePlanLimits.YEARLY_STREAK_PREMIUM_DURATION_MS)
+        } else {
+            payload.yearlyStreakPremiumUntilMs
+        }
+        val earned = EclipsePlanLimits.DAILY_STREAK_COINS + weeklyBonus + yearlyBonusCoins
         val autoLiteByStreak = newStreak >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
         val upgradedLiteNow = autoLiteByStreak && !payload.premiumLiteUnlocked
         return payload.copy(
@@ -739,8 +936,14 @@ class EncryptedWalletStore(context: Context) {
             streakDays = newStreak,
             lastStreakEpochDay = today,
             todayStreakRewarded = true,
+            yearlyStreakRewardClaimed = payload.yearlyStreakRewardClaimed || earnedYearlyNow,
+            yearlyStreakPremiumUntilMs = nextYearlyPremiumUntil,
             premiumLiteUnlocked = payload.premiumLiteUnlocked || autoLiteByStreak,
-            freeTokensRemaining = if (upgradedLiteNow) EclipsePlanLimits.LITE_SHARED_TOKEN_CAP else payload.freeTokensRemaining
+            freeTokensRemaining = if (upgradedLiteNow || earnedYearlyNow) {
+                EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+            } else {
+                payload.freeTokensRemaining
+            }
         )
     }
 
@@ -748,18 +951,22 @@ class EncryptedWalletStore(context: Context) {
         var payload = rollDayIfNeededLocked(input)
         val autoLite = payload.streakDays >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS
         if (autoLite && !payload.premiumLiteUnlocked) {
-            payload = payload.copy(
-                premiumLiteUnlocked = true,
-                freeTokensRemaining = maxOf(payload.freeTokensRemaining, EclipsePlanLimits.LITE_SHARED_TOKEN_CAP)
+            payload = withAllModelUsageResetLocked(
+                payload.copy(
+                    premiumLiteUnlocked = true,
+                    freeTokensRemaining = EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+                )
             )
         }
         payload = applyTokenRefillIfDueLocked(payload)
         if (isVerifiedOwnerEmail()) {
-            payload = payload.copy(
-                lifetimeOwner = true,
-                premiumLiteUnlocked = true,
-                premiumUnlocked = true,
-                freeTokensRemaining = EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+            payload = withAllModelUsageResetLocked(
+                payload.copy(
+                    lifetimeOwner = true,
+                    premiumLiteUnlocked = true,
+                    premiumUnlocked = true,
+                    freeTokensRemaining = EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
+                )
             )
         }
         return payload
@@ -767,8 +974,16 @@ class EncryptedWalletStore(context: Context) {
 
     private fun emitStateLocked(payload: EncryptedWalletPayload, integrityVerified: Boolean): WalletUiState {
         val now = safeNowMsLocked(payload)
-        val refillAt = if (payload.lastTokenRefillEpochMs > 0L) {
-            payload.lastTokenRefillEpochMs + EclipsePlanLimits.TOKEN_REFILL_INTERVAL_MS
+        val cooldownMs = resetCooldownMsFor(payload)
+        val refillAt = if (!payload.isFullPremium) {
+            val activeResets = EclipsePlanLimits.LIMITED_QUOTA_MODELS.mapNotNull { model ->
+                val cap = EclipsePlanLimits.modelCapFor(model, payload.tier) ?: return@mapNotNull null
+                if (cap <= 0L) return@mapNotNull null
+                val rem = (cap - usedForModelLocked(payload, model)).coerceAtLeast(0L)
+                val reachedAt = payload.modelLimitReachedAtMs[model.id] ?: 0L
+                if (rem <= 0L && reachedAt > 0L) reachedAt + cooldownMs else null
+            }
+            activeResets.minOrNull() ?: 0L
         } else {
             0L
         }
@@ -780,19 +995,25 @@ class EncryptedWalletStore(context: Context) {
             0
         }
         val giftedProActive = payload.giftedPremiumPermanent || (payload.giftedPremiumUntilMs > 0L && now < payload.giftedPremiumUntilMs)
+        val yearlyStreakProActive = payload.yearlyStreakPremiumUntilMs > 0L && now < payload.yearlyStreakPremiumUntilMs
         val giftedLiteActive = payload.giftedLitePermanent || (payload.giftedLiteUntilMs > 0L && now < payload.giftedLiteUntilMs)
-        val freeGiftingPassActive = payload.giftedFreeGiftingPermanent || (payload.giftedFreeGiftingUntilMs > 0L && now < payload.giftedFreeGiftingUntilMs)
+        val freeGiftingPassActive = payload.giftedFreeGiftingPermanent ||
+            payload.giftedFreeGiftingCredits > 0 ||
+            (payload.giftedFreeGiftingUntilMs > 0L && now < payload.giftedFreeGiftingUntilMs)
         val isOwner = payload.lifetimeOwner || isVerifiedOwnerEmail() ||
             payload.normalizedEmail.trim().equals(EclipsePlanLimits.OWNER_LIFETIME_EMAIL, ignoreCase = true)
-        val isFull = payload.premiumUnlocked || isOwner || trialActive || giftedProActive
+        val isFull = payload.premiumUnlocked || isOwner || trialActive || giftedProActive || yearlyStreakProActive
         val isLite = !isFull && (payload.premiumLiteUnlocked || giftedLiteActive || payload.streakDays >= EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS)
         val poolCap = if (isLite || isFull) EclipsePlanLimits.LITE_SHARED_TOKEN_CAP else EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
         val state = WalletUiState(
             coins = payload.coins,
             streakDays = payload.streakDays,
             todayActiveSeconds = payload.todayActiveSeconds,
+            activeSecondsTowardCoin = payload.activeSecondsTowardCoin,
             todayOpenCount = payload.todayOpenCount,
             todayStreakCompleted = payload.todayStreakRewarded,
+            yearlyStreakRewardClaimed = payload.yearlyStreakRewardClaimed,
+            yearlyStreakPremiumUntilMs = payload.yearlyStreakPremiumUntilMs,
             googleSignInBonusClaimed = payload.googleSignInBonusClaimed,
             isPremiumLite = isLite,
             isPremium = isFull,
@@ -806,6 +1027,9 @@ class EncryptedWalletStore(context: Context) {
             wave37TokensUsed = payload.wave37TokensUsed,
             portal39TokensUsed = payload.portal39TokensUsed,
             nextTokenRefillEpochMs = refillAt,
+            tokenLimitReachedAtMs = payload.tokenLimitReachedAtMs,
+            modelLimitReachedAtMs = payload.modelLimitReachedAtMs,
+            tokenResetCooldownMs = cooldownMs,
             integrityVerified = integrityVerified,
             trialStartedAtMs = payload.trialStartedAtMs,
             trialExpiresAtMs = payload.trialExpiresAtMs,
@@ -819,6 +1043,7 @@ class EncryptedWalletStore(context: Context) {
             giftedLitePermanent = payload.giftedLitePermanent,
             giftedPremiumPermanent = payload.giftedPremiumPermanent,
             giftedFreeGiftingUntilMs = payload.giftedFreeGiftingUntilMs,
+            giftedFreeGiftingCredits = payload.giftedFreeGiftingCredits,
             giftedFreeGiftingPermanent = payload.giftedFreeGiftingPermanent,
             hasActiveFreeGiftingPass = freeGiftingPassActive
         )

@@ -1085,7 +1085,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
     });
   });
 
-  // 1. Free user can gift FREE_GIFTING for 150 (1 Year) and 350 (Permanent); wrong price blocked
+  // 1. Free user can gift FREE_GIFTING for 950 (1 credit) and 3500 (Permanent); wrong price blocked
   await assertSucceeds(
     freeDb.doc("tierGifts/fg_free_1yr").set({
       senderUid: "free_sender_uid",
@@ -1095,7 +1095,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       recipientEmail: "recip@example.com",
       tier: "FREE_GIFTING",
       duration: "ONE_YEAR",
-      costCoins: 150,
+      costCoins: 950,
       claimed: false,
       claimedByUid: "",
       createdAt: past,
@@ -1111,7 +1111,27 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       recipientEmail: "recip@example.com",
       tier: "FREE_GIFTING",
       duration: "PERMANENT",
-      costCoins: 350,
+      costCoins: 3500,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    freeDb.doc("tierGifts/fg_free_3credits").set({
+      senderUid: "free_sender_uid",
+      senderEmail: "free@example.com",
+      senderDisplayName: "Free Friend",
+      hideSenderName: false,
+      recipientEmail: "recip@example.com",
+      tier: "FREE_GIFTING",
+      duration: "CUSTOM",
+      durationUnit: "CREDITS",
+      durationAmount: 3,
+      durationDays: 0,
+      durationLabel: "3 free giftings",
+      costCoins: 2850,
       claimed: false,
       claimedByUid: "",
       createdAt: past,
@@ -1127,7 +1147,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       recipientEmail: "recip@example.com",
       tier: "FREE_GIFTING",
       duration: "ONE_YEAR",
-      costCoins: 113,
+      costCoins: 150,
       claimed: false,
       claimedByUid: "",
       createdAt: past,
@@ -1145,7 +1165,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       recipientEmail: "recip@example.com",
       tier: "FREE_GIFTING",
       duration: "ONE_YEAR",
-      costCoins: 150,
+      costCoins: 950,
       claimed: false,
       claimedByUid: "",
       createdAt: past,
@@ -1153,7 +1173,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
     })
   );
 
-  // 3. Premium-Lite sender gets exact 25% discount (300->225, 150->113, 750->563) and cannot spoof 75% off or 0
+  // 3. Premium-Lite sender gets exact 25% discount (300->225, 950->713, 750->563) and cannot spoof 75% off or 0
   await assertSucceeds(
     liteDb.doc("tierGifts/lite_disc_1").set({
       senderUid: "lite_sender_uid",
@@ -1179,7 +1199,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       recipientEmail: "recip@example.com",
       tier: "FREE_GIFTING",
       duration: "ONE_YEAR",
-      costCoins: 113,
+      costCoins: 713,
       claimed: false,
       claimedByUid: "",
       createdAt: past,
@@ -1215,7 +1235,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
     })
   );
 
-  // 4. Full Premium sender gets exact 75% discount (600->150, 750->188, 150->38, 350->88) and cannot spoof 0
+  // 4. Full Premium sender gets exact 75% discount (600->150, 750->188, 950->238, 3500->875) and cannot spoof 0
   await assertSucceeds(
     premDb.doc("tierGifts/prem_disc_1").set({
       senderUid: "prem_sender_uid",
@@ -1251,7 +1271,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       recipientEmail: "recip@example.com",
       tier: "FREE_GIFTING",
       duration: "ONE_YEAR",
-      costCoins: 38,
+      costCoins: 238,
       claimed: false,
       claimedByUid: "",
       createdAt: past,
@@ -1265,7 +1285,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       recipientEmail: "recip@example.com",
       tier: "FREE_GIFTING",
       duration: "PERMANENT",
-      costCoins: 88,
+      costCoins: 875,
       claimed: false,
       claimedByUid: "",
       createdAt: past,
@@ -1287,7 +1307,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
     })
   );
 
-  // 5. Recipient claims Permanent FREE_GIFTING pass, updates wallet, and can now send gifts for 0 coins!
+  // 5. Recipient claims Permanent FREE_GIFTING pass, updates wallet, and can send Lite/Premium for 0 coins (but NOT FREE_GIFTING!)
   await assertSucceeds(
     recipDb.doc("tierGifts/fg_free_perm").update({
       claimed: true,
@@ -1313,6 +1333,7 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
       giftedLitePermanent: false,
       giftedPremiumPermanent: false,
       giftedFreeGiftingUntilMs: 0,
+      giftedFreeGiftingCredits: 0,
       giftedFreeGiftingPermanent: true,
       lastClaimedGiftId: "fg_free_perm",
       freeTokensRemaining: 1000,
@@ -1321,7 +1342,25 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
     })
   );
 
-  // Now recip_uid can send any gift for 0 coins!
+  // Recipient cannot gift FREE_GIFTING for 0 coins
+  await assertFails(
+    recipDb.doc("tierGifts/recip_free_gifting_blocked").set({
+      senderUid: "recip_uid",
+      senderEmail: "recip@example.com",
+      senderDisplayName: "",
+      hideSenderName: true,
+      recipientEmail: "free@example.com",
+      tier: "FREE_GIFTING",
+      duration: "ONE_YEAR",
+      costCoins: 0,
+      claimed: false,
+      claimedByUid: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Now recip_uid can send Premium gift for 0 coins!
   await assertSucceeds(
     recipDb.doc("tierGifts/recip_free_gift_sent").set({
       senderUid: "recip_uid",
@@ -1344,6 +1383,103 @@ test("Tier Gifts: Free Gifting Pass (150/350), Premium-Lite 25% & Premium 75% di
     recipDb.doc("users/recip_uid/private/wallet").update({
       freeTokensRemaining: 25000,
       updatedAt: new Date(Date.now() - 50),
+    })
+  );
+});
+
+test("Wallet: time-bounded 1 coin/hour, 40c 7-day bonus, and one-time 365-day reward enforced", async () => {
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  const nowMinusSec = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+
+  // Seed wallet updated 2 hours ago
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`users/${ALICE_UID}/private/wallet`).set({
+      userId: ALICE_UID,
+      coins: 100,
+      streakDays: 6,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: true,
+      yearlyStreakRewardClaimed: false,
+      yearlyStreakPremiumUntilMs: 0,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      freeTokensRemaining: 1000,
+      lastTokenRefillEpochMs: twoHoursAgo.getTime(),
+      createdAt: twoHoursAgo,
+      updatedAt: twoHoursAgo,
+    });
+  });
+
+  // 2 elapsed hours + 7-day streak (+40 coins) => +42 coins succeeds
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      coins: 142,
+      streakDays: 7,
+      lastStreakEpochDay: 20001,
+      updatedAt: nowMinusSec,
+    })
+  );
+
+  // Instant +50 coin jump without elapsed hours or milestone fails
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      coins: 192,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Instant +500 coin jump without elapsed time or yearly reward fails
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      coins: 642,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Claiming yearly reward BEFORE 365 days fails
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      coins: 2642,
+      streakDays: 100,
+      yearlyStreakRewardClaimed: true,
+      yearlyStreakPremiumUntilMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reaching 365-day streak grants +2,500 coins + 30d Premium once
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      coins: 2642,
+      streakDays: 365,
+      lastStreakEpochDay: 20360,
+      yearlyStreakRewardClaimed: true,
+      yearlyStreakPremiumUntilMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      premiumLiteUnlocked: true,
+      freeTokensRemaining: 25000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cannot revert yearlyStreakRewardClaimed back to false
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      yearlyStreakRewardClaimed: false,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Cannot claim another +2,500 yearly bonus a second time
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      coins: 5142,
+      streakDays: 730,
+      updatedAt: new Date(Date.now() - 200),
     })
   );
 });

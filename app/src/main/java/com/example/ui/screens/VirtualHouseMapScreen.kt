@@ -145,8 +145,7 @@ data class VirtualHouseRoomNode(
     val aqiScore: Double,
     val lightsTotal: Int,
     val lightsOn: Int,
-    val activeWatts: Int,
-    val syncedFromSmartThings: Boolean
+    val activeWatts: Int
 )
 
 internal fun SmartDevice.estimatedActiveWatts(): Int {
@@ -176,8 +175,7 @@ private val FloorplanSlots = listOf(
 
 internal fun buildVirtualHouseTopology(
     devices: List<SmartDevice>,
-    sensors: List<HomeSensor>,
-    smartThingsLinked: Boolean
+    sensors: List<HomeSensor>
 ): List<VirtualHouseRoomNode> {
     val groupedDevices = devices.groupBy { it.room.trim().ifBlank { "Living Room" } }
     val groupedSensors = sensors.groupBy { it.room.trim().ifBlank { "Living Room" } }
@@ -214,10 +212,6 @@ internal fun buildVirtualHouseTopology(
 
         val lights = rDevices.filter { it.parsedType == DeviceType.LIGHT }
         val activeWatts = rDevices.sumOf { it.estimatedActiveWatts() }
-        val stFlag = smartThingsLinked && (
-            rDevices.any { it.name.contains("SmartThings", ignoreCase = true) || it.name.contains("Samsung", ignoreCase = true) } ||
-                rDevices.isEmpty()
-            )
 
         VirtualHouseRoomNode(
             roomName = roomName,
@@ -232,8 +226,7 @@ internal fun buildVirtualHouseTopology(
             aqiScore = aqiReading,
             lightsTotal = lights.size,
             lightsOn = lights.count { it.powerOn },
-            activeWatts = activeWatts,
-            syncedFromSmartThings = stFlag
+            activeWatts = activeWatts
         )
     }
 }
@@ -244,8 +237,6 @@ fun VirtualHouseMapScreen(
     devices: List<SmartDevice>,
     sensors: List<HomeSensor>,
     routines: List<HomeRoutine>,
-    smartThingsInstalled: Boolean,
-    smartThingsLinked: Boolean,
     readOnlyOffline: Boolean,
     isGeneratingCustomFunction: Boolean,
     onBack: () -> Unit,
@@ -255,8 +246,6 @@ fun VirtualHouseMapScreen(
     onGenerateCustomFunctionWithUranium: (SmartDevice, String) -> Unit,
     onRunRoutine: (HomeRoutine) -> Unit,
     onOpenAddDevice: () -> Unit,
-    onSyncSmartThingsMap: () -> Unit,
-    onOpenSmartThingsApp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -270,8 +259,8 @@ fun VirtualHouseMapScreen(
     var orbitPitchDeg by remember { mutableFloatStateOf(35f) }
     var zoom3D by remember { mutableFloatStateOf(1.0f) }
 
-    val rooms = remember(devices, sensors, smartThingsLinked) {
-        buildVirtualHouseTopology(devices, sensors, smartThingsLinked)
+    val rooms = remember(devices, sensors) {
+        buildVirtualHouseTopology(devices, sensors)
     }
     val selectedRoom = remember(rooms, selectedRoomName) {
         selectedRoomName?.let { name -> rooms.firstOrNull { it.roomName == name } }
@@ -336,45 +325,14 @@ fun VirtualHouseMapScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = buildString {
-                            append("${rooms.size} rooms • ${devices.size} devices")
-                            if (smartThingsLinked) append(" • SmartThings Map")
-                        },
+                        text = "${rooms.size} rooms • ${devices.size} devices",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (smartThingsLinked) palette.accent else palette.inkSecondary
+                        color = palette.inkSecondary
                     )
                 }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (smartThingsLinked) {
-                    Surface(
-                        onClick = onSyncSmartThingsMap,
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.accent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f)),
-                        modifier = Modifier.testTag("sync_smartthings_map_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = "Sync SmartThings Map",
-                                tint = palette.accent,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "ST Map",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.accent
-                            )
-                        }
-                    }
-                }
                 Box {
                     IconButton(onClick = { showOverflowMenu = true }) {
                         Icon(
@@ -394,22 +352,6 @@ fun VirtualHouseMapScreen(
                                 onOpenAddDevice()
                             }
                         )
-                        if (smartThingsInstalled && smartThingsLinked) {
-                            DropdownMenuItem(
-                                text = { Text("Sync SmartThings Map Devices") },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onSyncSmartThingsMap()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Open SmartThings App") },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onOpenSmartThingsApp()
-                                }
-                            )
-                        }
                         DropdownMenuItem(
                             text = { Text("Back to Home") },
                             onClick = {
@@ -814,7 +756,7 @@ fun VirtualHouseMapScreen(
                                     }
                                 } else {
                                     Text(
-                                        text = if (room.syncedFromSmartThings) "SmartThings Zone" else "No devices",
+                                        text = "No devices",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                         color = palette.inkSecondary
                                     )
@@ -846,27 +788,16 @@ fun VirtualHouseMapScreen(
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = if (smartThingsLinked) {
-                                        "Sync your linked SmartThings rooms or add smart devices to populate live floorplan controls."
-                                    } else {
-                                        "Link smart lights, thermostats, locks, or sensors to auto-map every room."
-                                    },
+                                    text = "Pair Bluetooth devices or link local Wi-Fi smart devices to auto-map every room.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkSecondary
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (smartThingsLinked) {
-                                        Button(
-                                            onClick = onSyncSmartThingsMap,
-                                            colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
-                                        ) {
-                                            Text("Sync SmartThings Map", color = WhitePure)
-                                        }
-                                    }
-                                    OutlinedButton(onClick = onOpenAddDevice) {
-                                        Text("Add Device")
-                                    }
+                                Button(
+                                    onClick = onOpenAddDevice,
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+                                ) {
+                                    Text("Add Device", color = WhitePure)
                                 }
                             }
                         }

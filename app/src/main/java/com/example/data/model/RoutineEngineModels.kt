@@ -129,7 +129,11 @@ sealed class RoutineAction {
         val deviceName: String,
         val powerOn: Boolean = true,
         val numericValue: Long? = null,
-        val modeOrPreset: String = ""
+        val modeOrPreset: String = "",
+        val tvKey: String = "",
+        val tvAppId: String = "",
+        val tvAppName: String = "",
+        val wakeIfOff: Boolean = true
     ) : RoutineAction()
 
     @Serializable

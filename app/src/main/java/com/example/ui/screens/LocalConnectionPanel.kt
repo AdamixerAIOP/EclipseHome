@@ -51,6 +51,9 @@ import com.example.core.DiscoveredBluetoothDevice
 import com.example.core.DiscoveredLanDevice
 import com.example.core.LanDeviceClient
 import com.example.core.LanProtocol
+import com.example.core.SamsungTizenTvClient
+import com.example.core.SamsungTvInfo
+import com.example.core.SamsungTvTokenStore
 import com.example.data.model.DeviceType
 import com.example.data.model.SmartDevice
 import com.example.ui.components.GlassCard
@@ -59,6 +62,7 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EclipseTheme
 import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.WhitePure
+import androidx.compose.runtime.LaunchedEffect
 
 @Composable
 fun LocalConnectionPanel(
@@ -66,6 +70,7 @@ fun LocalConnectionPanel(
     readOnlyOffline: Boolean,
     liveStatus: String?,
     onTestConnection: () -> Unit,
+    onPairSamsungTv: () -> Unit = {},
     onSaveConnection: (
         ipAddress: String,
         ipPort: Int,
@@ -97,8 +102,25 @@ fun LocalConnectionPanel(
     var scanningLan by remember { mutableStateOf(false) }
     var lanScanNote by remember { mutableStateOf<String?>(null) }
     val discoveredLan = remember { mutableStateListOf<DiscoveredLanDevice>() }
+    val discoveredSamsungTvs = remember { mutableStateListOf<SamsungTvInfo>() }
     var bondedBt by remember { mutableStateOf<List<DiscoveredBluetoothDevice>>(emptyList()) }
     var showBondedBt by remember { mutableStateOf(false) }
+    val hasSavedSamsungToken = remember(device.id, device.ipAddress, tools["macAddress"], liveStatus) {
+        SamsungTvTokenStore.hasToken(context, device.ipAddress, tools["macAddress"].orEmpty()) ||
+            tools["samsungPaired"] == "true"
+    }
+
+    LaunchedEffect(scanningLan) {
+        if (scanningLan) {
+            discoveredSamsungTvs.clear()
+            val foundTvs = SamsungTizenTvClient.discoverSamsungTvsSsdp(timeoutMs = 2400)
+            foundTvs.forEach { tv ->
+                if (discoveredSamsungTvs.none { it.ip == tv.ip }) {
+                    discoveredSamsungTvs.add(tv)
+                }
+            }
+        }
+    }
 
     DisposableEffect(scanningLan) {
         if (!scanningLan) {
@@ -203,14 +225,29 @@ fun LocalConnectionPanel(
 
         if (device.hasLocalEndpoint && !expanded) {
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onTestConnection,
-                enabled = !readOnlyOffline,
-                modifier = Modifier.testTag("tools_test_lan_button")
-            ) {
-                Icon(Icons.Rounded.Lan, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.local_control_test_button), color = palette.glow)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onTestConnection,
+                    enabled = !readOnlyOffline,
+                    modifier = Modifier.testTag("tools_test_lan_button")
+                ) {
+                    Icon(Icons.Rounded.Lan, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.local_control_test_button), color = palette.glow)
+                }
+                if (currentProtocol == LanProtocol.SAMSUNG_TIZEN) {
+                    Button(
+                        onClick = onPairSamsungTv,
+                        enabled = !readOnlyOffline,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.primaryDeep,
+                            contentColor = WhitePure
+                        ),
+                        modifier = Modifier.testTag("samsung_pair_tv_button")
+                    ) {
+                        Text(if (hasSavedSamsungToken) "Re-pair TV" else "Pair on TV")
+                    }
+                }
             }
         }
 
@@ -261,6 +298,33 @@ fun LocalConnectionPanel(
 
                 if (!lanScanNote.isNullOrBlank()) {
                     Text(lanScanNote.orEmpty(), style = MaterialTheme.typography.bodySmall, color = AmberWarning)
+                }
+
+                if (discoveredSamsungTvs.isNotEmpty()) {
+                    Text(
+                        text = "Found Samsung Tizen TVs (${discoveredSamsungTvs.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSafe
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(discoveredSamsungTvs, key = { "samsung_${it.ip}" }) { tv ->
+                            FilterChip(
+                                selected = ipInput == tv.ip && selectedProtocol == LanProtocol.SAMSUNG_TIZEN,
+                                onClick = {
+                                    ipInput = tv.ip
+                                    portInput = SamsungTizenTvClient.DEFAULT_SECURE_PORT.toString()
+                                    if (tv.wifiMac.isNotBlank()) macInput = tv.wifiMac
+                                    selectedProtocol = LanProtocol.SAMSUNG_TIZEN
+                                    scanningLan = false
+                                },
+                                label = { Text("${tv.name.take(18)} (${tv.ip})") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(14.dp))
+                                },
+                                modifier = Modifier.testTag("discovered_samsung_${tv.ip}")
+                            )
+                        }
+                    }
                 }
 
                 if (discoveredLan.isNotEmpty()) {
@@ -325,7 +389,7 @@ fun LocalConnectionPanel(
                             selected = selectedProtocol == proto,
                             onClick = {
                                 selectedProtocol = proto
-                                if (portInput.isBlank() || portInput == currentProtocol.defaultPort.toString() || portInput == "80" || portInput == "38899" || portInput == "55443" || portInput == "8060" || portInput == "9") {
+                                if (portInput.isBlank() || portInput == currentProtocol.defaultPort.toString() || portInput == "80" || portInput == "38899" || portInput == "55443" || portInput == "8060" || portInput == "8002" || portInput == "8001" || portInput == "9") {
                                     portInput = proto.defaultPort.toString()
                                 }
                             },
@@ -394,17 +458,32 @@ fun LocalConnectionPanel(
                     }
                 }
 
-                if (selectedProtocol == LanProtocol.WAKE_ON_LAN) {
+                if (selectedProtocol == LanProtocol.WAKE_ON_LAN || selectedProtocol == LanProtocol.SAMSUNG_TIZEN) {
                     OutlinedTextField(
                         value = macInput,
                         onValueChange = { macInput = it },
-                        label = { Text(stringResource(R.string.local_mac_label)) },
+                        label = {
+                            Text(
+                                if (selectedProtocol == LanProtocol.SAMSUNG_TIZEN) {
+                                    "TV MAC Address (for Wake-on-LAN when TV is off)"
+                                } else {
+                                    stringResource(R.string.local_mac_label)
+                                }
+                            )
+                        },
                         placeholder = { Text("AA:BB:CC:DD:EE:FF") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("local_mac_input")
                     )
+                    if (selectedProtocol == LanProtocol.SAMSUNG_TIZEN) {
+                        Text(
+                            text = "Enable 'Power On with Mobile' in Samsung TV settings so Wake-on-LAN can turn it on and send queued commands.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary
+                        )
+                    }
                 }
 
                 OutlinedTextField(

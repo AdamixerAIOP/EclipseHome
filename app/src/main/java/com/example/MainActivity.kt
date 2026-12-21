@@ -102,7 +102,6 @@ import com.example.data.model.EclipseAiModel
 import com.example.data.model.LostDeviceCommand
 import com.example.data.model.SmartRoutine
 import com.example.data.model.ThemeModeSetting
-import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UiState
 import com.example.data.remote.EclipseCloudRepository
 import com.example.data.remote.SmartHomeRepository
@@ -115,8 +114,8 @@ import com.example.ui.components.FloatingNavItem
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AutomationsScreen
 import com.example.ui.screens.BluetoothAddDeviceSheet
-import com.example.ui.screens.ConnectivityGateOverlay
 import com.example.ui.screens.CreateRoutineOverlay
+import com.example.ui.screens.OfflineMissingDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeviceToolsSheet
 import com.example.ui.screens.DevicesHubScreen
@@ -178,6 +177,7 @@ private fun extractInviteIdFromIntent(intent: Intent?): String? {
 
 class MainActivity : ComponentActivity() {
     private var pendingInviteIdState by mutableStateOf<String?>(null)
+    private var pendingHpsThreatIdState by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -185,6 +185,8 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
         pendingInviteIdState = extractInviteIdFromIntent(intent)
+        pendingHpsThreatIdState = intent?.getStringExtra(com.example.core.HpsBackgroundMalwareGuard.EXTRA_OPEN_HPS_THREAT_ID)
+        com.example.core.HpsBackgroundMalwareGuard.loadStatus(this)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -194,7 +196,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppNavigation(
                 pendingDeepLinkInviteId = pendingInviteIdState,
-                onConsumeDeepLinkInviteId = { pendingInviteIdState = null }
+                onConsumeDeepLinkInviteId = { pendingInviteIdState = null },
+                pendingHpsThreatId = pendingHpsThreatIdState,
+                onConsumeHpsThreatId = { pendingHpsThreatIdState = null }
             )
         }
     }
@@ -206,13 +210,18 @@ class MainActivity : ComponentActivity() {
         extractInviteIdFromIntent(intent)?.let { id ->
             pendingInviteIdState = id
         }
+        intent.getStringExtra(com.example.core.HpsBackgroundMalwareGuard.EXTRA_OPEN_HPS_THREAT_ID)?.let { threatId ->
+            pendingHpsThreatIdState = threatId
+        }
     }
 }
 
 @Composable
 fun AppNavigation(
     pendingDeepLinkInviteId: String? = null,
-    onConsumeDeepLinkInviteId: () -> Unit = {}
+    onConsumeDeepLinkInviteId: () -> Unit = {},
+    pendingHpsThreatId: String? = null,
+    onConsumeHpsThreatId: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
@@ -256,6 +265,8 @@ fun AppNavigation(
                 isDeviceOnlyMode = false,
                 pendingDeepLinkInviteId = pendingDeepLinkInviteId,
                 onConsumeDeepLinkInviteId = onConsumeDeepLinkInviteId,
+                pendingHpsThreatId = pendingHpsThreatId,
+                onConsumeHpsThreatId = onConsumeHpsThreatId,
                 onExitGuest = {}
             )
         }
@@ -269,6 +280,8 @@ fun AppNavigation(
                 isDeviceOnlyMode = true,
                 pendingDeepLinkInviteId = pendingDeepLinkInviteId,
                 onConsumeDeepLinkInviteId = onConsumeDeepLinkInviteId,
+                pendingHpsThreatId = pendingHpsThreatId,
+                onConsumeHpsThreatId = onConsumeHpsThreatId,
                 onExitGuest = {
                     guestModeActive = false
                     prefs.edit().putBoolean("guest_mode_active", false).apply()
@@ -302,6 +315,8 @@ private fun EclipseHomeShell(
     isDeviceOnlyMode: Boolean,
     pendingDeepLinkInviteId: String?,
     onConsumeDeepLinkInviteId: () -> Unit,
+    pendingHpsThreatId: String? = null,
+    onConsumeHpsThreatId: () -> Unit = {},
     onExitGuest: () -> Unit
 ) {
     val context = LocalContext.current
@@ -427,7 +442,6 @@ private fun EclipseHomeShell(
     val preferences by accountVm.preferences.collectAsStateWithLifecycle()
     val aiThreads by accountVm.aiThreads.collectAsStateWithLifecycle()
     val activityLogs by accountVm.activityLogs.collectAsStateWithLifecycle()
-    val linkedEcosystems by accountVm.linkedEcosystems.collectAsStateWithLifecycle()
     val accountFeedback by accountVm.feedbackMessage.collectAsStateWithLifecycle()
     val isGeneratingLogo by accountVm.isGeneratingLogo.collectAsStateWithLifecycle()
     val logoErrorMessage by accountVm.logoErrorMessage.collectAsStateWithLifecycle()
@@ -452,6 +466,24 @@ private fun EclipseHomeShell(
     val liveMessages by aiVm.liveReplies.collectAsStateWithLifecycle()
     val aiInputState by aiVm.inputState.collectAsStateWithLifecycle()
     val activeThreadId by aiVm.activeThreadIdFlow.collectAsStateWithLifecycle()
+    val thinkingLevel by aiVm.thinkingLevel.collectAsStateWithLifecycle()
+    val workMode by aiVm.workMode.collectAsStateWithLifecycle()
+    val quotaReachedEvent by aiVm.quotaReachedEvent.collectAsStateWithLifecycle()
+    val hpsGhostModeEnabled by aiVm.isHpsGhostModeEnabled.collectAsStateWithLifecycle()
+    val hpsVaultThreads by aiVm.hpsVaultThreads.collectAsStateWithLifecycle()
+    val hpsIsScanning by aiVm.isHpsScanning.collectAsStateWithLifecycle()
+    val hpsAlerts = remember(devices, sensors, automationState.securityMode) {
+        com.example.core.HpsSecurityEngine.evaluateActiveThreatAlerts(
+            devices = devices,
+            sensors = sensors,
+            securityMode = automationState.securityMode
+        )
+    }
+
+    LaunchedEffect(sharedAiAssistant, smartHomeVm) {
+        sharedAiAssistant.securityModeProvider = { smartHomeVm.automationState.value.securityMode }
+        sharedAiAssistant.onSecurityModeChange = { mode -> smartHomeVm.setSecurityMode(mode) }
+    }
 
     val experiencePrefs = remember(context) {
         com.example.core.AppExperiencePrefsStore(context.applicationContext)
@@ -479,6 +511,19 @@ private fun EclipseHomeShell(
                 experiencePrefs.shouldShowTutorialOnFirstLaunch()
         )
     }
+    var unannouncedModelToShow by remember {
+        val nextId = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.entries.map { it.id })
+        mutableStateOf(nextId?.let { EclipseAiModel.fromId(it) })
+    }
+    LaunchedEffect(pendingHpsThreatId) {
+        if (!pendingHpsThreatId.isNullOrBlank()) {
+            com.example.core.HpsBackgroundMalwareGuard.findThreatById(context, pendingHpsThreatId)?.let { alert ->
+                currentTab = AppTab.AI
+                aiVm.openBackgroundThreatReport(alert)
+            }
+            onConsumeHpsThreatId()
+        }
+    }
     var versionInfo by remember { mutableStateOf(com.example.core.AppVersionInfo()) }
     var isPublishingVersion by remember { mutableStateOf(false) }
     var dismissedOutdatedVersionCode by remember { mutableStateOf<Int?>(null) }
@@ -486,7 +531,14 @@ private fun EclipseHomeShell(
     var activeToolsDeviceId by remember { mutableStateOf<String?>(null) }
     var fallbackEmailInvite by remember { mutableStateOf<AdminInvitation?>(null) }
     var activeStudioSection by remember { mutableStateOf<StudioSheetSection?>(null) }
+    var offlineDialogDismissed by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(isOnline) {
+        if (isOnline) {
+            offlineDialogDismissed = false
+        }
+    }
 
     LaunchedEffect(currentUserId, isDeviceOnlyMode) {
         versionInfo = versionInfo.copy(status = com.example.core.AppVersionStatus.CHECKING)
@@ -499,14 +551,6 @@ private fun EclipseHomeShell(
         }
     }
 
-    val smartThingsInstalled = remember(linkedEcosystems) {
-        TrustedAppChecker.isInstalled(context, TrustedEcosystem.SMARTTHINGS)
-    }
-    val smartThingsLinked = remember(linkedEcosystems, smartThingsInstalled) {
-        smartThingsInstalled && linkedEcosystems.any {
-            it.provider == TrustedEcosystem.SMARTTHINGS.providerId && it.linked
-        }
-    }
     val openVirtualHouseIfPremium: () -> Unit = {
         if (walletState.hasPremiumLiteOrFull) {
             showVirtualHouseMap = true
@@ -565,12 +609,14 @@ private fun EclipseHomeShell(
         )
     }
 
-    // Streak & Daily Coin Tracking (>= 30s active OR >= 15 app opens/day)
+    // Coin Earning (1 coin/hour active, no cap) & Streak Tracking (>= 30s active OR >= 15 opens/day)
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, currentUserId) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
                 accountVm.onAppForeground()
+            } else if (event == Lifecycle.Event.ON_STOP) {
+                accountVm.onAppBackground()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -721,31 +767,12 @@ private fun EclipseHomeShell(
         BackHandler { currentTab = AppTab.HOME }
     }
 
-    if (!isOnline && viewCachedOffline) {
-        BackHandler { smartHomeVm.setViewCachedOffline(false) }
-    }
-
-    val showOfflineGate = !isOnline && !viewCachedOffline
-    val readOnlyOffline = !isOnline && viewCachedOffline
+    val aiOffline = !isOnline
+    val readOnlyOffline = !isOnline && !isDeviceOnlyMode
+    val showOfflinePopup = !isOnline && !offlineDialogDismissed
 
     EclipseHomeTheme(palette = resolvedPalette) {
-        if (showOfflineGate) {
-            ConnectivityGateOverlay(
-                cachedDeviceCount = devices.size,
-                cachedSensorCount = sensors.size,
-                cachedAdminCount = admins.size,
-                onRetryConnection = {
-                    val connected = smartHomeVm.retryConnection()
-                    if (!connected) {
-                        scope.launch {
-                            snackbarHostState.showSnackbar("Still offline. Please check Wi-Fi or mobile data.")
-                        }
-                    }
-                },
-                onOpenCachedMode = { smartHomeVm.setViewCachedOffline(true) },
-                onOpenEmergencySos = { showSosSheet = true }
-            )
-        } else {
+        if (true) {
             val householdName = (householdState as? UiState.Success)?.data?.name ?: "Eclipse Residence"
 
             EclipseBackdrop {
@@ -817,9 +844,17 @@ private fun EclipseHomeShell(
                             }
 
                             Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                if (readOnlyOffline) {
+                                if (!isOnline) {
                                     OfflineCachedBanner(
-                                        onReturnToGate = { smartHomeVm.setViewCachedOffline(false) },
+                                        isGuestMode = isDeviceOnlyMode,
+                                        onRetryConnection = {
+                                            val connected = smartHomeVm.retryConnection()
+                                            if (!connected) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Your Internet connexion is missing, return later.")
+                                                }
+                                            }
+                                        },
                                         onOpenSos = { showSosSheet = true }
                                     )
                                 }
@@ -864,9 +899,8 @@ private fun EclipseHomeShell(
                                                         alerts = alerts,
                                                         walletState = walletState,
                                                         customBadgeBase64 = preferences.customBadgeBase64,
-                                                        linkedEcosystemCount = linkedEcosystems.count { it.linked },
-                                                        smartThingsLinked = smartThingsLinked,
                                                         readOnlyOffline = readOnlyOffline,
+                                                        aiOffline = aiOffline,
                                                         isGeneratingCustomFunction = isGeneratingCustomFunction,
                                                         onOpenVirtualHouseMap = openVirtualHouseIfPremium,
                                                         onToggleDevice = smartHomeVm::toggleDevice,
@@ -925,6 +959,7 @@ private fun EclipseHomeShell(
                                                 selectedRoom = selectedRoom,
                                                 isPremium = walletState.isPremium,
                                                 readOnlyOffline = readOnlyOffline,
+                                                aiOffline = aiOffline,
                                                 isDeviceOnlyMode = isDeviceOnlyMode,
                                                 isGeneratingCustomFunction = isGeneratingCustomFunction,
                                                 onSelectRoom = smartHomeVm::selectRoom,
@@ -955,7 +990,8 @@ private fun EclipseHomeShell(
                                                 rules = rules,
                                                 sensors = sensors,
                                                 devices = devices,
-                                                readOnlyOffline = readOnlyOffline,
+                                                readOnlyOffline = false,
+                                                aiOffline = aiOffline,
                                                 isFullPremium = walletState.isFullPremium,
                                                 onGenerateFullRoutine = { prompt ->
                                                     aiVm.generateFullRoutine(
@@ -1012,8 +1048,10 @@ private fun EclipseHomeShell(
                                                 inputState = aiInputState,
                                                 devices = devices,
                                                 walletState = walletState,
-                                                readOnlyOffline = readOnlyOffline,
+                                                readOnlyOffline = aiOffline,
                                                 isImeVisible = isImeVisible,
+                                                quotaReachedEvent = quotaReachedEvent,
+                                                onConsumeQuotaReachedEvent = aiVm::consumeQuotaReachedEvent,
                                                 isModelLocked = { model ->
                                                     aiVm.isModelLocked(
                                                         model = model,
@@ -1041,6 +1079,11 @@ private fun EclipseHomeShell(
                                                 },
                                                 onAttachMultipleFileUris = { uris ->
                                                     aiVm.attachMultipleFiles(uris) { warning ->
+                                                        scope.launch { snackbarHostState.showSnackbar(warning) }
+                                                    }
+                                                },
+                                                onAttachMultipleLocalFiles = { files ->
+                                                    aiVm.attachMultipleLocalFiles(files) { warning ->
                                                         scope.launch { snackbarHostState.showSnackbar(warning) }
                                                     }
                                                 },
@@ -1158,6 +1201,57 @@ private fun EclipseHomeShell(
                                                 onShowFileNotice = { notice ->
                                                     scope.launch { snackbarHostState.showSnackbar(notice) }
                                                 },
+                                                thinkingLevel = thinkingLevel,
+                                                onSelectThinkingLevel = aiVm::selectThinkingLevel,
+                                                workMode = workMode,
+                                                onSelectWorkMode = aiVm::selectWorkMode,
+                                                onOpenHpsBackgroundThreat = aiVm::openBackgroundThreatReport,
+                                                hpsGhostModeEnabled = hpsGhostModeEnabled,
+                                                hpsVaultThreads = hpsVaultThreads,
+                                                hpsIsScanning = hpsIsScanning,
+                                                hpsSecurityMode = automationState.securityMode,
+                                                hpsAlerts = hpsAlerts,
+                                                onToggleHpsGhostMode = aiVm::toggleHpsGhostMode,
+                                                onLoadHpsVaultThread = aiVm::loadHpsVaultThread,
+                                                onDeleteHpsVaultThread = aiVm::deleteHpsVaultThread,
+                                                onShredHpsVault = aiVm::shredHpsVault,
+                                                onRunHpsHomeAudit = {
+                                                    aiVm.runHpsHomeAudit(
+                                                        devices = devices,
+                                                        sensors = sensors,
+                                                        securityMode = automationState.securityMode
+                                                    )
+                                                },
+                                                onScanHpsContent = aiVm::scanHpsSuspiciousContent,
+                                                onInspectHpsFileUri = aiVm::inspectHpsPickedFile,
+                                                onHpsQuickAction = { action ->
+                                                    when (action) {
+                                                        com.example.core.ThreatQuickAction.LOCK_ALL_DOORS -> {
+                                                            devices
+                                                                .filter { it.parsedType == com.example.data.model.DeviceType.LOCK && !it.powerOn }
+                                                                .forEach { smartHomeVm.toggleDevice(it) }
+                                                            scope.launch { snackbarHostState.showSnackbar("Locking all open door locks.") }
+                                                        }
+                                                        com.example.core.ThreatQuickAction.ARM_AWAY -> {
+                                                            smartHomeVm.setSecurityMode(com.example.data.model.HouseholdSecurityMode.ARMED_AWAY)
+                                                        }
+                                                        com.example.core.ThreatQuickAction.ARM_STAY -> {
+                                                            smartHomeVm.setSecurityMode(com.example.data.model.HouseholdSecurityMode.ARMED_STAY)
+                                                        }
+                                                        com.example.core.ThreatQuickAction.DISARM -> {
+                                                            smartHomeVm.setSecurityMode(com.example.data.model.HouseholdSecurityMode.DISARMED)
+                                                        }
+                                                        com.example.core.ThreatQuickAction.RUN_AUDIT -> {
+                                                            aiVm.runHpsHomeAudit(
+                                                                devices = devices,
+                                                                sensors = sensors,
+                                                                securityMode = automationState.securityMode
+                                                            )
+                                                        }
+                                                        com.example.core.ThreatQuickAction.NONE -> Unit
+                                                    }
+                                                },
+                                                onHpsSetSecurityMode = smartHomeVm::setSecurityMode,
                                                 extraBottomPadding = floatingBarClearance
                                             )
 
@@ -1167,7 +1261,6 @@ private fun EclipseHomeShell(
                                                 walletState = walletState,
                                                 preferences = preferences,
                                                 cloudSyncState = cloudSyncState,
-                                                linkedEcosystems = linkedEcosystems,
                                                 isGeneratingLogo = isGeneratingLogo,
                                                 admins = admins,
                                                 outgoingInvitations = outgoingInvitations,
@@ -1193,26 +1286,17 @@ private fun EclipseHomeShell(
                                                 generatedAiSvgLogo = generatedAiSvgLogo,
                                                 onGenerateAiSvgLogo = accountVm::generateAiSvgLogo,
                                                 onApplyGeneratedAiSvgLogo = accountVm::applyGeneratedAiSvgLogo,
-                                                onToggleEcosystem = { eco, link, label ->
-                                                    accountVm.toggleTrustedEcosystem(eco, link, label, devices.size)
-                                                },
-                                                onImportEcosystemDevices = { eco, templates ->
-                                                    val isInstalled = TrustedAppChecker.isInstalled(context, eco)
-                                                    val isLinked = linkedEcosystems.any { it.provider == eco.providerId && it.linked }
-                                                    smartHomeVm.importDevicesFromEcosystem(
-                                                        ecosystem = eco,
-                                                        templates = templates,
-                                                        isPremium = walletState.isPremium,
-                                                        isInstalled = isInstalled,
-                                                        isLinked = isLinked
-                                                    )
-                                                },
                                                 onToggleAiSkill = accountVm::toggleAiSkill,
                                                 onEnableAllAiSkills = accountVm::enableAllAiSkills,
                                                 onOpenStudioSection = { sec -> activeStudioSection = sec },
                                                 onOpenGiftDialog = {
                                                     if (isDeviceOnlyMode) {
                                                         onExitGuest()
+                                                    } else if (!isOnline) {
+                                                        offlineDialogDismissed = false
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar("Your Internet connexion is missing, return later.")
+                                                        }
                                                     } else {
                                                         accountVm.clearGiftDialogError()
                                                         showGiftDialog = true
@@ -1291,8 +1375,6 @@ private fun EclipseHomeShell(
                                 devices = devices,
                                 sensors = sensors,
                                 routines = routines,
-                                smartThingsInstalled = smartThingsInstalled,
-                                smartThingsLinked = smartThingsLinked,
                                 readOnlyOffline = readOnlyOffline,
                                 isGeneratingCustomFunction = isGeneratingCustomFunction,
                                 onBack = { showVirtualHouseMap = false },
@@ -1308,21 +1390,7 @@ private fun EclipseHomeShell(
                                     )
                                 },
                                 onRunRoutine = smartHomeVm::runRoutine,
-                                onOpenAddDevice = { addDeviceFromSensors = false },
-                                onSyncSmartThingsMap = {
-                                    smartHomeVm.importDevicesFromEcosystem(
-                                        ecosystem = TrustedEcosystem.SMARTTHINGS,
-                                        templates = TrustedEcosystem.SMARTTHINGS.importableTemplates(),
-                                        isPremium = walletState.isPremium,
-                                        isInstalled = smartThingsInstalled,
-                                        isLinked = smartThingsLinked
-                                    )
-                                },
-                                onOpenSmartThingsApp = {
-                                    if (!TrustedAppChecker.openInstalledApp(context, TrustedEcosystem.SMARTTHINGS)) {
-                                        TrustedAppChecker.openPlayStoreInstall(context, TrustedEcosystem.SMARTTHINGS)
-                                    }
-                                }
+                                onOpenAddDevice = { addDeviceFromSensors = false }
                             )
                         }
 
@@ -1526,10 +1594,18 @@ private fun EclipseHomeShell(
             DeviceToolsSheet(
                 device = toolsDevice,
                 readOnlyOffline = readOnlyOffline,
+                aiOffline = aiOffline,
                 isPremium = walletState.isPremium,
                 isGeneratingCustomFunction = isGeneratingCustomFunction,
                 lanStatus = lanStatusByDeviceId[toolsDevice.id],
                 onTestLan = { smartHomeVm.testDeviceLan(toolsDevice) },
+                onPairSamsungTv = { smartHomeVm.pairSamsungTv(toolsDevice) },
+                onSendSamsungTvKey = { key, updates, nextVol ->
+                    smartHomeVm.sendSamsungTvKey(toolsDevice, key, updates, nextVol)
+                },
+                onLaunchSamsungTvApp = { tvApp ->
+                    smartHomeVm.launchSamsungTvApp(toolsDevice, tvApp.appId, tvApp.label)
+                },
                 onUpdateLocalConnection = { ip, port, protoId, onUrl, offUrl, mac, ble ->
                     smartHomeVm.updateDeviceLocalConnection(
                         device = toolsDevice,
@@ -1625,7 +1701,6 @@ private fun EclipseHomeShell(
                 preferences = preferences,
                 aiThreads = aiThreads,
                 activityLogs = activityLogs,
-                linkedEcosystems = linkedEcosystems,
                 isGeneratingLogo = isGeneratingLogo,
                 onRedeemPremiumLite = accountVm::redeemPremiumLiteWithCoins,
                 onRedeemPremium = accountVm::redeemPremiumWithCoins,
@@ -1644,9 +1719,6 @@ private fun EclipseHomeShell(
                 generatedAiSvgLogo = generatedAiSvgLogo,
                 onGenerateAiSvgLogo = accountVm::generateAiSvgLogo,
                 onApplyGeneratedAiSvgLogo = accountVm::applyGeneratedAiSvgLogo,
-                onToggleEcosystem = { eco, link, label ->
-                    accountVm.toggleTrustedEcosystem(eco, link, label, devices.size)
-                },
                 onLoadAiThread = { thread ->
                     aiVm.loadSavedThread(thread)
                     currentTab = AppTab.AI
@@ -1656,6 +1728,11 @@ private fun EclipseHomeShell(
                     if (isDeviceOnlyMode) {
                         activeStudioSection = null
                         onExitGuest()
+                    } else if (!isOnline) {
+                        offlineDialogDismissed = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Your Internet connexion is missing, return later.")
+                        }
                     } else {
                         accountVm.clearGiftDialogError()
                         showGiftDialog = true
@@ -1733,7 +1810,28 @@ private fun EclipseHomeShell(
             )
         }
 
-        if (!isDeviceOnlyMode && walletState.shouldShowInitialTrialPrompt && activeStudioSection == null && !showGiftDialog && !showWhatsNewDialog && !showTutorialDialog && activeReceivedGiftPopup == null) {
+        val announcedModel = unannouncedModelToShow
+        if (announcedModel != null && !showWhatsNewDialog && !showTutorialDialog && activeStudioSection == null && !showGiftDialog) {
+            com.example.ui.components.NewModelAnnouncementDialog(
+                model = announcedModel,
+                onTryIt = {
+                    experiencePrefs.markModelAnnounced(announcedModel.id)
+                    unannouncedModelToShow = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.entries.map { it.id })?.let { EclipseAiModel.fromId(it) }
+                    currentTab = AppTab.AI
+                    if (walletState.canAccessModel(announcedModel) || walletState.isFullPremium) {
+                        aiVm.selectModel(announcedModel)
+                    } else {
+                        activeStudioSection = StudioSheetSection.PLANS_COINS
+                    }
+                },
+                onDismiss = {
+                    experiencePrefs.markModelAnnounced(announcedModel.id)
+                    unannouncedModelToShow = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.entries.map { it.id })?.let { EclipseAiModel.fromId(it) }
+                }
+            )
+        }
+
+        if (!isDeviceOnlyMode && walletState.shouldShowInitialTrialPrompt && activeStudioSection == null && !showGiftDialog && !showWhatsNewDialog && !showTutorialDialog && unannouncedModelToShow == null && activeReceivedGiftPopup == null) {
             TrialStartPromptDialog(
                 onStartTrial = accountVm::startSevenDayTrial,
                 onLater = accountVm::dismissTrialPrompt
@@ -1756,6 +1854,9 @@ private fun EclipseHomeShell(
                 currentCoins = walletState.coins,
                 senderTier = walletState.tier,
                 hasFreeGiftingPass = walletState.hasActiveFreeGiftingPass,
+                freeGiftingCredits = walletState.giftedFreeGiftingCredits,
+                isPermanentFreeGifting = walletState.giftedFreeGiftingPermanent,
+                isOnline = isOnline,
                 senderDisplayName = currentUserName,
                 isFullPremium = walletState.isFullPremium,
                 isSending = isSendingGift,
@@ -1765,19 +1866,32 @@ private fun EclipseHomeShell(
                     accountVm.calculateGiftDurationQuote(text, giftType)
                 },
                 onSendGift = { email, giftType, duration, quote, hideSenderName ->
-                    accountVm.sendTierGift(
-                        recipientEmail = email,
-                        giftType = giftType,
-                        duration = duration,
-                        quote = quote,
-                        hideSenderName = hideSenderName,
-                        senderDisplayName = currentUserName
-                    )
+                    if (!isOnline) {
+                        offlineDialogDismissed = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Your Internet connexion is missing, return later.")
+                        }
+                    } else {
+                        accountVm.sendTierGift(
+                            recipientEmail = email,
+                            giftType = giftType,
+                            duration = duration,
+                            quote = quote,
+                            hideSenderName = hideSenderName,
+                            senderDisplayName = currentUserName
+                        )
+                    }
                 },
                 onDismiss = {
                     accountVm.clearGiftDialogError()
                     showGiftDialog = false
                 }
+            )
+        }
+
+        if (showOfflinePopup) {
+            OfflineMissingDialog(
+                onOk = { offlineDialogDismissed = true }
             )
         }
 
@@ -1788,7 +1902,14 @@ private fun EclipseHomeShell(
                 onOpenGiftDialog = if (!isDeviceOnlyMode && giftPopup.giftType == com.example.data.model.GiftType.FREE_GIFTING) {
                     {
                         accountVm.dismissCurrentReceivedGiftPopup()
-                        showGiftDialog = true
+                        if (!isOnline) {
+                            offlineDialogDismissed = false
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Your Internet connexion is missing, return later.")
+                            }
+                        } else {
+                            showGiftDialog = true
+                        }
                     }
                 } else null
             )

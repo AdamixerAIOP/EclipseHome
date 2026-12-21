@@ -41,12 +41,9 @@ import com.example.data.model.AiSkill
 import com.example.data.model.AnimationStyleSetting
 import com.example.data.model.CloudSyncUiState
 import com.example.data.model.CustomThemePreset
-import com.example.data.model.EcosystemDeviceTemplate
 import com.example.data.model.EmergencyAlert
 import com.example.data.model.LauncherLogoPreset
-import com.example.data.model.LinkedEcosystemDoc
 import com.example.data.model.ThemeModeSetting
-import com.example.data.model.TrustedEcosystem
 import com.example.data.model.UserPreferencesDoc
 import com.example.data.model.WalletUiState
 import com.example.ui.theme.CrimsonSos
@@ -60,7 +57,6 @@ fun MenuHubScreen(
     walletState: WalletUiState,
     preferences: UserPreferencesDoc,
     cloudSyncState: CloudSyncUiState,
-    linkedEcosystems: List<LinkedEcosystemDoc>,
     isGeneratingLogo: Boolean,
     admins: List<AdminContact>,
     outgoingInvitations: List<AdminInvitation>,
@@ -86,8 +82,6 @@ fun MenuHubScreen(
     generatedAiSvgLogo: com.example.ui.viewmodel.GeneratedAiSvgLogoState? = null,
     onGenerateAiSvgLogo: (String) -> Unit = {},
     onApplyGeneratedAiSvgLogo: () -> Unit = {},
-    onToggleEcosystem: (TrustedEcosystem, Boolean, String) -> Unit,
-    onImportEcosystemDevices: (TrustedEcosystem, List<EcosystemDeviceTemplate>) -> Unit,
     onToggleAiSkill: (AiSkill, Boolean) -> Unit,
     onEnableAllAiSkills: () -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
@@ -265,7 +259,6 @@ fun MenuHubScreen(
                 walletState = walletState,
                 preferences = preferences,
                 cloudSyncState = cloudSyncState,
-                linkedEcosystems = linkedEcosystems,
                 isGeneratingLogo = isGeneratingLogo,
                 onSyncCloudNow = onSyncCloudNow,
                 onSelectThemeMode = onSelectThemeMode,
@@ -284,8 +277,6 @@ fun MenuHubScreen(
                 generatedAiSvgLogo = generatedAiSvgLogo,
                 onGenerateAiSvgLogo = onGenerateAiSvgLogo,
                 onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo,
-                onToggleEcosystem = onToggleEcosystem,
-                onImportEcosystemDevices = onImportEcosystemDevices,
                 onToggleAiSkill = onToggleAiSkill,
                 onEnableAllAiSkills = onEnableAllAiSkills,
                 onOpenStudioSection = onOpenStudioSection,

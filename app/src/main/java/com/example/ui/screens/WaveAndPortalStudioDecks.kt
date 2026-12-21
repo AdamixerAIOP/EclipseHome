@@ -236,7 +236,7 @@ fun WaveAudioStudioDeck(
                         color = palette.inkPrimary
                     )
                     Text(
-                        text = "Audio & music editing • Gemini 4 Helium",
+                        text = "Audio & music editing",
                         style = MaterialTheme.typography.labelSmall,
                         color = WaveTealAccent
                     )
@@ -457,7 +457,7 @@ fun PortalVisualStudioDeck(
                         color = palette.inkPrimary
                     )
                     Text(
-                        text = "Create AI SVG art, camera coach & edit • Gemini 4 Helium",
+                        text = "Create AI SVG art, camera coach & edit",
                         style = MaterialTheme.typography.labelSmall,
                         color = PortalVioletAccent
                     )

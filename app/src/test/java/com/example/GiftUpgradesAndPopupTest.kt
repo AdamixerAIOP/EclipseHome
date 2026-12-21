@@ -36,9 +36,9 @@ class GiftUpgradesAndPopupTest {
     fun `free gifting pricing and tier discounts match exact specifications`() {
         val regular = "user@example.com"
 
-        // Free tier base pricing
-        assertEquals(150, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.FREE))
-        assertEquals(350, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.PERMANENT, regular, EclipseTier.FREE))
+        // Free tier base pricing (1 free gifting = 950c, Permanent = 3500c)
+        assertEquals(950, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.FREE))
+        assertEquals(3500, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.PERMANENT, regular, EclipseTier.FREE))
         assertEquals(300, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_LITE, GiftDuration.ONE_YEAR, regular, EclipseTier.FREE))
         assertEquals(600, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_FULL, GiftDuration.ONE_YEAR, regular, EclipseTier.FREE))
 
@@ -47,19 +47,21 @@ class GiftUpgradesAndPopupTest {
         assertEquals(300, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_LITE, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_LITE))
         assertEquals(450, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_FULL, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_LITE))
         assertEquals(563, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_FULL, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_LITE))
-        assertEquals(113, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_LITE))
-        assertEquals(263, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_LITE))
+        assertEquals(713, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_LITE))
+        assertEquals(2625, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_LITE))
 
         // Premium (Full): 75% off
         assertEquals(75, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_LITE, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_FULL))
         assertEquals(100, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_LITE, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_FULL))
         assertEquals(150, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_FULL, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_FULL))
         assertEquals(188, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_FULL, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_FULL))
-        assertEquals(38, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_FULL))
-        assertEquals(88, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_FULL))
+        assertEquals(238, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_FULL))
+        assertEquals(875, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.PERMANENT, regular, EclipseTier.PREMIUM_FULL))
 
-        // Free Gifting Pass & Owner: 100% off (0 coins)
+        // Free Gifting Pass makes Lite/Premium 0c, but Free Gifting itself still requires coins (Owner stays free)
         assertEquals(0, EclipsePlanLimits.giftCostCoins(GiftType.PREMIUM_FULL, GiftDuration.PERMANENT, regular, EclipseTier.FREE, hasFreeGiftingPass = true))
+        assertEquals(950, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.FREE, hasFreeGiftingPass = true))
+        assertEquals(238, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.ONE_YEAR, regular, EclipseTier.PREMIUM_FULL, hasFreeGiftingPass = true))
         assertEquals(0, EclipsePlanLimits.giftCostCoins(GiftType.FREE_GIFTING, GiftDuration.PERMANENT, EclipsePlanLimits.OWNER_LIFETIME_EMAIL, EclipseTier.FREE))
     }
 
@@ -93,11 +95,11 @@ class GiftUpgradesAndPopupTest {
         // Premium 75% off badge is shown
         composeTestRule.onNodeWithTag("gift_discount_badge").performScrollTo().assertTextContains("75% OFF", substring = true)
 
-        // Select Free Gifting third option (1 year = 150c base -> 38c with 75% Premium discount)
+        // Select Free Gifting third option (1 credit = 950c base -> 238c with 75% Premium discount)
         composeTestRule.onNodeWithTag("gift_tier_free_gifting").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("gift_cost_label").performScrollTo().assertTextContains("38 Coins")
-        composeTestRule.onNodeWithTag("gift_base_cost_label").performScrollTo().assertTextContains("150c")
+        composeTestRule.onNodeWithTag("gift_cost_label").performScrollTo().assertTextContains("238 Coins")
+        composeTestRule.onNodeWithTag("gift_base_cost_label").performScrollTo().assertTextContains("950c")
 
         // Switch sender privacy to "Do not show my name"
         composeTestRule.onNodeWithTag("gift_hide_name_option").performScrollTo().performClick()
@@ -106,7 +108,7 @@ class GiftUpgradesAndPopupTest {
 
         assertEquals(GiftType.FREE_GIFTING, sentGiftType)
         assertEquals(true, sentHideName)
-        assertEquals(38, sentCost)
+        assertEquals(238, sentCost)
     }
 
     @Test

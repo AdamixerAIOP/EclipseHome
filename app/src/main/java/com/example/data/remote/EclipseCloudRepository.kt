@@ -13,6 +13,7 @@ import com.example.data.local.OfflineCacheDao
 import com.example.data.model.ActivityLogDoc
 import com.example.data.model.AiThreadDoc
 import com.example.data.model.CustomThemePreset
+import com.example.data.model.EclipseAiModel
 import com.example.data.model.EclipsePlanLimits
 import com.example.data.model.EclipseTier
 import com.example.data.model.GiftDuration
@@ -210,6 +211,21 @@ class EclipseCloudRepository(
                 val freeTokens = (snap.get("freeTokensRemaining") as? Number)?.toInt()
                     ?: EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
                 val refillMs = (snap.get("lastTokenRefillEpochMs") as? Number)?.toLong() ?: 0L
+                val limitReachedMs = (snap.get("tokenLimitReachedAtMs") as? Number)?.toLong() ?: 0L
+                val modelUsedMap = mapOf(
+                    EclipseAiModel.HELIUM.id to ((snap.get("heliumTokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                    EclipseAiModel.HYDROGEN.id to ((snap.get("hydrogenTokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                    EclipseAiModel.RADIUM.id to ((snap.get("radiumTokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                    EclipseAiModel.LIGHT_3_5.id to ((snap.get("light35TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                    EclipseAiModel.WAVE_3_7.id to ((snap.get("wave37TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                    EclipseAiModel.PORTAL_3_9.id to ((snap.get("portal39TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                )
+                @Suppress("UNCHECKED_CAST")
+                val rawTimers = snap.get("modelLimitReachedAtMs") as? Map<String, Any?>
+                val modelTimersMap = rawTimers?.mapNotNull { (k, v) ->
+                    val ts = (v as? Number)?.toLong() ?: 0L
+                    if (k.isNotBlank() && ts > 0L) k to ts else null
+                }?.toMap().orEmpty()
                 val trialStartedMs = (snap.get("trialStartedAtMs") as? Number)?.toLong() ?: 0L
                 val trialExpiresMs = (snap.get("trialExpiresAtMs") as? Number)?.toLong() ?: 0L
                 val trialDismissed = snap.getBoolean("trialPromptDismissed") ?: false
@@ -219,8 +235,11 @@ class EclipseCloudRepository(
                 val giftedLitePerm = snap.getBoolean("giftedLitePermanent") ?: false
                 val giftedPremPerm = snap.getBoolean("giftedPremiumPermanent") ?: false
                 val giftedFreeGiftingUntil = (snap.get("giftedFreeGiftingUntilMs") as? Number)?.toLong() ?: 0L
+                val giftedFreeGiftingCredits = (snap.get("giftedFreeGiftingCredits") as? Number)?.toInt() ?: 0
                 val giftedFreeGiftingPerm = snap.getBoolean("giftedFreeGiftingPermanent") ?: false
                 val cloudLastGiftId = snap.getString("lastClaimedGiftId").orEmpty()
+                val yearlyClaimed = snap.getBoolean("yearlyStreakRewardClaimed") ?: false
+                val yearlyPremiumUntil = (snap.get("yearlyStreakPremiumUntilMs") as? Number)?.toLong() ?: 0L
                 val serverMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: System.currentTimeMillis()
 
                 walletStore.mergeWithCloudWallet(
@@ -243,8 +262,14 @@ class EclipseCloudRepository(
                     cloudGiftedLitePermanent = giftedLitePerm,
                     cloudGiftedPremiumPermanent = giftedPremPerm,
                     cloudGiftedFreeGiftingUntilMs = giftedFreeGiftingUntil,
+                    cloudGiftedFreeGiftingCredits = giftedFreeGiftingCredits,
                     cloudGiftedFreeGiftingPermanent = giftedFreeGiftingPerm,
-                    cloudLastClaimedGiftId = cloudLastGiftId
+                    cloudLastClaimedGiftId = cloudLastGiftId,
+                    cloudYearlyStreakRewardClaimed = yearlyClaimed,
+                    cloudYearlyStreakPremiumUntilMs = yearlyPremiumUntil,
+                    cloudTokenLimitReachedAtMs = limitReachedMs,
+                    cloudModelTokensUsed = modelUsedMap,
+                    cloudModelLimitReachedAtMs = modelTimersMap
                 )
             }
             val (_, claimedNow) = walletStore.claimGoogleSignInBonusIfEligible()
@@ -252,6 +277,7 @@ class EclipseCloudRepository(
             val hasLocalGiftState = payloadBeforePush.giftedPremiumPermanent ||
                 payloadBeforePush.giftedLitePermanent ||
                 payloadBeforePush.giftedFreeGiftingPermanent ||
+                payloadBeforePush.giftedFreeGiftingCredits > 0 ||
                 payloadBeforePush.giftedPremiumUntilMs > 0L ||
                 payloadBeforePush.giftedLiteUntilMs > 0L ||
                 payloadBeforePush.giftedFreeGiftingUntilMs > 0L
@@ -330,9 +356,21 @@ class EclipseCloudRepository(
                 "giftedLitePermanent" to payload.giftedLitePermanent,
                 "giftedPremiumPermanent" to payload.giftedPremiumPermanent,
                 "giftedFreeGiftingUntilMs" to payload.giftedFreeGiftingUntilMs.coerceAtLeast(0L),
+                "giftedFreeGiftingCredits" to payload.giftedFreeGiftingCredits.coerceIn(0, 1_000),
                 "giftedFreeGiftingPermanent" to payload.giftedFreeGiftingPermanent,
+                "yearlyStreakRewardClaimed" to payload.yearlyStreakRewardClaimed,
+                "yearlyStreakPremiumUntilMs" to payload.yearlyStreakPremiumUntilMs.coerceAtLeast(0L),
                 "freeTokensRemaining" to payload.freeTokensRemaining.coerceIn(0, poolCap),
+                "heliumTokensUsed" to payload.heliumTokensUsed.coerceAtLeast(0L),
+                "hydrogenTokensUsed" to payload.hydrogenTokensUsed.coerceAtLeast(0L),
+                "radiumTokensUsed" to payload.radiumTokensUsed.coerceAtLeast(0L),
+                "light35TokensUsed" to payload.light35TokensUsed.coerceAtLeast(0L),
+                "wave37TokensUsed" to payload.wave37TokensUsed.coerceAtLeast(0L),
+                "portal39TokensUsed" to payload.portal39TokensUsed.coerceAtLeast(0L),
+                "uraniumTokensUsed" to payload.uraniumTokensUsed.coerceAtLeast(0L),
                 "lastTokenRefillEpochMs" to payload.lastTokenRefillEpochMs,
+                "tokenLimitReachedAtMs" to payload.tokenLimitReachedAtMs.coerceAtLeast(0L),
+                "modelLimitReachedAtMs" to payload.modelLimitReachedAtMs.filterValues { it > 0L },
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val effectiveLastGiftId = lastClaimedGiftId?.trim()?.takeIf { it.isNotBlank() }
@@ -418,12 +456,23 @@ class EclipseCloudRepository(
             return Result.failure(IllegalArgumentException("You cannot gift a plan to yourself."))
         }
 
+        val isOwnerSender = EclipsePlanLimits.isOwnerEmail(normalizedSender)
         val discountPercent = EclipsePlanLimits.giftingDiscountPercent(
             senderEmail = normalizedSender,
             senderTier = senderTier,
-            hasFreeGiftingPass = hasFreeGiftingPass
+            hasFreeGiftingPass = hasFreeGiftingPass,
+            giftType = giftType
         )
         val isFreeGift = discountPercent >= 100
+        val currentWalletPayload = walletStore.currentPayload()
+        val hasUnlimitedFreeGifting = currentWalletPayload.giftedFreeGiftingPermanent ||
+            (currentWalletPayload.giftedFreeGiftingUntilMs > 0L && currentWalletPayload.effectiveNowMs() < currentWalletPayload.giftedFreeGiftingUntilMs)
+        val shouldConsumeCredit = !isOwnerSender &&
+            giftType != GiftType.FREE_GIFTING &&
+            isFreeGift &&
+            !hasUnlimitedFreeGifting &&
+            currentWalletPayload.giftedFreeGiftingCredits > 0
+
         val effectiveQuote = quote
         val effectiveDuration = effectiveQuote?.durationEnum ?: duration
         val cost = if (isFreeGift) {
@@ -449,6 +498,11 @@ class EclipseCloudRepository(
             val spendRes = walletStore.spendCoinsForGift(cost)
             if (spendRes.isFailure) {
                 return Result.failure(IllegalStateException("INSUFFICIENT_COINS"))
+            }
+        } else if (shouldConsumeCredit) {
+            val creditRes = walletStore.consumeFreeGiftingCredit()
+            if (creditRes.isFailure) {
+                return Result.failure(IllegalStateException("No Free Gifting credits remaining."))
             }
         }
 
@@ -477,7 +531,7 @@ class EclipseCloudRepository(
                 giftMap["durationLabel"] = effectiveQuote.displayLabel.take(40)
             }
             db.collection("tierGifts").document(giftId).set(giftMap).await()
-            if (cost > 0) {
+            if (cost > 0 || shouldConsumeCredit) {
                 pushWalletToCloud(senderUid, createIfMissing = false, isPurchase = false)
             }
             recordActivity(
@@ -485,14 +539,20 @@ class EclipseCloudRepository(
                 isPremium = walletStore.walletState.value.hasPremiumLiteOrFull,
                 category = "GIFT",
                 title = "Gifted ${giftType.label}",
-                details = "$durationLabel to $normalizedRecipient (${if (cost == 0) "Free" else "$cost coins"}${if (hideSenderName) " • Anonymous" else ""})"
+                details = "$durationLabel to $normalizedRecipient (${when {
+                    cost == 0 && shouldConsumeCredit -> "1 free gifting credit"
+                    cost == 0 -> "Free"
+                    else -> "$cost coins"
+                }}${if (hideSenderName) " • Anonymous" else ""})"
             )
             Result.success(cost)
         } catch (e: CancellationException) {
             if (cost > 0) walletStore.refundGiftCoins(cost)
+            if (shouldConsumeCredit) walletStore.refundFreeGiftingCredit()
             throw e
         } catch (e: Exception) {
             if (cost > 0) walletStore.refundGiftCoins(cost)
+            if (shouldConsumeCredit) walletStore.refundFreeGiftingCredit()
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
@@ -545,8 +605,21 @@ class EclipseCloudRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                val displayLabel = gift.durationLabel.ifBlank { duration.label }
-                walletStore.applyReceivedGift(giftType, duration, gift.durationDays, claimedGiftId = doc.id)
+                val creditAmount = gift.durationAmount.coerceAtLeast(1)
+                val displayLabel = when {
+                    giftType == GiftType.FREE_GIFTING && duration == GiftDuration.PERMANENT -> "Permanent"
+                    giftType == GiftType.FREE_GIFTING -> gift.durationLabel.ifBlank {
+                        "$creditAmount ${if (creditAmount == 1) "free gifting" else "free giftings"}"
+                    }
+                    else -> gift.durationLabel.ifBlank { duration.label }
+                }
+                walletStore.applyReceivedGift(
+                    giftType = giftType,
+                    duration = duration,
+                    durationDays = gift.durationDays,
+                    claimedGiftId = doc.id,
+                    creditCount = creditAmount
+                )
                 pushWalletToCloud(
                     userId = userId,
                     createIfMissing = true,
@@ -968,58 +1041,5 @@ class EclipseCloudRepository(
                     )
                 }
             }
-    }
-
-    suspend fun setTrustedEcosystemLink(
-        userId: String,
-        isPremium: Boolean,
-        providerInput: String,
-        linked: Boolean,
-        accountLabel: String,
-        syncedDeviceCount: Int
-    ): Result<Unit> {
-        if (!isPremium) {
-            return Result.failure(IllegalStateException("EclipseHome Premium is required to link external smart-home ecosystems."))
-        }
-        val provider = TrustedEcosystem.fromRaw(providerInput)
-            ?: return Result.failure(
-                SecurityException("Security policy allows linking only SmartThings, Google Home, or SmartLife.")
-            )
-        if (isGuest(userId)) {
-            return Result.failure(IllegalStateException("Google Sign-In is required to sync linked ecosystems."))
-        }
-        val path = "users/$userId/linkedEcosystems/${provider.providerId}"
-        return try {
-            requireSignedInUid(userId)
-            val docRef = db.collection("users").document(userId)
-                .collection("linkedEcosystems").document(provider.providerId)
-            val exists = docRef.get().await().exists()
-            val map = mapOf(
-                "userId" to userId,
-                "provider" to provider.providerId,
-                "linked" to linked,
-                "accountLabel" to accountLabel.trim().take(80),
-                "syncedDeviceCount" to syncedDeviceCount.coerceIn(0, 1000),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!exists) {
-                docRef.set(map + ("createdAt" to FieldValue.serverTimestamp())).await()
-            } else {
-                docRef.update(map - listOf("userId", "provider")).await()
-            }
-            recordActivity(
-                userId = userId,
-                isPremium = true,
-                category = "ECOSYSTEM",
-                title = "${provider.displayName} ${if (linked) "Linked" else "Unlinked"}",
-                details = if (linked) "Synced $syncedDeviceCount compatible devices" else "Bridge disconnected"
-            )
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
-        }
     }
 }

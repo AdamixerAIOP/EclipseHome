@@ -127,9 +127,8 @@ fun PremiumHomeScreen(
     alerts: List<EmergencyAlert>,
     walletState: WalletUiState,
     customBadgeBase64: String,
-    linkedEcosystemCount: Int,
-    smartThingsLinked: Boolean,
     readOnlyOffline: Boolean,
+    aiOffline: Boolean = readOnlyOffline,
     isGeneratingCustomFunction: Boolean,
     onOpenVirtualHouseMap: () -> Unit,
     onToggleDevice: (SmartDevice) -> Unit,
@@ -209,8 +208,8 @@ fun PremiumHomeScreen(
             it.powerOn && it.parsedType in listOf(DeviceType.TV, DeviceType.PLUG, DeviceType.SPEAKER, DeviceType.FAN_PURIFIER)
         }
     }
-    val hubsCount = remember(devices, linkedEcosystemCount, hasActualData) {
-        if (!hasActualData && linkedEcosystemCount == 0) 0 else (devices.count { it.parsedType == DeviceType.SENSOR_HUB } + linkedEcosystemCount).coerceAtLeast(0)
+    val hubsCount = remember(devices, hasActualData) {
+        if (!hasActualData) 0 else devices.count { it.parsedType == DeviceType.SENSOR_HUB }
     }
     val contactOpened = remember(sensors, hasActualData) {
         if (!hasActualData) false else sensors.any {
@@ -754,13 +753,13 @@ fun PremiumHomeScreen(
                                     }
                                 } else {
                                     Text(
-                                        text = "Add reusable AI-powered functions to your linked SmartThings, Google Home, SmartLife, or Bluetooth devices using Eclipse AI 5 Uranium.",
+                                        text = "Add reusable AI-powered functions to your linked Bluetooth or local Wi-Fi devices using Eclipse AI 5 Uranium.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.inkSecondary
                                     )
                                     Button(
                                         onClick = { showUraniumQuickDialog = true },
-                                        enabled = !readOnlyOffline && devices.isNotEmpty(),
+                                        enabled = !aiOffline && !readOnlyOffline && devices.isNotEmpty(),
                                         colors = ButtonDefaults.buttonColors(containerColor = palette.primaryDeep),
                                         shape = RoundedCornerShape(999.dp)
                                     ) {
@@ -922,10 +921,10 @@ fun PremiumHomeScreen(
                 }
             }
 
-            // Virtual House Card (Quick 2D Floorplan Preview + SmartThings Map Sync)
+            // Virtual House Card (Quick 2D Floorplan Preview)
             item {
-                val roomCount = remember(devices, sensors, smartThingsLinked) {
-                    buildVirtualHouseTopology(devices, sensors, smartThingsLinked).size
+                val roomCount = remember(devices, sensors) {
+                    buildVirtualHouseTopology(devices, sensors).size
                 }
                 Surface(
                     onClick = onOpenVirtualHouseMap,
@@ -958,21 +957,6 @@ fun PremiumHomeScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = palette.inkPrimary
                                 )
-                                if (smartThingsLinked) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = palette.accent.copy(alpha = 0.14f)
-                                    ) {
-                                        Text(
-                                            text = "ST Map",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = palette.accent,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
                             }
                             Text(
                                 text = "$roomCount rooms • Lighting, Temp, Air & Energy layers + Uranium room controls",
@@ -1017,7 +1001,7 @@ fun PremiumHomeScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Tap + above to add a device or import from SmartThings, Google Home, or SmartLife.",
+                                text = "Tap + above to pair a Bluetooth device or add a local Wi-Fi device.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkSecondary
                             )
