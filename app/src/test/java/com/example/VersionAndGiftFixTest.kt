@@ -36,9 +36,9 @@ class VersionAndGiftFixTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `app version is bumped to 1_1 build 3 and version comparison is accurate`() {
-        assertEquals("1.1", BuildConfig.VERSION_NAME)
-        assertEquals(3, BuildConfig.VERSION_CODE)
+    fun `app version is bumped to 1_1_1 build 4 and version comparison is accurate`() {
+        assertEquals("1.1.1", BuildConfig.VERSION_NAME)
+        assertEquals(4, BuildConfig.VERSION_CODE)
 
         assertEquals(
             AppVersionStatus.OUTDATED,

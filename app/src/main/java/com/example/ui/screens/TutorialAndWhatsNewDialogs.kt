@@ -27,18 +27,22 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CardGiftcard
-import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Sensors
-import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.CheckCircle
+import com.example.core.tr
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -69,7 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-private data class WhatsNewHighlight(
+internal data class WhatsNewHighlight(
     val title: String,
     val description: String,
     val icon: ImageVector,
@@ -85,36 +89,54 @@ internal data class AppTutorialStep(
     val bullets: List<String>
 )
 
-private val WHATS_NEW_HIGHLIGHTS = listOf(
+internal val WHATS_NEW_HIGHLIGHTS = listOf(
     WhatsNewHighlight(
-        title = "Eclipse AI 3.7 Wave & 3.9 Portal",
-        description = "Create & edit music/audio with Wave and generate or enhance photos with Portal — plus custom logos for all 8 AI models.",
-        icon = Icons.Outlined.GraphicEq,
+        title = "All 240+ Google Translate Languages",
+        description = "Switch app language at the top of Settings with live cached UI translation, automatic RTL layout mirroring, and AI replies in your chosen language.",
+        icon = Icons.Outlined.Language,
         accent = Color(0xFF4285F4)
     ),
     WhatsNewHighlight(
-        title = "Redesigned Recent Chats Drawer",
-        description = "Browse conversations with Search, Notebooks, Status Filters (Ready, Needs attention, In progress), and long-press Share, Pin, Rename & Delete.",
-        icon = Icons.Outlined.Forum,
-        accent = Color(0xFF8B5CF6)
-    ),
-    WhatsNewHighlight(
-        title = "Fixed Google Cloud Sync",
-        description = "Reliable two-way cloud synchronization across your encrypted wallet, gifts, custom themes, AI threads, and activity history.",
-        icon = Icons.Outlined.CloudSync,
+        title = "Microphone & Voice Input Fix",
+        description = "Fixed non-responsive mics across AI Chat, Home Assist, AI Live, and Wave Audio Studio with multi-service & voice dialog fallback, hardened recording, and status pills.",
+        icon = Icons.Outlined.Mic,
         accent = Color(0xFF10B981)
     ),
     WhatsNewHighlight(
-        title = "Live App Version Verification",
-        description = "Know instantly if your EclipseHome build is up to date or outdated, with an automatic update banner and Settings check.",
-        icon = Icons.Outlined.SystemUpdate,
+        title = "Max (×3) & Ultra (×5) Thinking Warnings",
+        description = "Centered amber and crimson confirmation cards before enabling Max or Ultra thinking, with separate on-device \"Don't show again\" memory (unlimited Carbon skips warnings).",
+        icon = Icons.Outlined.WarningAmber,
         accent = Color(0xFFF59E0B)
     ),
     WhatsNewHighlight(
-        title = "Full Interactive App Tutorial",
-        description = "Walk through every smart home, AI, and security feature in a guided tour — replayable anytime in Settings.",
-        icon = Icons.Outlined.School,
+        title = "Liquid-Glass AI Popovers",
+        description = "Floating translucent menus with specular sheen and golden active pills across the model picker, mode selector, thinking menu, and Recent Chats drawer.",
+        icon = Icons.Outlined.Layers,
+        accent = Color(0xFF06B6D4)
+    ),
+    WhatsNewHighlight(
+        title = "Quota Limit Reached Alert",
+        description = "Obsidian modal with glowing coral-amber progress ring, exact token usage breakdown, Upgrade Plan action, and smart Switch to Hydrogen fallback.",
+        icon = Icons.Outlined.DataUsage,
+        accent = Color(0xFFEF4444)
+    ),
+    WhatsNewHighlight(
+        title = "Per-Model Token Quotas & 24h/8h Resets",
+        description = "Independent token caps for every Eclipse AI model: 24h Free resets, 3× caps with 8h resets on Premium-Lite, plus unlimited Carbon and Full Premium.",
+        icon = Icons.Outlined.Speed,
+        accent = Color(0xFF8B5CF6)
+    ),
+    WhatsNewHighlight(
+        title = "Eclipse AI 4.5 H.P.S & 30-Min Malware Guard",
+        description = "Play Protect-style APK & file inspector with scheduled 30-minute background scanning, boot receiver, threat alert notifications, and new-model announcements.",
+        icon = Icons.Outlined.Shield,
         accent = Color(0xFFEC4899)
+    ),
+    WhatsNewHighlight(
+        title = "Default & Plan Modes + Chat UI Redesign",
+        description = "Interactive Plan Mode cards in +, dark prompt bubbles, borderless markdown replies, floating scroll-to-bottom button, 5-level Thinking selector, and non-Veo skills unlocked on all models at ×2.",
+        icon = Icons.Outlined.AutoAwesome,
+        accent = Color(0xFF3B82F6)
     )
 )
 
@@ -228,7 +250,6 @@ fun WhatsNewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(24.dp)
             ) {
                 Row(
@@ -268,7 +289,7 @@ fun WhatsNewDialog(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "What's New in EclipseHome",
+                            text = tr("What's New in EclipseHome"),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = colorScheme.onSurface
@@ -284,7 +305,13 @@ fun WhatsNewDialog(
                 )
 
                 Spacer(Modifier.height(16.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     WHATS_NEW_HIGHLIGHTS.forEach { item ->
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -352,7 +379,7 @@ fun WhatsNewDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Take Tour", fontWeight = FontWeight.SemiBold)
+                        Text(tr("Take Tour"), fontWeight = FontWeight.SemiBold)
                     }
                     Button(
                         onClick = onDismiss,
@@ -362,7 +389,7 @@ fun WhatsNewDialog(
                             .testTag("whats_new_got_it_btn"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Text("Got It", fontWeight = FontWeight.Bold)
+                        Text(tr("Got It"), fontWeight = FontWeight.Bold)
                     }
                 }
             }

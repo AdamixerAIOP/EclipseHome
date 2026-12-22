@@ -241,6 +241,21 @@ fun SettingsScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
+    val languageManager = remember(context) { com.example.core.AppLanguageManager.getInstance(context) }
+    val languageState by languageManager.state.collectAsStateWithLifecycle()
+    var showLanguagePicker by remember { mutableStateOf(false) }
+
+    if (showLanguagePicker) {
+        com.example.ui.components.AppLanguagePickerDialog(
+            state = languageState,
+            onSelectLanguage = { chosen ->
+                showLanguagePicker = false
+                languageManager.selectLanguage(chosen.code)
+            },
+            onDismiss = { showLanguagePicker = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -263,13 +278,17 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "EclipseHome Settings",
+                            text = com.example.core.tr("EclipseHome Settings"),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = palette.inkPrimary
                         )
                         Text(
-                            text = if (isGuestMode) "Local Guest Profile" else currentUserEmail.ifBlank { "Google Account" },
+                            text = if (isGuestMode) {
+                                com.example.core.tr("Local Guest Profile")
+                            } else {
+                                currentUserEmail.ifBlank { com.example.core.tr("Google Account") }
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkSecondary
                         )
@@ -293,6 +312,15 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        // Top Language Selector Card (240+ Google Translate languages with live cached UI translation & RTL)
+        item {
+            com.example.ui.components.AppLanguageSettingsCard(
+                state = languageState,
+                onOpenPicker = { showLanguagePicker = true },
+                onRetry = { languageManager.retryCurrentTranslation() }
+            )
         }
 
         // 1. Google Cloud Sync Card
@@ -1158,7 +1186,7 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("What's New", maxLines = 1)
+                        Text(com.example.core.tr("What's New"), maxLines = 1)
                     }
                 }
             }

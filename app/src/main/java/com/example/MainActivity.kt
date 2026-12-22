@@ -771,7 +771,19 @@ private fun EclipseHomeShell(
     val readOnlyOffline = !isOnline && !isDeviceOnlyMode
     val showOfflinePopup = !isOnline && !offlineDialogDismissed
 
+    val languageManager = remember(context) { com.example.core.AppLanguageManager.getInstance(context) }
+    val languageState by languageManager.state.collectAsStateWithLifecycle()
+    val effectiveLayoutDir = if (languageState.isRtl) {
+        androidx.compose.ui.unit.LayoutDirection.Rtl
+    } else {
+        androidx.compose.ui.unit.LayoutDirection.Ltr
+    }
+
     EclipseHomeTheme(palette = resolvedPalette) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.example.core.LocalAppLanguageState provides languageState,
+            androidx.compose.ui.platform.LocalLayoutDirection provides effectiveLayoutDir
+        ) {
         if (true) {
             val householdName = (householdState as? UiState.Success)?.data?.name ?: "Eclipse Residence"
 
@@ -781,11 +793,11 @@ private fun EclipseHomeShell(
                     val isImeVisible = WindowInsets.isImeVisible
                     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     val floatingBarClearance = if (useRail || isImeVisible) 24.dp else 98.dp + navBarBottomInset
-                    val floatingNavItems = remember {
+                    val floatingNavItems = remember(languageState.language.code, languageState.translations) {
                         AppTab.entries.map { tab ->
                             FloatingNavItem(
                                 route = tab.route,
-                                label = tab.label,
+                                label = languageState.tr(tab.label),
                                 selectedIcon = tab.selectedIcon,
                                 unselectedIcon = tab.unselectedIcon,
                                 testTag = "nav_${tab.route}"
@@ -816,16 +828,17 @@ private fun EclipseHomeShell(
                                 ) {
                                     AppTab.entries.forEach { tab ->
                                         val selected = currentTab == tab
+                                        val translatedLabel = languageState.tr(tab.label)
                                         NavigationRailItem(
                                             selected = selected,
                                             onClick = { currentTab = tab },
                                             icon = {
                                                 Icon(
                                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = tab.label
+                                                    contentDescription = translatedLabel
                                                 )
                                             },
-                                            label = { Text(tab.label) },
+                                            label = { Text(translatedLabel) },
                                             colors = NavigationRailItemDefaults.colors(
                                                 selectedIconColor = resolvedPalette.navSelectedTint,
                                                 selectedTextColor = resolvedPalette.navSelectedTint,
@@ -1943,6 +1956,7 @@ private fun EclipseHomeShell(
                     dismissedOutdatedVersionCode = versionInfo.latestVersionCode
                 }
             )
+        }
         }
     }
 }

@@ -159,8 +159,8 @@ class TutorialWhatsNewAndDrawerTest {
         composeTestRule.onNodeWithText("VERSION 1.1").assertIsDisplayed()
         composeTestRule.onNodeWithText("What's New in EclipseHome").assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("whats_new_tutorial_btn").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("whats_new_got_it_btn").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("whats_new_tutorial_btn").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("whats_new_got_it_btn").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
         assertTrue(tourStarted)

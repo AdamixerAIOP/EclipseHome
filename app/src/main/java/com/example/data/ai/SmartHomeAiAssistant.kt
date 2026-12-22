@@ -363,7 +363,9 @@ class SmartHomeAiAssistant(
                     - Take direct home security actions (lock doors, turn cameras on, or call set_security_mode with ARMED_AWAY / ARMED_STAY / DISARMED) when requested or confirmed.
                     Be calm, authoritative, concise, and concrete. Always call real tools before claiming a home check or security action ran.$disabledNotice$depthCue
                 """.trimIndent()
-            } + depthCue
+            } + depthCue + com.example.core.AppLanguageManager.currentReplyLanguageInstruction().let {
+                if (it.isNotBlank()) "\n\nLANGUAGE REQUIREMENT: $it" else ""
+            }
         )
     }
 

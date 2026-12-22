@@ -143,58 +143,141 @@ fun WaveAudioStudioDeck(
     var recordedFile by remember { mutableStateOf<File?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var micPermissionFeedback by remember { mutableStateOf<com.example.core.VoiceCaptureState>(com.example.core.VoiceCaptureState.Idle) }
     var activeRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
+    fun buildWaveRecorder(
+        audioSource: Int,
+        outputFormat: Int,
+        audioEncoder: Int,
+        bitRate: Int,
+        sampleRate: Int,
+        outFile: File
+    ): MediaRecorder {
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        return try {
+            recorder.setAudioSource(audioSource)
+            recorder.setOutputFormat(outputFormat)
+            recorder.setAudioEncoder(audioEncoder)
+            recorder.setAudioEncodingBitRate(bitRate)
+            recorder.setAudioSamplingRate(sampleRate)
+            recorder.setOutputFile(outFile.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            recorder
+        } catch (err: Throwable) {
+            runCatching { recorder.reset() }
+            runCatching { recorder.release() }
+            runCatching { outFile.delete() }
+            throw err
+        }
+    }
+
     fun stopRecordingSafely(attach: Boolean) {
-        runCatching {
-            activeRecorder?.stop()
-        }
-        runCatching {
-            activeRecorder?.release()
-        }
+        val recorder = activeRecorder
         activeRecorder = null
+        val stoppedCleanly = recorder != null && runCatching { recorder.stop() }.isSuccess
+        if (recorder != null) {
+            runCatching { recorder.reset() }
+            runCatching { recorder.release() }
+        }
         isRecording = false
         val file = recordedFile
-        if (attach && file != null && file.exists() && file.length() > 0L) {
-            statusMessage = "Recorded ${recordSeconds}s clip ready"
-            onAttachRecordedAudio(file, "Wave Clip ${recordSeconds}s.m4a")
+        if (attach && stoppedCleanly && file != null && file.exists() && file.length() > 0L) {
+            statusMessage = "Recorded ${recordSeconds.coerceAtLeast(1)}s clip ready"
+            onAttachRecordedAudio(file, "Wave Clip ${recordSeconds.coerceAtLeast(1)}s.${file.extension}")
+        } else if (attach) {
+            runCatching { file?.delete() }
+            recordedFile = null
+            statusMessage = "Recording too short. Hold/record for at least 1 second."
         }
     }
 
     fun startRecording() {
-        runCatching {
-            val outFile = File(context.cacheDir, "wave_clip_${System.currentTimeMillis()}.m4a")
-            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(context)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            recorder.setAudioEncodingBitRate(128_000)
-            recorder.setAudioSamplingRate(44_100)
-            recorder.setOutputFile(outFile.absolutePath)
-            recorder.prepare()
-            recorder.start()
-            recordedFile = outFile
-            activeRecorder = recorder
-            recordSeconds = 0
-            isRecording = true
-            statusMessage = null
-        }.onFailure { err ->
-            statusMessage = "Microphone unavailable: ${err.localizedMessage ?: "error"}"
-            isRecording = false
+        micPermissionFeedback = com.example.core.VoiceCaptureState.Idle
+        // Release any stale recorder handle before opening the microphone again.
+        activeRecorder?.let { stale ->
+            runCatching { stale.reset() }
+            runCatching { stale.release() }
+            activeRecorder = null
         }
+
+        val timestamp = System.currentTimeMillis()
+        val profiles = listOf(
+            Triple(
+                "m4a",
+                intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.OutputFormat.MPEG_4, MediaRecorder.AudioEncoder.AAC),
+                intArrayOf(128_000, 44_100)
+            ),
+            Triple(
+                "m4a",
+                intArrayOf(MediaRecorder.AudioSource.DEFAULT, MediaRecorder.OutputFormat.MPEG_4, MediaRecorder.AudioEncoder.AAC),
+                intArrayOf(64_000, 16_000)
+            ),
+            Triple(
+                "3gp",
+                intArrayOf(MediaRecorder.AudioSource.DEFAULT, MediaRecorder.OutputFormat.THREE_GPP, MediaRecorder.AudioEncoder.AMR_NB),
+                intArrayOf(12_200, 8_000)
+            )
+        )
+
+        var lastError: Throwable? = null
+        for ((ext, cfg, rates) in profiles) {
+            val outFile = File(context.cacheDir, "wave_clip_$timestamp.$ext")
+            val started = runCatching {
+                buildWaveRecorder(
+                    audioSource = cfg[0],
+                    outputFormat = cfg[1],
+                    audioEncoder = cfg[2],
+                    bitRate = rates[0],
+                    sampleRate = rates[1],
+                    outFile = outFile
+                )
+            }
+            val recorder = started.getOrNull()
+            if (recorder != null) {
+                recordedFile = outFile
+                activeRecorder = recorder
+                recordSeconds = 0
+                isRecording = true
+                statusMessage = "Recording… tap Stop when finished"
+                return
+            }
+            lastError = started.exceptionOrNull()
+        }
+
+        isRecording = false
+        statusMessage = "Microphone unavailable: ${lastError?.localizedMessage ?: "check audio device"}"
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startRecording()
-        else statusMessage = "Allow microphone permission to record audio clips."
+        if (granted) {
+            micPermissionFeedback = com.example.core.VoiceCaptureState.Idle
+            startRecording()
+        } else {
+            val permanent = com.example.core.SafeSpeechRecognizerFactory.isPermanentlyDenied(
+                com.example.core.SafeSpeechRecognizerFactory.findActivity(context),
+                Manifest.permission.RECORD_AUDIO
+            )
+            val msg = if (permanent) {
+                "Microphone access is blocked. Open Settings to enable recording."
+            } else {
+                "Allow microphone permission to record audio clips."
+            }
+            micPermissionFeedback = com.example.core.VoiceCaptureState.PermissionDenied(
+                permanentlyDenied = permanent,
+                message = msg
+            )
+            statusMessage = msg
+        }
     }
 
     LaunchedEffect(isRecording) {
@@ -378,8 +461,19 @@ fun WaveAudioStudioDeck(
                 }
             }
 
-            statusMessage?.let { msg ->
-                Text(msg, style = MaterialTheme.typography.labelSmall, color = palette.inkSecondary)
+            if (micPermissionFeedback is com.example.core.VoiceCaptureState.PermissionDenied) {
+                com.example.ui.components.VoiceCaptureFeedbackPill(
+                    state = micPermissionFeedback,
+                    onStopListening = {},
+                    onRetryPermission = { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onOpenSettings = { com.example.core.SafeSpeechRecognizerFactory.openAppSettings(context) },
+                    onOpenSystemDialog = {},
+                    onDismiss = { micPermissionFeedback = com.example.core.VoiceCaptureState.Idle }
+                )
+            } else {
+                statusMessage?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.labelSmall, color = palette.inkSecondary)
+                }
             }
 
             Row(

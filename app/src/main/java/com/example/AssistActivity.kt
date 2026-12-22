@@ -4,9 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -238,16 +235,17 @@ private fun AssistOverlayContent(
     var isThinking by remember { mutableStateOf(false) }
     var streamingText by remember { mutableStateOf("") }
     var turns by remember { mutableStateOf<List<AssistTurn>>(emptyList()) }
-    var micListening by remember { mutableStateOf(false) }
     var showToolsPanel by remember { mutableStateOf(false) }
     var overlayNotice by remember { mutableStateOf<String?>(null) }
 
-    val speechRecognizer = remember(context) {
-        com.example.core.SafeSpeechRecognizerFactory.create(context)
-    }
-    DisposableEffect(Unit) {
-        onDispose { speechRecognizer?.destroy() }
-    }
+    val voiceController = com.example.core.rememberInlineVoiceDictationController(
+        onTranscriptReady = { result ->
+            draft = com.example.core.SafeSpeechRecognizerFactory.mergeDictationIntoDraft(
+                existingDraft = draft,
+                spokenText = result
+            )
+        }
+    )
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -344,16 +342,6 @@ private fun AssistOverlayContent(
         } else {
             EclipseLiveCoordinator.showFullOverlay(context)
             onClose()
-        }
-    }
-
-    val micPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted && speechRecognizer != null) {
-            startAssistSpeech(speechRecognizer, { micListening = it }, { result ->
-                draft = result
-            })
         }
     }
 
@@ -616,6 +604,16 @@ private fun AssistOverlayContent(
                     }
                 }
 
+                com.example.ui.components.VoiceCaptureFeedbackPill(
+                    state = voiceController.state,
+                    onStopListening = { voiceController.stop() },
+                    onRetryPermission = { voiceController.requestPermissionAgain() },
+                    onOpenSettings = { voiceController.openAppSettings() },
+                    onOpenSystemDialog = { voiceController.openSystemSpeechDialog("Speak your Eclipse command") },
+                    onDismiss = { voiceController.dismiss() },
+                    darkGlassOverride = true
+                )
+
                 // Main Floating Dark Capsule Bar matching Photo 2: [+] [Ask Eclipse AI] [Mic] [Live]
                 Surface(
                     shape = RoundedCornerShape(32.dp),
@@ -696,24 +694,14 @@ private fun AssistOverlayContent(
                         } else {
                             IconButton(
                                 onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (!granted) {
-                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    } else if (speechRecognizer != null) {
-                                        startAssistSpeech(speechRecognizer, { micListening = it }, { result ->
-                                            draft = result
-                                        })
-                                    }
+                                    voiceController.toggleOrStart("Speak your Eclipse command")
                                 },
                                 modifier = Modifier.testTag("assist_mic_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Mic,
-                                    contentDescription = "Speak command",
-                                    tint = if (micListening) CrimsonSos else Color.White.copy(alpha = 0.90f)
+                                    contentDescription = if (voiceController.isActive) "Stop listening" else "Speak command",
+                                    tint = if (voiceController.isActive) CrimsonSos else Color.White.copy(alpha = 0.90f)
                                 )
                             }
 
@@ -735,34 +723,4 @@ private fun AssistOverlayContent(
             }
         }
     }
-}
-
-private fun startAssistSpeech(
-    recognizer: SpeechRecognizer,
-    onListening: (Boolean) -> Unit,
-    onResult: (String) -> Unit
-) {
-    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-    }
-    recognizer.setRecognitionListener(object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = onListening(true)
-        override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
-        override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = onListening(false)
-        override fun onError(error: Int) = onListening(false)
-        override fun onResults(results: Bundle?) {
-            onListening(false)
-            val txt = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!txt.isNullOrBlank()) onResult(txt)
-        }
-        override fun onPartialResults(partialResults: Bundle?) {
-            val txt = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!txt.isNullOrBlank()) onResult(txt)
-        }
-        override fun onEvent(eventType: Int, params: Bundle?) = Unit
-    })
-    recognizer.startListening(intent)
 }

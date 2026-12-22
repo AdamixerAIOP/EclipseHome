@@ -97,6 +97,8 @@ class EclipseLiveOverlayService : Service() {
 
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
+    private var activeCandidate: RecognizerCandidate? = null
+    private val attemptedCandidateKeys = mutableSetOf<String>()
     private var restartVoiceJob: Job? = null
     private var hasPromptedMicPermission = false
     private var recognizerActive = false
@@ -809,6 +811,8 @@ class EclipseLiveOverlayService : Service() {
             LiveMediaPermissionActivity.launch(this, LiveMediaPermissionActivity.ACTION_REQUEST_MIC)
             return
         }
+        attemptedCandidateKeys.clear()
+        SafeSpeechRecognizerFactory.resetFailedCandidates()
         EclipseLiveCoordinator.toggleMicMuted()
     }
 
@@ -884,21 +888,26 @@ class EclipseLiveOverlayService : Service() {
             return
         }
 
-        val recognizer = speechRecognizer ?: SafeSpeechRecognizerFactory.create(this)?.also {
-            speechRecognizer = it
-        }
+        val recognizer = speechRecognizer ?: SafeSpeechRecognizerFactory.createWithCandidate(
+            context = this,
+            excludeKeys = attemptedCandidateKeys
+        )?.also { created ->
+            activeCandidate = created.candidate
+            attemptedCandidateKeys += created.candidate.key
+            speechRecognizer = created.recognizer
+        }?.recognizer
         if (recognizer == null) {
             EclipseLiveCoordinator.setMicListening(false)
             EclipseLiveCoordinator.setStatusBanner("Speech recognition unavailable — use + > Type prompt")
             return
         }
 
-        val recogIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-        }
+        val recogIntent = SafeSpeechRecognizerFactory.buildRecognizeSpeechIntent(
+            prompt = "Listening…",
+            preferPartialResults = true,
+            callingPackage = packageName,
+            continuousSilenceHints = true
+        )
 
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
@@ -918,25 +927,25 @@ class EclipseLiveOverlayService : Service() {
             override fun onError(error: Int) {
                 recognizerActive = false
                 EclipseLiveCoordinator.setMicListening(false)
-                when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                when {
+                    SafeSpeechRecognizerFactory.isRetryableSilenceError(error) -> {
                         if (canListenContinuously()) {
                             scheduleStartVoiceListening(delayMs = 450L)
                         }
                     }
 
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                    SpeechRecognizer.ERROR_CLIENT -> {
-                        recreateRecognizerAndRetry()
-                    }
-
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         EclipseLiveCoordinator.setMicMuted(true)
                         EclipseLiveCoordinator.setStatusBanner("Grant Microphone permission for Live voice")
                     }
 
+                    SafeSpeechRecognizerFactory.isProviderFailureError(error) -> {
+                        SafeSpeechRecognizerFactory.markCandidateFailed(activeCandidate)
+                        recreateRecognizerAndRetry(error)
+                    }
+
                     else -> {
+                        EclipseLiveCoordinator.setStatusBanner(SafeSpeechRecognizerFactory.describeError(error))
                         if (canListenContinuously()) {
                             scheduleStartVoiceListening(delayMs = 1100L)
                         }
@@ -947,7 +956,8 @@ class EclipseLiveOverlayService : Service() {
             override fun onResults(results: Bundle?) {
                 recognizerActive = false
                 EclipseLiveCoordinator.setMicListening(false)
-                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                attemptedCandidateKeys.clear()
+                val text = SafeSpeechRecognizerFactory.extractBestTranscript(results)
                 if (!text.isNullOrBlank()) {
                     sendWithVisualContext(text)
                 } else if (canListenContinuously()) {
@@ -956,7 +966,7 @@ class EclipseLiveOverlayService : Service() {
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
-                val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                val part = SafeSpeechRecognizerFactory.extractBestTranscript(partialResults)
                 if (!part.isNullOrBlank() && EclipseLiveCoordinator.captionsVisible.value) {
                     EclipseLiveCoordinator.setStatusBanner("Heard: $part")
                 }
@@ -971,14 +981,27 @@ class EclipseLiveOverlayService : Service() {
         }.onFailure { err ->
             Log.w(TAG, "startListening failed; recreating recognizer", err)
             recognizerActive = false
+            SafeSpeechRecognizerFactory.markCandidateFailed(activeCandidate)
             EclipseLiveCoordinator.setMicListening(false)
-            recreateRecognizerAndRetry()
+            recreateRecognizerAndRetry(SpeechRecognizer.ERROR_CLIENT)
         }
     }
 
-    private fun recreateRecognizerAndRetry() {
+    private fun recreateRecognizerAndRetry(errorCode: Int = SpeechRecognizer.ERROR_CLIENT) {
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
+        activeCandidate = null
+        val hasBackup = SafeSpeechRecognizerFactory.buildCandidates(
+            context = this,
+            excludeKeys = attemptedCandidateKeys,
+            skipSessionFailures = true
+        ).isNotEmpty()
+        if (!hasBackup) {
+            EclipseLiveCoordinator.setStatusBanner(
+                "${SafeSpeechRecognizerFactory.describeError(errorCode)} Use + > Type prompt."
+            )
+            return
+        }
         if (canListenContinuously()) {
             scheduleStartVoiceListening(delayMs = 900L)
         }

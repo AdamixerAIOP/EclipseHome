@@ -55,6 +55,9 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
         <package android:name="com.lemon.lvoverseas" />
         <package android:name="com.camerasideas.instashot" />
     </queries>

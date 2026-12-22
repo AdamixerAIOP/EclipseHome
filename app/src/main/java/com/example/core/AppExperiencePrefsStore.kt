@@ -96,6 +96,25 @@ class AppExperiencePrefsStore(
         prefs.edit().putStringSet(KEY_ANNOUNCED_MODEL_IDS, updated).apply()
     }
 
+    fun isThinkingWarningDismissed(level: com.example.data.model.EclipseThinkingLevel): Boolean {
+        val key = thinkingWarningKey(level) ?: return true
+        return prefs.getBoolean(key, false)
+    }
+
+    fun setThinkingWarningDismissed(
+        level: com.example.data.model.EclipseThinkingLevel,
+        dismissed: Boolean
+    ) {
+        val key = thinkingWarningKey(level) ?: return
+        prefs.edit().putBoolean(key, dismissed).apply()
+    }
+
+    private fun thinkingWarningKey(level: com.example.data.model.EclipseThinkingLevel): String? = when (level) {
+        com.example.data.model.EclipseThinkingLevel.MAX -> KEY_HIDE_MAX_THINKING_WARNING
+        com.example.data.model.EclipseThinkingLevel.ULTRA -> KEY_HIDE_ULTRA_THINKING_WARNING
+        else -> null
+    }
+
     fun togglePinThread(threadId: String): Boolean {
         val cleanId = threadId.trim()
         if (cleanId.isEmpty()) return false
@@ -196,6 +215,8 @@ class AppExperiencePrefsStore(
         private const val KEY_WHATS_NEW_VERSION_CODE = "whats_new_last_seen_version_code"
         private const val KEY_TUTORIAL_COMPLETED = "app_tutorial_completed_v1"
         private const val KEY_ANNOUNCED_MODEL_IDS = "announced_ai_model_ids_v1"
+        private const val KEY_HIDE_MAX_THINKING_WARNING = "hide_max_thinking_warning_v1"
+        private const val KEY_HIDE_ULTRA_THINKING_WARNING = "hide_ultra_thinking_warning_v1"
         // Legacy baseline so existing users are immediately introduced to the latest added model (H.P.S 4.5)
         // and any future model added to EclipseAiModel triggers a one-time announcement automatically.
         val LEGACY_BASELINE_MODEL_IDS = setOf(

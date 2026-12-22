@@ -47,6 +47,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -146,18 +147,29 @@ fun EclipseAiLiveDialog(
         instance
     }
 
-    val speechRecognizer = remember(context) {
-        SafeSpeechRecognizerFactory.create(context)
+    var activeRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var activeCandidate by remember { mutableStateOf<com.example.core.RecognizerCandidate?>(null) }
+    val attemptedKeys = remember { mutableSetOf<String>() }
+    var liveVoiceFeedback by remember { mutableStateOf<com.example.core.VoiceCaptureState>(com.example.core.VoiceCaptureState.Idle) }
+
+    fun releaseActiveRecognizer() {
+        val sr = activeRecognizer
+        activeRecognizer = null
+        activeCandidate = null
+        if (sr != null) {
+            runCatching { sr.cancel() }
+            runCatching { sr.destroy() }
+        }
+        EclipseLiveCoordinator.setMicListening(false)
     }
 
     DisposableEffect(Unit) {
         EclipseLiveCoordinator.setLivePaused(false)
+        SafeSpeechRecognizerFactory.resetFailedCandidates()
         onDispose {
             tts.stop()
             tts.shutdown()
-            runCatching { speechRecognizer?.cancel() }
-            runCatching { speechRecognizer?.destroy() }
-            EclipseLiveCoordinator.setMicListening(false)
+            releaseActiveRecognizer()
             EclipseLiveCoordinator.setAiSpeaking(false)
             EclipseLiveCoordinator.setPlusMenuExpanded(false)
             EclipseLiveCoordinator.setTypePromptVisible(false)
@@ -165,8 +177,8 @@ fun EclipseAiLiveDialog(
     }
 
     fun sendLiveWithStreams(promptText: String) {
-        runCatching { speechRecognizer?.cancel() }
-        EclipseLiveCoordinator.setMicListening(false)
+        releaseActiveRecognizer()
+        liveVoiceFeedback = com.example.core.VoiceCaptureState.Idle
         scope.launch {
             val camBmp = if (cameraEnabled) captureLiveCameraFrame(context, imageCapture) else null
             val scrBmp = if (screenShareActive) EclipseLiveScreenService.captureCurrentFrame(context) else null
@@ -204,12 +216,63 @@ fun EclipseAiLiveDialog(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            attemptedKeys.clear()
+            SafeSpeechRecognizerFactory.resetFailedCandidates()
+            liveVoiceFeedback = com.example.core.VoiceCaptureState.Idle
             EclipseLiveCoordinator.setMicMuted(false)
             EclipseLiveCoordinator.setLivePaused(false)
             voiceCycleTick++
         } else {
+            val permanent = SafeSpeechRecognizerFactory.isPermanentlyDenied(
+                SafeSpeechRecognizerFactory.findActivity(context),
+                Manifest.permission.RECORD_AUDIO
+            )
             EclipseLiveCoordinator.setMicMuted(true)
-            EclipseLiveCoordinator.setStatusBanner("Microphone permission denied.")
+            val msg = if (permanent) {
+                "Microphone access is blocked. Enable it in Settings for Live voice."
+            } else {
+                "Microphone permission is required for Live voice."
+            }
+            liveVoiceFeedback = com.example.core.VoiceCaptureState.PermissionDenied(
+                permanentlyDenied = permanent,
+                message = msg
+            )
+            EclipseLiveCoordinator.setStatusBanner(msg)
+        }
+    }
+
+    val liveSystemSpeechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val text = SafeSpeechRecognizerFactory.extractBestTranscriptFromIntent(result.data)
+            if (!text.isNullOrBlank()) {
+                liveVoiceFeedback = com.example.core.VoiceCaptureState.Idle
+                sendLiveWithStreams(text)
+            }
+        }
+    }
+
+    fun launchLiveSystemSpeechFallback() {
+        releaseActiveRecognizer()
+        if (!SafeSpeechRecognizerFactory.canLaunchSystemSpeechDialog(context)) {
+            val msg = "Voice service unavailable — use + > Type prompt"
+            liveVoiceFeedback = com.example.core.VoiceCaptureState.Error(msg, canOpenSystemDialog = false)
+            EclipseLiveCoordinator.setStatusBanner(msg)
+            return
+        }
+        runCatching {
+            liveSystemSpeechLauncher.launch(
+                SafeSpeechRecognizerFactory.buildRecognizeSpeechIntent(
+                    prompt = "Speak to Eclipse AI Live",
+                    preferPartialResults = false,
+                    callingPackage = context.packageName
+                )
+            )
+        }.onFailure {
+            val msg = "Couldn't open voice dialog — use + > Type prompt"
+            liveVoiceFeedback = com.example.core.VoiceCaptureState.Error(msg, canOpenSystemDialog = false)
+            EclipseLiveCoordinator.setStatusBanner(msg)
         }
     }
 
@@ -242,12 +305,11 @@ fun EclipseAiLiveDialog(
         projectionLauncher.launch(mgr.createScreenCaptureIntent())
     }
 
-    // Continuous hands-free voice loop inside the in-app dialog
+    // Continuous hands-free voice loop inside the in-app dialog with backup provider rotation
     LaunchedEffect(livePaused, micMuted, aiSpeaking, isBusy, typePromptVisible, voiceCycleTick) {
         val shouldListen = !livePaused && !micMuted && !aiSpeaking && !isBusy && !typePromptVisible
         if (!shouldListen) {
-            runCatching { speechRecognizer?.cancel() }
-            EclipseLiveCoordinator.setMicListening(false)
+            releaseActiveRecognizer()
             return@LaunchedEffect
         }
         val granted = ContextCompat.checkSelfPermission(
@@ -258,24 +320,82 @@ fun EclipseAiLiveDialog(
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return@LaunchedEffect
         }
-        if (speechRecognizer == null) {
-            EclipseLiveCoordinator.setStatusBanner("Speech recognition unavailable — use + > Type prompt")
+        val created = SafeSpeechRecognizerFactory.createWithCandidate(
+            context = context,
+            excludeKeys = attemptedKeys
+        )
+        if (created == null) {
+            val canDialog = SafeSpeechRecognizerFactory.canLaunchSystemSpeechDialog(context)
+            val msg = if (canDialog) {
+                "Live mic unavailable — tap Speak or use + > Type prompt"
+            } else {
+                "Speech recognition unavailable — use + > Type prompt"
+            }
+            liveVoiceFeedback = com.example.core.VoiceCaptureState.Error(msg, canOpenSystemDialog = canDialog)
+            EclipseLiveCoordinator.setStatusBanner(msg)
             return@LaunchedEffect
         }
-        delay(320L)
+        delay(280L)
+        releaseActiveRecognizer()
+        attemptedKeys += created.candidate.key
+        activeCandidate = created.candidate
+        activeRecognizer = created.recognizer
+        liveVoiceFeedback = com.example.core.VoiceCaptureState.Idle
+
         startInAppContinuousListening(
-            speechRecognizer = speechRecognizer,
+            context = context,
+            speechRecognizer = created.recognizer,
             onListening = { EclipseLiveCoordinator.setMicListening(it) },
             onPartial = { part ->
                 if (EclipseLiveCoordinator.captionsVisible.value) {
                     EclipseLiveCoordinator.setStatusBanner("Heard: $part")
                 }
             },
-            onTranscript = { text -> sendLiveWithStreams(text) },
+            onTranscript = { text ->
+                attemptedKeys.clear()
+                sendLiveWithStreams(text)
+            },
             onAutoRestart = {
                 scope.launch {
                     delay(450L)
                     voiceCycleTick++
+                }
+            },
+            onProviderError = { errorCode ->
+                val failedCand = activeCandidate
+                releaseActiveRecognizer()
+                if (errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    val permanent = SafeSpeechRecognizerFactory.isPermanentlyDenied(
+                        SafeSpeechRecognizerFactory.findActivity(context),
+                        Manifest.permission.RECORD_AUDIO
+                    )
+                    EclipseLiveCoordinator.setMicMuted(true)
+                    liveVoiceFeedback = com.example.core.VoiceCaptureState.PermissionDenied(
+                        permanentlyDenied = permanent,
+                        message = "Microphone permission is required for Live voice."
+                    )
+                    EclipseLiveCoordinator.setStatusBanner("Microphone permission is required for Live voice.")
+                    return@startInAppContinuousListening
+                }
+                SafeSpeechRecognizerFactory.markCandidateFailed(failedCand)
+                val hasBackup = SafeSpeechRecognizerFactory.buildCandidates(
+                    context = context,
+                    excludeKeys = attemptedKeys,
+                    skipSessionFailures = true
+                ).isNotEmpty()
+                if (hasBackup) {
+                    scope.launch {
+                        delay(500L)
+                        voiceCycleTick++
+                    }
+                } else {
+                    val canDialog = SafeSpeechRecognizerFactory.canLaunchSystemSpeechDialog(context)
+                    val msg = SafeSpeechRecognizerFactory.describeError(errorCode)
+                    liveVoiceFeedback = com.example.core.VoiceCaptureState.Error(
+                        message = msg,
+                        canOpenSystemDialog = canDialog
+                    )
+                    EclipseLiveCoordinator.setStatusBanner(msg)
                 }
             }
         )
@@ -367,6 +487,21 @@ fun EclipseAiLiveDialog(
                     .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (liveVoiceFeedback is com.example.core.VoiceCaptureState.Error ||
+                    liveVoiceFeedback is com.example.core.VoiceCaptureState.PermissionDenied
+                ) {
+                    com.example.ui.components.VoiceCaptureFeedbackPill(
+                        state = liveVoiceFeedback,
+                        onStopListening = { releaseActiveRecognizer() },
+                        onRetryPermission = { audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        onOpenSettings = { SafeSpeechRecognizerFactory.openAppSettings(context) },
+                        onOpenSystemDialog = { launchLiveSystemSpeechFallback() },
+                        onDismiss = { liveVoiceFeedback = com.example.core.VoiceCaptureState.Idle },
+                        darkGlassOverride = true,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    )
+                }
+
                 val showCaptionsPill = captionsVisible || isBusy || !statusBanner.isNullOrBlank() || attachedPhoto != null
                 if (showCaptionsPill) {
                     EclipseLiveCaptionsPill(
@@ -463,14 +598,21 @@ fun EclipseAiLiveDialog(
                         ) == PackageManager.PERMISSION_GRANTED
                         if (!granted) {
                             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else if (liveVoiceFeedback is com.example.core.VoiceCaptureState.Error) {
+                            attemptedKeys.clear()
+                            SafeSpeechRecognizerFactory.resetFailedCandidates()
+                            liveVoiceFeedback = com.example.core.VoiceCaptureState.Idle
+                            EclipseLiveCoordinator.setMicMuted(false)
+                            EclipseLiveCoordinator.setLivePaused(false)
+                            voiceCycleTick++
                         } else {
                             EclipseLiveCoordinator.toggleMicMuted()
                         }
                     },
                     onClose = {
                         tts.stop()
-                        runCatching { speechRecognizer?.cancel() }
-                        EclipseLiveCoordinator.setMicListening(false)
+                        releaseActiveRecognizer()
+                        EclipseLiveCoordinator.setAiSpeaking(false)
                         EclipseLiveCoordinator.setCameraEnabled(false)
                         EclipseLiveCoordinator.setPlusMenuExpanded(false)
                         EclipseLiveCoordinator.setTypePromptVisible(false)
@@ -511,16 +653,20 @@ private fun decodeDialogPhoto(context: Context, uri: Uri, maxDim: Int): Bitmap? 
 }
 
 private fun startInAppContinuousListening(
+    context: Context,
     speechRecognizer: SpeechRecognizer,
     onListening: (Boolean) -> Unit,
     onPartial: (String) -> Unit,
     onTranscript: (String) -> Unit,
-    onAutoRestart: () -> Unit
+    onAutoRestart: () -> Unit,
+    onProviderError: (Int) -> Unit
 ) {
-    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-    }
+    val intent = SafeSpeechRecognizerFactory.buildRecognizeSpeechIntent(
+        prompt = "Listening…",
+        preferPartialResults = true,
+        callingPackage = context.packageName,
+        continuousSilenceHints = true
+    )
     speechRecognizer.setRecognitionListener(object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = onListening(true)
         override fun onBeginningOfSpeech() = Unit
@@ -530,14 +676,16 @@ private fun startInAppContinuousListening(
 
         override fun onError(error: Int) {
             onListening(false)
-            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            if (SafeSpeechRecognizerFactory.isRetryableSilenceError(error)) {
                 onAutoRestart()
+            } else {
+                onProviderError(error)
             }
         }
 
         override fun onResults(results: Bundle?) {
             onListening(false)
-            val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            val best = SafeSpeechRecognizerFactory.extractBestTranscript(results)
             if (!best.isNullOrBlank()) {
                 onTranscript(best)
             } else {
@@ -546,7 +694,7 @@ private fun startInAppContinuousListening(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            val part = SafeSpeechRecognizerFactory.extractBestTranscript(partialResults)
             if (!part.isNullOrBlank()) onPartial(part)
         }
 
@@ -554,5 +702,6 @@ private fun startInAppContinuousListening(
     })
     runCatching { speechRecognizer.startListening(intent) }.onFailure {
         onListening(false)
+        onProviderError(SpeechRecognizer.ERROR_CLIENT)
     }
 }

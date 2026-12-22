@@ -5,8 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -252,7 +250,6 @@ fun AiAssistantScreen(
         }
     }
     var showLiveDialog by remember { mutableStateOf(false) }
-    var micListening by remember { mutableStateOf(false) }
     var showMediaDeckInChat by remember { mutableStateOf(false) }
     var activePreviewArtifact by remember { mutableStateOf<Pair<String?, UraniumFileArtifact>?>(null) }
     var pendingSaveArtifact by remember { mutableStateOf<UraniumFileArtifact?>(null) }
@@ -261,6 +258,8 @@ fun AiAssistantScreen(
     var showHpsVaultSheet by remember { mutableStateOf(false) }
     var showHpsBgGuardSheet by remember { mutableStateOf(false) }
     var showThinkingMenu by remember { mutableStateOf(false) }
+    var pendingThinkingWarning by remember { mutableStateOf<EclipseThinkingLevel?>(null) }
+    val experiencePrefs = remember(context) { com.example.core.AppExperiencePrefsStore(context) }
     val bgGuardStatus by HpsBackgroundMalwareGuard.status.collectAsStateWithLifecycle()
     val uiScope = rememberCoroutineScope()
     val canUseAllFilesBrowser = walletState.hasPremiumLiteOrFull
@@ -292,20 +291,18 @@ fun AiAssistantScreen(
     var playingAudioPath by remember { mutableStateOf<String?>(null) }
     var isAudioPlaying by remember { mutableStateOf(false) }
 
-    var speechRecognizer by remember(context) { mutableStateOf<SpeechRecognizer?>(null) }
-    val startVoiceDictation: () -> Unit = {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
-                speechRecognizer = it
-            }
-            triggerVoiceDictation(recognizer, { micListening = it }, { draftState.value = it })
+    val voiceController = com.example.core.rememberInlineVoiceDictationController(
+        onTranscriptReady = { spoken ->
+            draftState.value = com.example.core.SafeSpeechRecognizerFactory.mergeDictationIntoDraft(
+                existingDraft = draftState.value,
+                spokenText = spoken
+            )
         }
-    }
+    )
 
     DisposableEffect(Unit) {
         onDispose {
             wavPlayer.stop()
-            speechRecognizer?.destroy()
         }
     }
 
@@ -382,14 +379,6 @@ fun AiAssistantScreen(
     ) { granted ->
         if (granted) {
             cameraPreviewLauncher.launch(null)
-        }
-    }
-
-    val micPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            startVoiceDictation()
         }
     }
 
@@ -1214,8 +1203,18 @@ fun AiAssistantScreen(
                                     }
                                 } else null,
                                 onClick = {
-                                    onSelectThinkingLevel(level)
                                     showThinkingMenu = false
+                                    if (com.example.ui.components.shouldShowThinkingWarning(
+                                            targetLevel = level,
+                                            currentLevel = thinkingLevel,
+                                            activeModel = selectedModel,
+                                            isWarningDismissed = experiencePrefs.isThinkingWarningDismissed(level)
+                                        )
+                                    ) {
+                                        pendingThinkingWarning = level
+                                    } else {
+                                        onSelectThinkingLevel(level)
+                                    }
                                 }
                             ) {
                                 Column {
@@ -1353,6 +1352,16 @@ fun AiAssistantScreen(
                 }
             }
 
+            com.example.ui.components.VoiceCaptureFeedbackPill(
+                state = voiceController.state,
+                onStopListening = { voiceController.stop() },
+                onRetryPermission = { voiceController.requestPermissionAgain() },
+                onOpenSettings = { voiceController.openAppSettings() },
+                onOpenSystemDialog = { voiceController.openSystemSpeechDialog("Speak your prompt for ${selectedModel.displayName}") },
+                onDismiss = { voiceController.dismiss() },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+
             AiComposerSection(
                 draftState = draftState,
                 devices = devices,
@@ -1367,7 +1376,7 @@ fun AiAssistantScreen(
                 defaultSearchEngineName = defaultSearchEngineName,
                 readOnlyOffline = readOnlyOffline,
                 isBusy = isBusy,
-                micListening = micListening,
+                micListening = voiceController.isActive,
                 lockReasonFor = lockReasonFor,
                 onRemoveAttachment = onRemoveAttachment,
                 onPreviewAttachment = { file ->
@@ -1379,15 +1388,7 @@ fun AiAssistantScreen(
                 onSelectCreationMode = onSelectCreationMode,
                 onOpenPlusSheet = { showPlusSheet = true },
                 onRequestMic = {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (!granted) {
-                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else {
-                        startVoiceDictation()
-                    }
+                    voiceController.toggleOrStart("Speak your prompt for ${selectedModel.displayName}")
                 },
                 onSendPrompt = onSendPrompt,
                 onShowGateReason = { model, reason -> pendingGateReason = model to reason },
@@ -1463,6 +1464,21 @@ fun AiAssistantScreen(
                 onSelectModel(fallback)
             },
             onDismiss = { pendingQuotaAlert = null }
+        )
+    }
+
+    val warningLevel = pendingThinkingWarning
+    if (warningLevel != null) {
+        com.example.ui.components.ThinkingModeWarningDialog(
+            level = warningLevel,
+            onCancel = { pendingThinkingWarning = null },
+            onConfirm = { dontShowAgain ->
+                if (dontShowAgain) {
+                    experiencePrefs.setThinkingWarningDismissed(warningLevel, true)
+                }
+                pendingThinkingWarning = null
+                onSelectThinkingLevel(warningLevel)
+            }
         )
     }
 
@@ -2613,34 +2629,4 @@ private fun AiComposerSection(
             }
         }
     }
-}
-
-private fun triggerVoiceDictation(
-    recognizer: SpeechRecognizer,
-    onListening: (Boolean) -> Unit,
-    onResult: (String) -> Unit
-) {
-    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-    }
-    recognizer.setRecognitionListener(object : android.speech.RecognitionListener {
-        override fun onReadyForSpeech(params: android.os.Bundle?) = onListening(true)
-        override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
-        override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = onListening(false)
-        override fun onError(error: Int) = onListening(false)
-        override fun onResults(results: android.os.Bundle?) {
-            onListening(false)
-            val txt = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!txt.isNullOrBlank()) onResult(txt)
-        }
-        override fun onPartialResults(partialResults: android.os.Bundle?) {
-            val txt = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!txt.isNullOrBlank()) onResult(txt)
-        }
-        override fun onEvent(eventType: Int, params: android.os.Bundle?) = Unit
-    })
-    recognizer.startListening(intent)
 }
