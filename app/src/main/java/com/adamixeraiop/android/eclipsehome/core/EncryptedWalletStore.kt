@@ -637,12 +637,14 @@ class EncryptedWalletStore(context: Context) {
         )
     }
 
-    fun setLastClaimedGiftId(giftId: String) = synchronized(lock) {
-        val clean = giftId.trim().take(128)
-        if (clean.isBlank() || cachedPayload.lastClaimedGiftId == clean) return
-        val updated = cachedPayload.copy(lastClaimedGiftId = clean)
-        cachedPayload = updated
-        persistEncryptedLocked(updated)
+    fun setLastClaimedGiftId(giftId: String) {
+        synchronized(lock) {
+            val clean = giftId.trim().take(128)
+            if (clean.isBlank() || cachedPayload.lastClaimedGiftId == clean) return
+            val updated = cachedPayload.copy(lastClaimedGiftId = clean)
+            cachedPayload = updated
+            persistEncryptedLocked(updated)
+        }
     }
 
     fun mergeWithCloudWallet(

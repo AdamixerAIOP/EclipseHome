@@ -134,7 +134,7 @@ fun onGoogleSignInClicked(
             val credentialResponse = try {
                 credentialManager.getCredential(activityContext, request)
             } catch (firstAttempt: Exception) {
-                if (firstAttempt is CancellationException && firstAttempt !is GetCredentialCancellationException) {
+                if (firstAttempt is CancellationException) {
                     throw firstAttempt
                 }
                 Log.w(TAG, "GetSignInWithGoogleOption failed or cancelled (${firstAttempt.message}), trying GetGoogleIdOption fallback...")
