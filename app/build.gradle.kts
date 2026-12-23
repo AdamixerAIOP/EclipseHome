@@ -10,11 +10,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.adamixeraiop.android.eclipsehome"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.eclipsehome.kxrvmp"
+    applicationId = "com.adamixeraiop.android.eclipsehome"
     minSdk = 24
     targetSdk = 36
     versionCode = 4

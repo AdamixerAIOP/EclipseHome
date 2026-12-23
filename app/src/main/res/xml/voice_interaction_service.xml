@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:recognitionService="com.example.core.EclipseRecognitionService"
-    android:sessionService="com.example.core.EclipseVoiceInteractionSessionService"
+    android:recognitionService="com.adamixeraiop.android.eclipsehome.core.EclipseRecognitionService"
+    android:sessionService="com.adamixeraiop.android.eclipsehome.core.EclipseVoiceInteractionSessionService"
     android:supportsAssist="true"
     android:supportsLaunchVoiceAssistFromKeyguard="true" />

@@ -823,7 +823,7 @@ service cloud.firestore {
              data.ambientMotionEnabled is bool &&
              data.launcherLogoPreset is string && data.launcherLogoPreset.size() >= 1 && data.launcherLogoPreset.size() <= 32 &&
              data.customBadgeBase64 is string && data.customBadgeBase64.size() <= 25000 &&
-             data.selectedAiModel in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'uranium', 'light_5_5'] &&
+             data.selectedAiModel in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'hps_4_5', 'uranium', 'light_5_5'] &&
              (!('disabledSkills' in data) || (
                data.disabledSkills is list &&
                data.disabledSkills.size() <= 20 &&
@@ -836,11 +836,17 @@ service cloud.firestore {
     function isValidAiThreadRecord(data, userId) {
       return data.userId == userId &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
-             data.modelId in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'uranium', 'light_5_5'] &&
+             data.modelId in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'hps_4_5', 'uranium', 'light_5_5'] &&
              data.previewText is string && data.previewText.size() <= 180 &&
              data.messagesJson is string && data.messagesJson.size() <= 50000 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppVersionUrl(url) {
+      return url is string &&
+             url.size() <= 300 &&
+             (url == '' || url.matches('^https://[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?(/[^\\s]*)?$'));
     }
 
     function isValidAppVersionConfig(data) {
@@ -848,6 +854,8 @@ service cloud.firestore {
              data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000 &&
              data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= data.latestVersionCode &&
              data.releaseNotes is string && data.releaseNotes.size() <= 400 &&
+             (!('updateUrl' in data) || isValidAppVersionUrl(data.updateUrl)) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.lower() == request.auth.token.email.lower())) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -1019,15 +1027,15 @@ service cloud.firestore {
       }
     }
 
-    // Remote app version configuration (signed-in read, owner-verified write)
+    // Remote app version configuration (public single-doc read, owner-verified write)
     match /appConfig/{docId} {
       allow list: if false;
-      allow get: if isSignedIn() && docId == 'version';
+      allow get: if docId == 'version';
       allow create, update: if isOwnerEmailSignedIn() &&
         docId == 'version' &&
         isValidAppVersionConfig(incoming()) &&
         incoming().keys().hasAll(['latestVersionName', 'latestVersionCode', 'minSupportedVersionCode', 'releaseNotes', 'updatedAt']) &&
-        incoming().keys().hasOnly(['latestVersionName', 'latestVersionCode', 'minSupportedVersionCode', 'releaseNotes', 'updatedAt']);
+        incoming().keys().hasOnly(['latestVersionName', 'latestVersionCode', 'minSupportedVersionCode', 'releaseNotes', 'updateUrl', 'updatedBy', 'updatedAt']);
       allow delete: if false;
     }
   }
