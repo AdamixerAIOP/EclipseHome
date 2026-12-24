@@ -211,4 +211,18 @@
     <string name="routines_running_banner">Running %1$s (%2$d/%3$d): %4$s</string>
     <string name="routines_status_location">Location mode</string>
     <string name="routines_status_security">Home Monitor</string>
+
+    <!-- 1.1.2-Beta Quick Settings Tiles & Home Screen Widget -->
+    <string name="widget_eclipse_title">EclipseHome</string>
+    <string name="widget_eclipse_ready">Ready</string>
+    <string name="widget_eclipse_description">Toggle lights, lock doors, or launch Eclipse AI from your home screen.</string>
+    <string name="widget_action_lights">Lights</string>
+    <string name="widget_action_lock">Lock</string>
+    <string name="widget_action_ai">Ask AI</string>
+    <string name="widget_cd_lights">Toggle household lights</string>
+    <string name="widget_cd_lock">Lock all doors</string>
+    <string name="widget_cd_ai">Open Eclipse AI</string>
+    <string name="qs_tile_lights_label">Eclipse Lights</string>
+    <string name="qs_tile_lock_label">Eclipse Lock</string>
+    <string name="qs_tile_ai_label">Eclipse AI</string>
 </resources>

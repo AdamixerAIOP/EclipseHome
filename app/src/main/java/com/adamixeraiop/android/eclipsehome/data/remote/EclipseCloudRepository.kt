@@ -216,6 +216,8 @@ class EclipseCloudRepository(
             "portal_3_9",
             "radium",
             "hps_4_5",
+            "omnimater_4_7",
+            "energy_4_9",
             "uranium",
             "light_5_5"
         )

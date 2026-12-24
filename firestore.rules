@@ -823,7 +823,7 @@ service cloud.firestore {
              data.ambientMotionEnabled is bool &&
              data.launcherLogoPreset is string && data.launcherLogoPreset.size() >= 1 && data.launcherLogoPreset.size() <= 32 &&
              data.customBadgeBase64 is string && data.customBadgeBase64.size() <= 25000 &&
-             data.selectedAiModel in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'hps_4_5', 'uranium', 'light_5_5'] &&
+             data.selectedAiModel in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'hps_4_5', 'omnimater_4_7', 'energy_4_9', 'uranium', 'light_5_5'] &&
              (!('disabledSkills' in data) || (
                data.disabledSkills is list &&
                data.disabledSkills.size() <= 20 &&
@@ -836,7 +836,7 @@ service cloud.firestore {
     function isValidAiThreadRecord(data, userId) {
       return data.userId == userId &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
-             data.modelId in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'hps_4_5', 'uranium', 'light_5_5'] &&
+             data.modelId in ['carbon', 'helium', 'hydrogen', 'light_3_5', 'wave_3_7', 'portal_3_9', 'radium', 'hps_4_5', 'omnimater_4_7', 'energy_4_9', 'uranium', 'light_5_5'] &&
              data.previewText is string && data.previewText.size() <= 180 &&
              data.messagesJson is string && data.messagesJson.size() <= 50000 &&
              isValidTimestamp(data.createdAt) &&

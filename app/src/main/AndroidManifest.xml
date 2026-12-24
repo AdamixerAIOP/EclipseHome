@@ -285,6 +285,59 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
+
+        <service
+            android:name=".core.EclipseLightsTileService"
+            android:enabled="@bool/is_beta_build"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_lights"
+            android:label="@string/qs_tile_lights_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.EclipseLockTileService"
+            android:enabled="@bool/is_beta_build"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_lock"
+            android:label="@string/qs_tile_lock_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.EclipseAskAiTileService"
+            android:enabled="@bool/is_beta_build"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_ai"
+            android:label="@string/qs_tile_ai_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".core.EclipseHomeWidgetProvider"
+            android:enabled="@bool/is_beta_build"
+            android:exported="true"
+            android:label="@string/widget_eclipse_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/eclipse_quick_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

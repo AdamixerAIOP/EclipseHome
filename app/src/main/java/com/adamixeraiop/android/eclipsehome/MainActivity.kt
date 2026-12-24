@@ -1,8 +1,10 @@
 package com.adamixeraiop.android.eclipsehome
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -38,11 +41,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.AlertDialog
@@ -83,12 +88,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.adamixeraiop.android.eclipsehome.core.BetaFeaturesStore
 import com.adamixeraiop.android.eclipsehome.core.ConnectivityObserver
+import com.adamixeraiop.android.eclipsehome.core.EcoRouteResult
 import com.adamixeraiop.android.eclipsehome.core.EclipseAccessibilityService
 import com.adamixeraiop.android.eclipsehome.core.EclipseDeviceAdminReceiver
 import com.adamixeraiop.android.eclipsehome.core.EclipseLiveCoordinator
+import com.adamixeraiop.android.eclipsehome.core.EclipseQuickActionIntents
 import com.adamixeraiop.android.eclipsehome.core.EmergencyLocationHelper
 import com.adamixeraiop.android.eclipsehome.core.EncryptedWalletStore
+import com.adamixeraiop.android.eclipsehome.core.EnergyTelemetryEngine
 import com.adamixeraiop.android.eclipsehome.core.LostDeviceAlarmController
 import com.adamixeraiop.android.eclipsehome.core.TrustedAppChecker
 import com.adamixeraiop.android.eclipsehome.core.configureAppCheck
@@ -98,6 +107,7 @@ import com.adamixeraiop.android.eclipsehome.data.local.EclipseCacheDatabase
 import com.adamixeraiop.android.eclipsehome.data.model.AdminInvitation
 import com.adamixeraiop.android.eclipsehome.data.model.AnimationStyleSetting
 import com.adamixeraiop.android.eclipsehome.data.model.CustomThemePreset
+import com.adamixeraiop.android.eclipsehome.data.model.DeviceType
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel
 import com.adamixeraiop.android.eclipsehome.data.model.LostDeviceCommand
 import com.adamixeraiop.android.eclipsehome.data.model.SmartRoutine
@@ -111,6 +121,8 @@ import com.adamixeraiop.android.eclipsehome.ui.auth.signOutUser
 import com.adamixeraiop.android.eclipsehome.ui.components.EclipseBackdrop
 import com.adamixeraiop.android.eclipsehome.ui.components.FloatingLiquidGlassNavBar
 import com.adamixeraiop.android.eclipsehome.ui.components.FloatingNavItem
+import com.adamixeraiop.android.eclipsehome.ui.components.HighRiskActionConfirmDialog
+import com.adamixeraiop.android.eclipsehome.ui.components.ManagePinnedPromptsDialog
 import com.adamixeraiop.android.eclipsehome.ui.screens.AiAssistantScreen
 import com.adamixeraiop.android.eclipsehome.ui.screens.AutomationsScreen
 import com.adamixeraiop.android.eclipsehome.ui.screens.BluetoothAddDeviceSheet
@@ -119,7 +131,9 @@ import com.adamixeraiop.android.eclipsehome.ui.screens.OfflineMissingDialog
 import com.adamixeraiop.android.eclipsehome.ui.screens.DashboardScreen
 import com.adamixeraiop.android.eclipsehome.ui.screens.DeviceToolsSheet
 import com.adamixeraiop.android.eclipsehome.ui.screens.DevicesHubScreen
+import com.adamixeraiop.android.eclipsehome.ui.screens.EclipseMapScreen
 import com.adamixeraiop.android.eclipsehome.ui.screens.EmergencySosSheet
+import com.adamixeraiop.android.eclipsehome.ui.screens.EnergyDashboardSheet
 import com.adamixeraiop.android.eclipsehome.ui.screens.GiftReceivedPopupDialog
 import com.adamixeraiop.android.eclipsehome.ui.screens.GiftSubscriptionDialog
 import com.adamixeraiop.android.eclipsehome.ui.screens.IncomingAdminInviteDialog
@@ -164,7 +178,13 @@ private enum class AppTab(
     DEVICES("devices", "Devices", Icons.Rounded.DevicesOther, Icons.Outlined.DevicesOther),
     ROUTINES("routines", "Routines", Icons.Rounded.PlayCircle, Icons.Outlined.PlayCircle),
     AI("ai", "AI", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
-    MENU("menu", "Menu", Icons.Rounded.Menu, Icons.Outlined.Menu)
+    MAP("map", "Map", Icons.Rounded.Map, Icons.Outlined.Map),
+    MENU("menu", "Menu", Icons.Rounded.Menu, Icons.Outlined.Menu);
+
+    companion object {
+        fun visibleTabs(isBetaBuild: Boolean = BuildConfig.IS_BETA_BUILD): List<AppTab> =
+            if (isBetaBuild) entries else entries.filterNot { it == MAP }
+    }
 }
 
 private fun extractInviteIdFromIntent(intent: Intent?): String? {
@@ -178,6 +198,9 @@ private fun extractInviteIdFromIntent(intent: Intent?): String? {
 class MainActivity : ComponentActivity() {
     private var pendingInviteIdState by mutableStateOf<String?>(null)
     private var pendingHpsThreatIdState by mutableStateOf<String?>(null)
+    private var pendingOpenTabRouteState by mutableStateOf<String?>(null)
+    private var pendingQuickActionState by mutableStateOf<String?>(null)
+    private var pendingLaunchPromptState by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -186,6 +209,7 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         pendingInviteIdState = extractInviteIdFromIntent(intent)
         pendingHpsThreatIdState = intent?.getStringExtra(com.adamixeraiop.android.eclipsehome.core.HpsBackgroundMalwareGuard.EXTRA_OPEN_HPS_THREAT_ID)
+        captureQuickActionExtras(intent)
         com.adamixeraiop.android.eclipsehome.core.HpsBackgroundMalwareGuard.loadStatus(this)
 
         enableEdgeToEdge(
@@ -198,7 +222,15 @@ class MainActivity : ComponentActivity() {
                 pendingDeepLinkInviteId = pendingInviteIdState,
                 onConsumeDeepLinkInviteId = { pendingInviteIdState = null },
                 pendingHpsThreatId = pendingHpsThreatIdState,
-                onConsumeHpsThreatId = { pendingHpsThreatIdState = null }
+                onConsumeHpsThreatId = { pendingHpsThreatIdState = null },
+                pendingOpenTabRoute = pendingOpenTabRouteState,
+                pendingQuickAction = pendingQuickActionState,
+                pendingLaunchPrompt = pendingLaunchPromptState,
+                onConsumeQuickActionExtras = {
+                    pendingOpenTabRouteState = null
+                    pendingQuickActionState = null
+                    pendingLaunchPromptState = null
+                }
             )
         }
     }
@@ -213,6 +245,20 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(com.adamixeraiop.android.eclipsehome.core.HpsBackgroundMalwareGuard.EXTRA_OPEN_HPS_THREAT_ID)?.let { threatId ->
             pendingHpsThreatIdState = threatId
         }
+        captureQuickActionExtras(intent)
+    }
+
+    private fun captureQuickActionExtras(intent: Intent?) {
+        if (!BuildConfig.IS_BETA_BUILD || intent == null) return
+        intent.getStringExtra(EclipseQuickActionIntents.EXTRA_OPEN_TAB)?.let {
+            pendingOpenTabRouteState = it
+        }
+        intent.getStringExtra(EclipseQuickActionIntents.EXTRA_QUICK_ACTION)?.let {
+            pendingQuickActionState = it
+        }
+        intent.getStringExtra(EclipseQuickActionIntents.EXTRA_LAUNCH_PROMPT)?.let {
+            pendingLaunchPromptState = it
+        }
     }
 }
 
@@ -221,7 +267,11 @@ fun AppNavigation(
     pendingDeepLinkInviteId: String? = null,
     onConsumeDeepLinkInviteId: () -> Unit = {},
     pendingHpsThreatId: String? = null,
-    onConsumeHpsThreatId: () -> Unit = {}
+    onConsumeHpsThreatId: () -> Unit = {},
+    pendingOpenTabRoute: String? = null,
+    pendingQuickAction: String? = null,
+    pendingLaunchPrompt: String? = null,
+    onConsumeQuickActionExtras: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
@@ -267,6 +317,10 @@ fun AppNavigation(
                 onConsumeDeepLinkInviteId = onConsumeDeepLinkInviteId,
                 pendingHpsThreatId = pendingHpsThreatId,
                 onConsumeHpsThreatId = onConsumeHpsThreatId,
+                pendingOpenTabRoute = pendingOpenTabRoute,
+                pendingQuickAction = pendingQuickAction,
+                pendingLaunchPrompt = pendingLaunchPrompt,
+                onConsumeQuickActionExtras = onConsumeQuickActionExtras,
                 onExitGuest = {}
             )
         }
@@ -282,6 +336,10 @@ fun AppNavigation(
                 onConsumeDeepLinkInviteId = onConsumeDeepLinkInviteId,
                 pendingHpsThreatId = pendingHpsThreatId,
                 onConsumeHpsThreatId = onConsumeHpsThreatId,
+                pendingOpenTabRoute = pendingOpenTabRoute,
+                pendingQuickAction = pendingQuickAction,
+                pendingLaunchPrompt = pendingLaunchPrompt,
+                onConsumeQuickActionExtras = onConsumeQuickActionExtras,
                 onExitGuest = {
                     guestModeActive = false
                     prefs.edit().putBoolean("guest_mode_active", false).apply()
@@ -317,6 +375,10 @@ private fun EclipseHomeShell(
     onConsumeDeepLinkInviteId: () -> Unit,
     pendingHpsThreatId: String? = null,
     onConsumeHpsThreatId: () -> Unit = {},
+    pendingOpenTabRoute: String? = null,
+    pendingQuickAction: String? = null,
+    pendingLaunchPrompt: String? = null,
+    onConsumeQuickActionExtras: () -> Unit = {},
     onExitGuest: () -> Unit
 ) {
     val context = LocalContext.current
@@ -494,6 +556,13 @@ private fun EclipseHomeShell(
     val pinnedThreadIds by experiencePrefs.pinnedThreadIds.collectAsStateWithLifecycle()
     val chatNotebooks by experiencePrefs.notebooks.collectAsStateWithLifecycle()
 
+    val betaStore = remember(context) { BetaFeaturesStore(context.applicationContext) }
+    val betaState by betaStore.state.collectAsStateWithLifecycle()
+    val visibleTabs = remember { AppTab.visibleTabs() }
+    var showEnergyDashboard by remember { mutableStateOf(false) }
+    var showManagePinnedPrompts by remember { mutableStateOf(false) }
+    var pendingHighRiskPrompt by remember { mutableStateOf<String?>(null) }
+
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showVirtualHouseMap by remember { mutableStateOf(false) }
     var showLostDeviceFinder by remember { mutableStateOf(false) }
@@ -512,7 +581,7 @@ private fun EclipseHomeShell(
         )
     }
     var unannouncedModelToShow by remember {
-        val nextId = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.entries.map { it.id })
+        val nextId = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.availableForBuild().map { it.id })
         mutableStateOf(nextId?.let { EclipseAiModel.fromId(it) })
     }
     LaunchedEffect(pendingHpsThreatId) {
@@ -786,8 +855,145 @@ private fun EclipseHomeShell(
         }
     }
 
-    if (currentTab != AppTab.HOME && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder) {
+    if (currentTab != AppTab.HOME && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder && !showEnergyDashboard) {
         BackHandler { currentTab = AppTab.HOME }
+    }
+
+    val executeAiPrompt: (String, Boolean) -> Unit = { promptText, bypassConfirm ->
+        val clean = promptText.trim()
+        if (clean.isNotEmpty()) {
+            if (BuildConfig.IS_BETA_BUILD && !bypassConfirm && betaState.confirmHighRiskAiActions && EnergyTelemetryEngine.isHighRiskCommand(clean)) {
+                pendingHighRiskPrompt = clean
+            } else {
+                var handledLocally = false
+                if (BuildConfig.IS_BETA_BUILD && selectedAiModel == EclipseAiModel.ENERGY_4_9) {
+                    EnergyTelemetryEngine.parsePeakHourSchedulePrompt(clean, devices)?.let { rule ->
+                        betaStore.saveEnergySchedule(rule)
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Saved schedule: ${rule.title}")
+                        }
+                    }
+                    if (betaState.ecoModeLocalRoutingEnabled) {
+                        val route = EnergyTelemetryEngine.tryRouteEcoLocal(clean, devices)
+                        if (route is EcoRouteResult.HandledLocally) {
+                            route.deviceIdsToSet.forEach { (id, targetOn) ->
+                                devices.firstOrNull { it.id == id }?.let { dev ->
+                                    if (dev.powerOn != targetOn) {
+                                        smartHomeVm.toggleDevice(dev)
+                                    }
+                                }
+                            }
+                            aiVm.appendEcoLocalExchange(
+                                userPrompt = clean,
+                                localReply = route.responseText,
+                                routeLabel = route.routeLabel,
+                                modelId = selectedAiModel.id
+                            )
+                            handledLocally = true
+                        }
+                    }
+                }
+                if (!handledLocally) {
+                    aiVm.sendMessage(
+                        prompt = clean,
+                        household = smartHomeVm.currentHousehold(),
+                        devices = devices,
+                        sensors = sensors,
+                        routines = routines,
+                        rules = rules,
+                        disabledSkills = preferences.disabledSkills.toSet(),
+                        isPremium = walletState.isPremium,
+                        onNeedUpgrade = {
+                            activeStudioSection = StudioSheetSection.PLANS_COINS
+                        },
+                        onNeedAccessibility = {
+                            EclipseAccessibilityService.openAccessibilitySettings(context)
+                        },
+                        onTokensConsumed = {
+                            accountVm.pushWalletStateAfterAiConsumption()
+                        },
+                        onPersistThreadIfPremium = { id, title, modelId, preview, jsonStr ->
+                            accountVm.saveAiThreadIfPremium(id, title, modelId, preview, jsonStr)
+                        },
+                        onRecordActivityIfPremium = { cat, title, details ->
+                            accountVm.recordActivity(cat, title, details)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(devices) {
+        if (!BuildConfig.IS_BETA_BUILD) return@LaunchedEffect
+        val lightsOn = devices.any { it.parsedType == DeviceType.LIGHT && it.powerOn }
+        val locks = devices.filter { it.parsedType == DeviceType.LOCK }
+        val allLocked = locks.isNotEmpty() && locks.all { it.powerOn }
+        EclipseQuickActionIntents.updateCachedHomeStatus(
+            context = context,
+            anyLightsOn = lightsOn,
+            allDoorsLocked = allLocked
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        if (!BuildConfig.IS_BETA_BUILD) return@LaunchedEffect
+        while (true) {
+            delay(60_000L * 5L)
+            val activeIds = devices.filter { it.powerOn }.map { it.id }
+            if (activeIds.isNotEmpty()) {
+                betaStore.recordActiveDevicesRuntime(activeIds, deltaMinutes = 5)
+            }
+        }
+    }
+
+    LaunchedEffect(pendingOpenTabRoute, pendingQuickAction, pendingLaunchPrompt, devices.isNotEmpty()) {
+        if (!BuildConfig.IS_BETA_BUILD) return@LaunchedEffect
+        if (pendingOpenTabRoute == null && pendingQuickAction == null && pendingLaunchPrompt == null) return@LaunchedEffect
+        pendingOpenTabRoute?.let { route ->
+            visibleTabs.firstOrNull { it.route == route }?.let { tab ->
+                currentTab = tab
+            }
+        }
+        when (pendingQuickAction) {
+            EclipseQuickActionIntents.ACTION_TOGGLE_LIGHTS -> {
+                val lights = devices.filter { it.parsedType == DeviceType.LIGHT }
+                if (lights.isNotEmpty()) {
+                    val anyOn = lights.any { it.powerOn }
+                    lights.forEach { light ->
+                        if (light.powerOn == anyOn) smartHomeVm.toggleDevice(light)
+                    }
+                    scope.launch {
+                        snackbarHostState.showSnackbar(if (anyOn) "Turning off household lights." else "Turning on household lights.")
+                    }
+                } else {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("No linked lights found yet.")
+                    }
+                }
+            }
+            EclipseQuickActionIntents.ACTION_LOCK_DOORS -> {
+                currentTab = AppTab.AI
+                executeAiPrompt(pendingLaunchPrompt ?: "Lock all doors", false)
+            }
+            EclipseQuickActionIntents.ACTION_ASK_AI -> {
+                currentTab = AppTab.AI
+            }
+            else -> {
+                pendingLaunchPrompt?.takeIf { it.isNotBlank() }?.let { prompt ->
+                    currentTab = AppTab.AI
+                    executeAiPrompt(prompt, false)
+                }
+            }
+        }
+        onConsumeQuickActionExtras()
+    }
+
+    val energySummary = remember(devices, betaState.runtimeMinutesByDevice) {
+        EnergyTelemetryEngine.buildDashboardSummary(
+            devices = devices,
+            runtimeMinutesByDevice = betaState.runtimeMinutesByDevice
+        )
     }
 
     val aiOffline = !isOnline
@@ -812,7 +1018,10 @@ private fun EclipseHomeShell(
             androidx.compose.ui.platform.LocalLayoutDirection provides effectiveLayoutDir
         ) {
         if (true) {
-            val householdName = (householdState as? UiState.Success)?.data?.name ?: "Eclipse Residence"
+            val rawHouseholdName = (householdState as? UiState.Success)?.data?.name ?: "Eclipse Residence"
+            val householdName = remember(rawHouseholdName) {
+                BetaFeaturesStore.formatHouseholdDisplayLabel(rawHouseholdName)
+            }
 
             EclipseBackdrop {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -820,8 +1029,8 @@ private fun EclipseHomeShell(
                     val isImeVisible = WindowInsets.isImeVisible
                     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     val floatingBarClearance = if (useRail || isImeVisible) 24.dp else 98.dp + navBarBottomInset
-                    val floatingNavItems = remember(languageState.language.code, languageState.revision) {
-                        AppTab.entries.map { tab ->
+                    val floatingNavItems = remember(languageState.language.code, languageState.revision, visibleTabs) {
+                        visibleTabs.map { tab ->
                             FloatingNavItem(
                                 route = tab.route,
                                 label = languageState.tr(tab.label),
@@ -853,7 +1062,7 @@ private fun EclipseHomeShell(
                                     containerColor = resolvedPalette.cardColor,
                                     contentColor = resolvedPalette.inkPrimary
                                 ) {
-                                    AppTab.entries.forEach { tab ->
+                                    visibleTabs.forEach { tab ->
                                         val selected = currentTab == tab
                                         val translatedLabel = languageState.tr(tab.label)
                                         NavigationRailItem(
@@ -1138,31 +1347,7 @@ private fun EclipseHomeShell(
                                                 onRemoveAttachment = aiVm::removeAttachment,
                                                 onNewChat = aiVm::startNewChat,
                                                 onSendPrompt = { prompt ->
-                                                    aiVm.sendMessage(
-                                                        prompt = prompt,
-                                                        household = smartHomeVm.currentHousehold(),
-                                                        devices = devices,
-                                                        sensors = sensors,
-                                                        routines = routines,
-                                                        rules = rules,
-                                                        disabledSkills = preferences.disabledSkills.toSet(),
-                                                        isPremium = walletState.isPremium,
-                                                        onNeedUpgrade = {
-                                                            activeStudioSection = StudioSheetSection.PLANS_COINS
-                                                        },
-                                                        onNeedAccessibility = {
-                                                            EclipseAccessibilityService.openAccessibilitySettings(context)
-                                                        },
-                                                        onTokensConsumed = {
-                                                            accountVm.pushWalletStateAfterAiConsumption()
-                                                        },
-                                                        onPersistThreadIfPremium = { id, title, modelId, preview, jsonStr ->
-                                                            accountVm.saveAiThreadIfPremium(id, title, modelId, preview, jsonStr)
-                                                        },
-                                                        onRecordActivityIfPremium = { cat, title, details ->
-                                                            accountVm.recordActivity(cat, title, details)
-                                                        }
-                                                    )
+                                                    executeAiPrompt(prompt, false)
                                                 },
                                                 onSendLiveTurn = { livePrompt, camBmp, screenBmp, onReply ->
                                                     aiVm.sendLiveTurn(
@@ -1301,8 +1486,51 @@ private fun EclipseHomeShell(
                                                     }
                                                 },
                                                 onHpsSetSecurityMode = smartHomeVm::setSecurityMode,
+                                                pinnedPrompts = if (BuildConfig.IS_BETA_BUILD) betaState.pinnedPrompts else emptyList(),
+                                                ecoModeLocalRoutingEnabled = betaState.ecoModeLocalRoutingEnabled,
+                                                onRunPinnedPrompt = { pinned ->
+                                                    if (pinned.iconKey == "map" || pinned.promptText.equals("Navigate home", ignoreCase = true)) {
+                                                        currentTab = AppTab.MAP
+                                                    } else if (pinned.iconKey == "energy" && pinned.promptText.contains("spot idling", ignoreCase = true)) {
+                                                        showEnergyDashboard = true
+                                                    } else {
+                                                        executeAiPrompt(pinned.promptText, false)
+                                                    }
+                                                },
+                                                onOpenManagePinnedPrompts = { showManagePinnedPrompts = true },
+                                                onOpenEnergyDashboard = { showEnergyDashboard = true },
                                                 extraBottomPadding = floatingBarClearance
                                             )
+
+                                            AppTab.MAP -> if (BuildConfig.IS_BETA_BUILD) {
+                                                val hasLocPerm = remember(context) {
+                                                    ContextCompat.checkSelfPermission(
+                                                        context,
+                                                        Manifest.permission.ACCESS_FINE_LOCATION
+                                                    ) == PackageManager.PERMISSION_GRANTED ||
+                                                        ContextCompat.checkSelfPermission(
+                                                            context,
+                                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                                        ) == PackageManager.PERMISSION_GRANTED
+                                                }
+                                                EclipseMapScreen(
+                                                    savedPlaces = betaState.savedPlaces,
+                                                    onSavePlace = { place ->
+                                                        betaStore.savePlace(place)
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar("Saved \"${place.label}\" to Eclipse Map.")
+                                                        }
+                                                    },
+                                                    onDeletePlace = { placeId ->
+                                                        betaStore.removePlace(placeId)
+                                                    },
+                                                    onShowMessage = { msg ->
+                                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                                    },
+                                                    hasLocationPermission = hasLocPerm,
+                                                    extraBottomPadding = floatingBarClearance
+                                                )
+                                            }
 
                                             AppTab.MENU -> MenuHubScreen(
                                                 currentUserEmail = effectiveUserEmail,
@@ -1373,6 +1601,9 @@ private fun EclipseHomeShell(
                                                 onOpenUpdateUrl = openCloudUpdateUrl,
                                                 onReplayTutorial = { showTutorialDialog = true },
                                                 onShowWhatsNew = { showWhatsNewDialog = true },
+                                                confirmHighRiskAiActions = betaState.confirmHighRiskAiActions,
+                                                onToggleConfirmHighRiskAiActions = betaStore::setConfirmHighRiskAiActions,
+                                                onOpenEnergyDashboard = { showEnergyDashboard = true },
                                                 onClearInviteError = smartHomeVm::clearAdminInviteEmailError,
                                                 onAddAdmin = { name, email, phone, role ->
                                                     smartHomeVm.addAdminContact(
@@ -1597,8 +1828,10 @@ private fun EclipseHomeShell(
                         if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder && !showRecentChatsDrawer) {
                             FloatingLiquidGlassNavBar(
                                 items = floatingNavItems,
-                                selectedIndex = AppTab.entries.indexOf(currentTab),
-                                onSelectIndex = { index -> currentTab = AppTab.entries[index] },
+                                selectedIndex = visibleTabs.indexOf(currentTab).coerceAtLeast(0),
+                                onSelectIndex = { index ->
+                                    visibleTabs.getOrNull(index)?.let { currentTab = it }
+                                },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
@@ -1863,7 +2096,7 @@ private fun EclipseHomeShell(
                 model = announcedModel,
                 onTryIt = {
                     experiencePrefs.markModelAnnounced(announcedModel.id)
-                    unannouncedModelToShow = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.entries.map { it.id })?.let { EclipseAiModel.fromId(it) }
+                    unannouncedModelToShow = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.availableForBuild().map { it.id })?.let { EclipseAiModel.fromId(it) }
                     currentTab = AppTab.AI
                     if (walletState.canAccessModel(announcedModel) || walletState.isFullPremium) {
                         didRestoreInitialModel = true
@@ -1875,8 +2108,73 @@ private fun EclipseHomeShell(
                 },
                 onDismiss = {
                     experiencePrefs.markModelAnnounced(announcedModel.id)
-                    unannouncedModelToShow = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.entries.map { it.id })?.let { EclipseAiModel.fromId(it) }
+                    unannouncedModelToShow = experiencePrefs.nextUnannouncedModelId(EclipseAiModel.availableForBuild().map { it.id })?.let { EclipseAiModel.fromId(it) }
                 }
+            )
+        }
+
+        if (BuildConfig.IS_BETA_BUILD && showEnergyDashboard) {
+            EnergyDashboardSheet(
+                summary = energySummary,
+                schedules = betaState.energySchedules,
+                ecoModeLocalRouting = betaState.ecoModeLocalRoutingEnabled,
+                onToggleEcoModeRouting = betaStore::setEcoModeLocalRoutingEnabled,
+                onShutdownDevices = { ids ->
+                    ids.forEach { targetId ->
+                        devices.firstOrNull { it.id == targetId && it.powerOn }?.let { dev ->
+                            smartHomeVm.toggleDevice(dev)
+                        }
+                    }
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Shutting down ${ids.size} high-draw device(s).")
+                    }
+                },
+                onToggleDevicePower = { deviceId, targetOn ->
+                    devices.firstOrNull { it.id == deviceId }?.let { dev ->
+                        if (dev.powerOn != targetOn) smartHomeVm.toggleDevice(dev)
+                    }
+                },
+                onAddQuickSchedule = { rule ->
+                    betaStore.saveEnergySchedule(rule)
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Added schedule: ${rule.title}")
+                    }
+                },
+                onToggleSchedule = betaStore::toggleEnergySchedule,
+                onDeleteSchedule = betaStore::removeEnergySchedule,
+                onDismiss = { showEnergyDashboard = false }
+            )
+        }
+
+        if (BuildConfig.IS_BETA_BUILD && showManagePinnedPrompts) {
+            ManagePinnedPromptsDialog(
+                prompts = betaState.pinnedPrompts,
+                confirmHighRiskEnabled = betaState.confirmHighRiskAiActions,
+                onToggleConfirmHighRisk = betaStore::setConfirmHighRiskAiActions,
+                onAddPrompt = { title, text ->
+                    betaStore.savePinnedPrompt(
+                        com.adamixeraiop.android.eclipsehome.core.PinnedAiPrompt(
+                            title = title,
+                            promptText = text
+                        )
+                    )
+                },
+                onRemovePrompt = betaStore::removePinnedPrompt,
+                onDismiss = { showManagePinnedPrompts = false }
+            )
+        }
+
+        pendingHighRiskPrompt?.let { riskyPrompt ->
+            val summary = remember(riskyPrompt) {
+                EnergyTelemetryEngine.describeHighRiskCommand(riskyPrompt)
+            }
+            HighRiskActionConfirmDialog(
+                summary = summary,
+                onConfirm = {
+                    pendingHighRiskPrompt = null
+                    executeAiPrompt(riskyPrompt, true)
+                },
+                onCancel = { pendingHighRiskPrompt = null }
             )
         }
 

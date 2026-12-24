@@ -523,6 +523,29 @@ class AiAssistantViewModel(
         _messages.value = _messages.value + userMsg + botMsg
     }
 
+    fun appendEcoLocalExchange(
+        userPrompt: String,
+        localReply: String,
+        routeLabel: String,
+        modelId: String = _selectedModel.value.id
+    ) {
+        val now = System.currentTimeMillis()
+        val userMsg = AiChatMessage(
+            id = "eco_u_$now",
+            fromUser = true,
+            text = userPrompt,
+            modelId = modelId
+        )
+        val botMsg = AiChatMessage(
+            id = "eco_a_$now",
+            fromUser = false,
+            text = localReply,
+            modelId = modelId,
+            executedActions = listOf(routeLabel)
+        )
+        _messages.value = _messages.value + userMsg + botMsg
+    }
+
     private fun persistHpsIfAllowed(
         messagesList: List<AiChatMessage>,
         fallbackTitle: String,

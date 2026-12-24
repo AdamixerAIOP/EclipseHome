@@ -228,7 +228,7 @@ class EncryptedWalletStore(context: Context) {
         }
         if (refreshed.isFullPremium) return true
         val need = requiredTokens.coerceAtLeast(1).toLong()
-        EclipseAiModel.entries.any { model ->
+        EclipseAiModel.availableForBuild().any { model ->
             val cap = EclipsePlanLimits.modelCapFor(model, refreshed.tier)
             when {
                 model == EclipseAiModel.CARBON -> true
@@ -366,6 +366,7 @@ class EncryptedWalletStore(context: Context) {
         EclipseAiModel.LIGHT_3_5 -> payload.light35TokensUsed
         EclipseAiModel.WAVE_3_7 -> payload.wave37TokensUsed
         EclipseAiModel.PORTAL_3_9 -> payload.portal39TokensUsed
+        EclipseAiModel.OMNIMATER_4_7 -> payload.omnimater47TokensUsed
         else -> 0L
     }
 
@@ -390,6 +391,7 @@ class EncryptedWalletStore(context: Context) {
             EclipseAiModel.LIGHT_3_5 -> payload.copy(light35TokensUsed = safe)
             EclipseAiModel.WAVE_3_7 -> payload.copy(wave37TokensUsed = safe)
             EclipseAiModel.PORTAL_3_9 -> payload.copy(portal39TokensUsed = safe)
+            EclipseAiModel.OMNIMATER_4_7 -> payload.copy(omnimater47TokensUsed = safe)
             else -> payload
         }
     }
@@ -403,6 +405,7 @@ class EncryptedWalletStore(context: Context) {
             light35TokensUsed = 0L,
             wave37TokensUsed = 0L,
             portal39TokensUsed = 0L,
+            omnimater47TokensUsed = 0L,
             modelLimitReachedAtMs = emptyMap(),
             tokenLimitReachedAtMs = 0L
         )
@@ -751,6 +754,7 @@ class EncryptedWalletStore(context: Context) {
         var mergedLight35 = local.light35TokensUsed
         var mergedWave37 = local.wave37TokensUsed
         var mergedPortal39 = local.portal39TokensUsed
+        var mergedOmnimater47 = local.omnimater47TokensUsed
         var mergedUranium = local.uraniumTokensUsed
 
         if (!isFullAfterMerge) {
@@ -772,6 +776,7 @@ class EncryptedWalletStore(context: Context) {
                     EclipseAiModel.LIGHT_3_5 -> mergedLight35 = mergedUsed
                     EclipseAiModel.WAVE_3_7 -> mergedWave37 = mergedUsed
                     EclipseAiModel.PORTAL_3_9 -> mergedPortal39 = mergedUsed
+                    EclipseAiModel.OMNIMATER_4_7 -> mergedOmnimater47 = mergedUsed
                     else -> Unit
                 }
                 if (cap > 0L && mergedUsed >= cap) {
@@ -791,6 +796,7 @@ class EncryptedWalletStore(context: Context) {
             mergedLight35 = 0L
             mergedWave37 = 0L
             mergedPortal39 = 0L
+            mergedOmnimater47 = 0L
             mergedUranium = 0L
         }
 
@@ -810,6 +816,7 @@ class EncryptedWalletStore(context: Context) {
             light35TokensUsed = mergedLight35,
             wave37TokensUsed = mergedWave37,
             portal39TokensUsed = mergedPortal39,
+            omnimater47TokensUsed = mergedOmnimater47,
             lastTokenRefillEpochMs = maxOf(local.lastTokenRefillEpochMs, cloudLastRefillEpochMs),
             tokenLimitReachedAtMs = mergedLimitReachedAt,
             modelLimitReachedAtMs = mergedTimers,
@@ -1028,6 +1035,7 @@ class EncryptedWalletStore(context: Context) {
             light35TokensUsed = payload.light35TokensUsed,
             wave37TokensUsed = payload.wave37TokensUsed,
             portal39TokensUsed = payload.portal39TokensUsed,
+            omnimater47TokensUsed = payload.omnimater47TokensUsed,
             nextTokenRefillEpochMs = refillAt,
             tokenLimitReachedAtMs = payload.tokenLimitReachedAtMs,
             modelLimitReachedAtMs = payload.modelLimitReachedAtMs,

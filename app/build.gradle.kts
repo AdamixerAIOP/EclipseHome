@@ -21,6 +21,7 @@ android {
     versionName = "1.1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    manifestPlaceholders["MAPS_API_KEY"] = ""
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -49,11 +50,21 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
+      buildConfigField("boolean", "IS_BETA_BUILD", "false")
+      resValue("bool", "is_beta_build", "false")
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+      buildConfigField("boolean", "IS_BETA_BUILD", "false")
+      resValue("bool", "is_beta_build", "false")
+    }
+    create("beta") {
+      initWith(getByName("release"))
+      matchingFallbacks += listOf("release")
+      buildConfigField("boolean", "IS_BETA_BUILD", "true")
+      resValue("bool", "is_beta_build", "true")
     }
   }
   compileOptions {
@@ -63,11 +74,21 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    resValues = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+androidComponents {
+  onVariants(selector().withBuildType("beta")) { variant ->
+    variant.outputs.forEach { output ->
+      output.versionName.set("1.1.2-beta")
+      output.versionCode.set(5)
+    }
   }
 }
 
@@ -123,6 +144,8 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
+  implementation(libs.play.services.maps)
+  implementation(libs.maps.compose)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

@@ -161,6 +161,9 @@ fun SettingsScreen(
     onOpenUpdateUrl: (String) -> Unit = {},
     onReplayTutorial: () -> Unit = {},
     onShowWhatsNew: () -> Unit = {},
+    confirmHighRiskAiActions: Boolean = true,
+    onToggleConfirmHighRiskAiActions: (Boolean) -> Unit = {},
+    onOpenEnergyDashboard: () -> Unit = {},
     onRequireGoogleSignIn: () -> Unit,
     extraBottomPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
@@ -1188,6 +1191,58 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(com.adamixeraiop.android.eclipsehome.core.tr("What's New"), maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+            item {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_beta_safety_energy_card")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "1.1.2-Beta Safety & Energy",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.inkPrimary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Confirm before executing",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.inkPrimary
+                                )
+                                Text(
+                                    text = "Require confirmation for door unlocks, locks, and remote Device Admin actions.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.inkSecondary
+                                )
+                            }
+                            Switch(
+                                checked = confirmHighRiskAiActions,
+                                onCheckedChange = onToggleConfirmHighRiskAiActions,
+                                modifier = Modifier.testTag("settings_confirm_high_risk_switch")
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenEnergyDashboard,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_open_energy_dashboard_btn")
+                        ) {
+                            Text("Open Energy Usage Dashboard")
+                        }
                     }
                 }
             }

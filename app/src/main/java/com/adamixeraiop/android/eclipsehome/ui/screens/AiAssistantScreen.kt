@@ -229,6 +229,11 @@ fun AiAssistantScreen(
     onInspectHpsFileUri: (Uri) -> Unit = {},
     onHpsQuickAction: (ThreatQuickAction) -> Unit = {},
     onHpsSetSecurityMode: (HouseholdSecurityMode) -> Unit = {},
+    pinnedPrompts: List<com.adamixeraiop.android.eclipsehome.core.PinnedAiPrompt> = emptyList(),
+    ecoModeLocalRoutingEnabled: Boolean = true,
+    onRunPinnedPrompt: (com.adamixeraiop.android.eclipsehome.core.PinnedAiPrompt) -> Unit = { onSendPrompt(it.promptText) },
+    onOpenManagePinnedPrompts: () -> Unit = {},
+    onOpenEnergyDashboard: () -> Unit = {},
     extraBottomPadding: Dp = 12.dp,
     modifier: Modifier = Modifier
 ) {
@@ -409,6 +414,7 @@ fun AiAssistantScreen(
         walletState.light35TokensUsed,
         walletState.wave37TokensUsed,
         walletState.portal39TokensUsed,
+        walletState.omnimater47TokensUsed,
         walletState.tier
     ) {
         walletState.formatResetCountdownFor(selectedModel)
@@ -529,7 +535,7 @@ fun AiAssistantScreen(
                                 }
                             }
 
-                            EclipseAiModel.entries.forEach { model ->
+                            EclipseAiModel.availableForBuild().forEach { model ->
                                 val isSelected = model == selectedModel
                                 val locked = isModelLocked(model)
                                 val modelCap = walletState.capForModel(model)
@@ -876,6 +882,16 @@ fun AiAssistantScreen(
                                     "Scan a suspicious SMS or phishing link",
                                     "Switch household security to Armed Stay"
                                 )
+                                EclipseAiModel.OMNIMATER_4_7 -> listOf(
+                                    "Write a clean Kotlin Compose card component",
+                                    "Build a responsive HTML/CSS dashboard Canvas",
+                                    "Refactor this function for speed and clarity"
+                                )
+                                EclipseAiModel.ENERGY_4_9 -> listOf(
+                                    "Spot devices left idling or drawing high power",
+                                    "Schedule the water heater and AC to stay under our daily budget",
+                                    "Cut non-essential power after midnight"
+                                )
                                 EclipseAiModel.URANIUM -> listOf(
                                     "Add a custom function to a device",
                                     "Run Deep Research on Matter smart bulbs",
@@ -1125,6 +1141,16 @@ fun AiAssistantScreen(
                 }
             }
 
+            if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+                com.adamixeraiop.android.eclipsehome.ui.components.PinnedPromptsStrip(
+                    prompts = pinnedPrompts,
+                    onRunPrompt = { prompt ->
+                        if (!readOnlyOffline) onRunPinnedPrompt(prompt)
+                    },
+                    onManagePrompts = onOpenManagePinnedPrompts
+                )
+            }
+
             // Universal Thinking Level + Skills strip (available on EVERY model)
             Row(
                 modifier = Modifier
@@ -1133,6 +1159,12 @@ fun AiAssistantScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD && selectedModel == EclipseAiModel.ENERGY_4_9) {
+                    com.adamixeraiop.android.eclipsehome.ui.components.EnergyModelBadgePill(
+                        ecoLocalEnabled = ecoModeLocalRoutingEnabled,
+                        onOpenEnergyDashboard = onOpenEnergyDashboard
+                    )
+                }
                 // Thinking Level Selector (Min / Med / High / Max / Ultra)
                 Box {
                     Surface(
@@ -2437,6 +2469,8 @@ private fun AiComposerSection(
                                 selectedModel == EclipseAiModel.WAVE_3_7 -> "Describe audio to edit, mix, or compose with Wave…"
                                 selectedModel == EclipseAiModel.PORTAL_3_9 -> "Create an image, coach a photo, or edit with Portal…"
                                 selectedModel == EclipseAiModel.HPS_4_5 -> "Ask H.P.S to audit, scan a link, or inspect a file…"
+                                selectedModel == EclipseAiModel.OMNIMATER_4_7 -> "Code, debug, or craft a Canvas deliverable…"
+                                selectedModel == EclipseAiModel.ENERGY_4_9 -> "Check power draw, Eco Mode, or peak schedules…"
                                 else -> "Ask ${selectedModel.shortTitle}…"
                             },
                             style = MaterialTheme.typography.bodyLarge,

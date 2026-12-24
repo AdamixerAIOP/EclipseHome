@@ -116,6 +116,7 @@ object EclipsePlanLimits {
             EclipseAiModel.HELIUM,
             EclipseAiModel.HYDROGEN,
             EclipseAiModel.RADIUM,
+            EclipseAiModel.OMNIMATER_4_7,
             EclipseAiModel.LIGHT_3_5,
             EclipseAiModel.WAVE_3_7,
             EclipseAiModel.PORTAL_3_9
@@ -125,10 +126,11 @@ object EclipsePlanLimits {
         EclipseTier.PREMIUM_FULL -> null
         EclipseTier.PREMIUM_LITE -> when (model) {
             EclipseAiModel.CARBON -> null
-            EclipseAiModel.URANIUM, EclipseAiModel.HPS_4_5 -> 0L
+            EclipseAiModel.URANIUM, EclipseAiModel.HPS_4_5, EclipseAiModel.ENERGY_4_9 -> 0L
             EclipseAiModel.LIGHT_3_5 -> LITE_LIGHT_3_5_TOKEN_CAP
             EclipseAiModel.WAVE_3_7 -> LITE_WAVE_3_7_TOKEN_CAP
             EclipseAiModel.PORTAL_3_9 -> LITE_PORTAL_3_9_TOKEN_CAP
+            EclipseAiModel.OMNIMATER_4_7 -> 10_000L * LITE_CAP_MULTIPLIER
             EclipseAiModel.HELIUM, EclipseAiModel.HYDROGEN, EclipseAiModel.RADIUM ->
                 model.maxCurrencyTokens?.times(LITE_CAP_MULTIPLIER)
         }
@@ -138,7 +140,9 @@ object EclipsePlanLimits {
             EclipseAiModel.WAVE_3_7,
             EclipseAiModel.PORTAL_3_9,
             EclipseAiModel.HPS_4_5,
+            EclipseAiModel.ENERGY_4_9,
             EclipseAiModel.URANIUM -> 0L
+            EclipseAiModel.OMNIMATER_4_7 -> 10_000L
             EclipseAiModel.HELIUM,
             EclipseAiModel.HYDROGEN,
             EclipseAiModel.RADIUM -> model.maxCurrencyTokens
@@ -602,6 +606,34 @@ enum class EclipseAiModel(
         logoRes = com.adamixeraiop.android.eclipsehome.R.drawable.img_ai_logo_hps,
         displayEngineBadge = ""
     ),
+    OMNIMATER_4_7(
+        id = "omnimater_4_7",
+        displayName = "Eclipse 4.7 Omnimater",
+        shortTitle = "4.7 Omnimater",
+        subtitle = "Coding & Canvas Professional",
+        statedCapacityBadge = "10,000 Free • 30,000 Lite",
+        maxCurrencyTokens = 10_000L,
+        backendModelName = "gemini-helium",
+        usesSharedFreePool = false,
+        requiresAccessibility = false,
+        minimumTier = EclipseTier.FREE,
+        logoRes = com.adamixeraiop.android.eclipsehome.R.drawable.img_ai_logo_omnimater,
+        displayEngineBadge = ""
+    ),
+    ENERGY_4_9(
+        id = "energy_4_9",
+        displayName = "Eclipse AI 4.9 Energy",
+        shortTitle = "4.9 Energy",
+        subtitle = "Power-aware automation, Eco Mode & peak-hour scheduling",
+        statedCapacityBadge = "Unlimited (Full Premium)",
+        maxCurrencyTokens = null,
+        backendModelName = "gemini-4-hydrogen",
+        usesSharedFreePool = false,
+        requiresAccessibility = false,
+        minimumTier = EclipseTier.PREMIUM_FULL,
+        logoRes = com.adamixeraiop.android.eclipsehome.R.drawable.img_ai_logo_energy,
+        displayEngineBadge = "4.9 Energy"
+    ),
     URANIUM(
         id = "uranium",
         displayName = "Eclipse AI 5 Uranium",
@@ -622,7 +654,13 @@ enum class EclipseAiModel(
     val isCreativeLiteModel: Boolean
         get() = this == LIGHT_3_5 || this == WAVE_3_7 || this == PORTAL_3_9
 
+    val isBetaOnlyModel: Boolean
+        get() = this == OMNIMATER_4_7 || this == ENERGY_4_9
+
     companion object {
+        fun availableForBuild(isBetaBuild: Boolean = com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD): List<EclipseAiModel> =
+            if (isBetaBuild) entries else entries.filterNot { it.isBetaOnlyModel }
+
         fun fromId(raw: String?): EclipseAiModel {
             if (raw.equals("light_5_5", ignoreCase = true)) return LIGHT_3_5
             return entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: CARBON
@@ -1086,6 +1124,7 @@ data class EncryptedWalletPayload(
     val light35TokensUsed: Long = 0L,
     val wave37TokensUsed: Long = 0L,
     val portal39TokensUsed: Long = 0L,
+    val omnimater47TokensUsed: Long = 0L,
     val lastTokenRefillEpochMs: Long = 0L,
     val tokenLimitReachedAtMs: Long = 0L,
     val modelLimitReachedAtMs: Map<String, Long> = emptyMap(),
@@ -1166,6 +1205,7 @@ data class WalletUiState(
     val light35TokensUsed: Long = 0L,
     val wave37TokensUsed: Long = 0L,
     val portal39TokensUsed: Long = 0L,
+    val omnimater47TokensUsed: Long = 0L,
     val nextTokenRefillEpochMs: Long = 0L,
     val tokenLimitReachedAtMs: Long = 0L,
     val modelLimitReachedAtMs: Map<String, Long> = emptyMap(),
@@ -1300,6 +1340,7 @@ data class WalletUiState(
         EclipseAiModel.LIGHT_3_5 -> light35TokensUsed
         EclipseAiModel.WAVE_3_7 -> wave37TokensUsed
         EclipseAiModel.PORTAL_3_9 -> portal39TokensUsed
+        EclipseAiModel.OMNIMATER_4_7 -> omnimater47TokensUsed
         else -> 0L
     }
 
