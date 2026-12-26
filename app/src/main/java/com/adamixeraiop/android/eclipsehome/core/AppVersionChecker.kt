@@ -90,9 +90,13 @@ object AppVersionChecker {
     const val MAX_UPDATE_URL_LENGTH = 300
     const val DEFAULT_RELEASE_NOTES =
         "EclipseHome 1.1.2 graduates the full 7-tier plans, all-purpose AI upgrades, OpenStreetMap, Quick Settings tiles, home widget, reboot-safe routines with cloud sync, and 3x tier gifting."
+    const val WEBSITE_URL = "https://eclipsehome.ai.studio"
+    const val WEBSITE_PERMISSIONS_URL = "https://eclipsehome.ai.studio#permissions"
+    const val WEBSITE_GUIDES_URL = "https://eclipsehome.ai.studio#guides"
+    const val WEBSITE_FAQ_URL = "https://eclipsehome.ai.studio#faq"
 
     private val HTTPS_URL_REGEX =
-        Regex("""^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?(/[^\s]*)?$""")
+        Regex("""^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?([/?#][^\s]*)?$""")
 
     fun isValidUpdateUrl(rawUrl: String): Boolean {
         val trimmed = rawUrl.trim()

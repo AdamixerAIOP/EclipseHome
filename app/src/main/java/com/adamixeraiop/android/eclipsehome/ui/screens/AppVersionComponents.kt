@@ -270,6 +270,23 @@ fun AppVersionStatusCard(
                 }
             }
 
+            OutlinedButton(
+                onClick = { onOpenUpdateUrl(AppVersionChecker.WEBSITE_URL) },
+                enabled = !isPublishing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_view_update_website_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("View update in the website")
+            }
+
             if (isOwner && !isGuestMode) {
                 OutlinedButton(
                     onClick = onOpenPublishDialog,

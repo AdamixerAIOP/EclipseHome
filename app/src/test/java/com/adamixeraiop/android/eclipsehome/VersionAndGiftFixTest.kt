@@ -3,23 +3,29 @@ package com.adamixeraiop.android.eclipsehome
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.adamixeraiop.android.eclipsehome.core.AppVersionChecker
 import com.adamixeraiop.android.eclipsehome.core.AppVersionInfo
 import com.adamixeraiop.android.eclipsehome.core.AppVersionPublishRequest
 import com.adamixeraiop.android.eclipsehome.core.AppVersionSource
 import com.adamixeraiop.android.eclipsehome.core.AppVersionStatus
+import com.adamixeraiop.android.eclipsehome.data.model.CloudSyncUiState
 import com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
+import com.adamixeraiop.android.eclipsehome.data.model.UserPreferencesDoc
+import com.adamixeraiop.android.eclipsehome.data.model.WalletUiState
 import com.adamixeraiop.android.eclipsehome.ui.screens.AppVersionStatusCard
 import com.adamixeraiop.android.eclipsehome.ui.screens.GiftSubscriptionDialog
 import com.adamixeraiop.android.eclipsehome.ui.screens.OutdatedVersionDialog
 import com.adamixeraiop.android.eclipsehome.ui.screens.PublishCloudReleaseDialog
+import com.adamixeraiop.android.eclipsehome.ui.screens.SettingsScreen
 import com.adamixeraiop.android.eclipsehome.ui.theme.EclipseHomeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -411,5 +417,113 @@ class VersionAndGiftFixTest {
         assertEquals(4, submitted?.minSupportedVersionCode)
         assertEquals("Cloud release with faster sync.", submitted?.releaseNotes)
         assertEquals("https://eclipsehome.example.com/v120", submitted?.updateUrl)
+    }
+
+    @Test
+    fun `website URLs including root fragments pass validation and version card opens website`() {
+        assertTrue(AppVersionChecker.isValidUpdateUrl(AppVersionChecker.WEBSITE_URL))
+        assertTrue(AppVersionChecker.isValidUpdateUrl(AppVersionChecker.WEBSITE_PERMISSIONS_URL))
+        assertTrue(AppVersionChecker.isValidUpdateUrl(AppVersionChecker.WEBSITE_GUIDES_URL))
+        assertTrue(AppVersionChecker.isValidUpdateUrl(AppVersionChecker.WEBSITE_FAQ_URL))
+
+        val openedUrls = mutableListOf<String>()
+        composeTestRule.setContent {
+            EclipseHomeTheme {
+                AppVersionStatusCard(
+                    versionInfo = AppVersionInfo(
+                        installedVersionName = "1.1.2",
+                        installedVersionCode = 6,
+                        status = AppVersionStatus.UP_TO_DATE,
+                        source = AppVersionSource.REMOTE_FIRESTORE
+                    ),
+                    isOwner = false,
+                    isGuestMode = false,
+                    isPublishing = false,
+                    onCheckNow = {},
+                    onOpenPublishDialog = {},
+                    onOpenUpdateUrl = { openedUrls.add(it) }
+                )
+            }
+        }
+
+        val checkTop = composeTestRule.onNodeWithTag("settings_check_updates_button")
+            .fetchSemanticsNode().boundsInRoot.top
+        val websiteTop = composeTestRule.onNodeWithTag("settings_view_update_website_button")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Website button must sit below Check for Updates", websiteTop > checkTop)
+
+        composeTestRule.onNodeWithTag("settings_view_update_website_button").performClick()
+        assertEquals(listOf("https://eclipsehome.ai.studio"), openedUrls)
+    }
+
+    @Test
+    fun `settings screen website buttons open permissions, centered guides, update website, and faq`() {
+        val openedUrls = mutableListOf<String>()
+        composeTestRule.setContent {
+            EclipseHomeTheme {
+                SettingsScreen(
+                    currentUserEmail = "user@example.com",
+                    isGuestMode = false,
+                    walletState = WalletUiState(),
+                    preferences = UserPreferencesDoc(),
+                    cloudSyncState = CloudSyncUiState(),
+                    isGeneratingLogo = false,
+                    onSyncCloudNow = {},
+                    onSelectThemeMode = {},
+                    onSelectCustomPreset = {},
+                    onUpdateCustomColors = { _, _, _, _ -> },
+                    onSetAnimationStyle = { _, _ -> },
+                    onSelectLauncherPreset = {},
+                    onImportCustomLogoUri = {},
+                    onGenerateCustomLogoPrompt = {},
+                    onClearCustomLogo = {},
+                    onToggleAiSkill = { _, _ -> },
+                    onEnableAllAiSkills = {},
+                    onOpenStudioSection = {},
+                    onOpenUpdateUrl = { openedUrls.add(it) },
+                    onRequireGoogleSignIn = {}
+                )
+            }
+        }
+
+        val list = composeTestRule.onNodeWithTag("settings_screen_list")
+
+        list.performScrollToNode(hasTestTag("settings_view_sensitive_permissions_button"))
+        composeTestRule.onNodeWithTag("settings_view_sensitive_permissions_button")
+            .assertIsDisplayed()
+            .performClick()
+
+        list.performScrollToNode(hasTestTag("settings_guide_whats_new_card"))
+        val tutorialLeft = composeTestRule.onNodeWithTag("settings_replay_tutorial_btn")
+            .fetchSemanticsNode().boundsInRoot.left
+        val guidesLeft = composeTestRule.onNodeWithTag("settings_guides_website_btn")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot.left
+        val whatsNewLeft = composeTestRule.onNodeWithTag("settings_whats_new_btn")
+            .fetchSemanticsNode().boundsInRoot.left
+        assertTrue(
+            "Guides must sit horizontally between App Tutorial and What's New",
+            tutorialLeft < guidesLeft && guidesLeft < whatsNewLeft
+        )
+        composeTestRule.onNodeWithTag("settings_guides_website_btn").performClick()
+
+        list.performScrollToNode(hasTestTag("settings_more_info_faq_button"))
+        composeTestRule.onNodeWithTag("settings_view_update_website_button")
+            .assertIsDisplayed()
+            .performClick()
+        composeTestRule.onNodeWithTag("settings_more_info_faq_button")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(
+            listOf(
+                "https://eclipsehome.ai.studio#permissions",
+                "https://eclipsehome.ai.studio#guides",
+                "https://eclipsehome.ai.studio",
+                "https://eclipsehome.ai.studio#faq"
+            ),
+            openedUrls
+        )
     }
 }

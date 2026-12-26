@@ -87,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -111,6 +112,7 @@ import androidx.compose.ui.text.font.FontFamily
 import kotlinx.coroutines.launch
 import com.adamixeraiop.android.eclipsehome.core.AppCheckProviderMode
 import com.adamixeraiop.android.eclipsehome.core.AppCheckVerificationState
+import com.adamixeraiop.android.eclipsehome.core.AppVersionChecker
 import com.adamixeraiop.android.eclipsehome.core.appCheckStatusFlow
 import com.adamixeraiop.android.eclipsehome.core.getAppCheckBuildTypeLabel
 import com.adamixeraiop.android.eclipsehome.core.getInstalledAppSigningSha1
@@ -277,7 +279,9 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("settings_screen_list"),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -1304,6 +1308,27 @@ fun SettingsScreen(
                         Text(if (canOverlay) "Configured" else "Allow", color = palette.glow)
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { onOpenUpdateUrl(AppVersionChecker.WEBSITE_PERMISSIONS_URL) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_view_sensitive_permissions_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = palette.glow
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "View every sensitive permission",
+                        color = palette.glow
+                    )
+                }
             }
         }
 
@@ -1328,10 +1353,11 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onReplayTutorial,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -1341,13 +1367,41 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.School,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("App Tutorial", maxLines = 1)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "App Tutorial",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenUpdateUrl(AppVersionChecker.WEBSITE_GUIDES_URL) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_guides_website_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Guides",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     OutlinedButton(
                         onClick = onShowWhatsNew,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -1357,10 +1411,15 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.NewReleases,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(com.adamixeraiop.android.eclipsehome.core.tr("What's New"), maxLines = 1)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = com.adamixeraiop.android.eclipsehome.core.tr("What's New"),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -1435,6 +1494,23 @@ fun SettingsScreen(
                     onOpenPublishDialog = onOpenPublishReleaseDialog,
                     onOpenUpdateUrl = onOpenUpdateUrl
                 )
+                OutlinedButton(
+                    onClick = { onOpenUpdateUrl(AppVersionChecker.WEBSITE_FAQ_URL) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_more_info_faq_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = palette.glow
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("More info", color = palette.glow)
+                }
                 Text(
                     text = "Eclipse AI 5 Uranium • End-to-End Encrypted Cloud",
                     style = MaterialTheme.typography.labelSmall,
