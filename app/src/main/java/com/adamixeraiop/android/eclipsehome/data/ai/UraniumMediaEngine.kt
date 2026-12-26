@@ -1005,8 +1005,8 @@ class UraniumMediaEngine(
             val combined = listOf(primaryDetail, fallbackDetail, thirdDetail).filter { it.isNotBlank() }.joinToString(" | ")
             val lower = combined.lowercase()
             return when {
-                "app check" in lower || ("403" in lower && "billing" !in lower && "quota" !in lower) ->
-                    "Firebase App Check rejected image generation (HTTP 403). Verify App Check attestation matches this build.\nDetail: $combined"
+                com.adamixeraiop.android.eclipsehome.core.isAppCheckTokenErrorMessage(combined) ->
+                    com.adamixeraiop.android.eclipsehome.core.formatAppCheckErrorGuidance(combined)
                 "billing" in lower || "blaze" in lower || "pay-as-you-go" in lower || "quota" in lower ||
                     "resource_exhausted" in lower || "429" in lower ||
                     primaryErr is QuotaExceededException || fallbackErr is QuotaExceededException || thirdErr is QuotaExceededException ->

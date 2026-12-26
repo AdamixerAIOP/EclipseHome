@@ -173,6 +173,7 @@ private fun skillIcon(skill: AiSkill): ImageVector = when (skill) {
 fun UraniumComposerBottomSheet(
     isUraniumSelected: Boolean,
     showCrossModelSkills: Boolean = true,
+    selectedModel: com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel? = null,
     workMode: com.adamixeraiop.android.eclipsehome.data.model.AiWorkMode = com.adamixeraiop.android.eclipsehome.data.model.AiWorkMode.DEFAULT,
     onSelectWorkMode: (com.adamixeraiop.android.eclipsehome.data.model.AiWorkMode) -> Unit = {},
     creationMode: UraniumCreationMode?,
@@ -310,7 +311,15 @@ fun UraniumComposerBottomSheet(
                 }
                 modes.forEach { mode ->
                     val isActive = creationMode == mode
-                    val isCrossModelCost = !isUraniumSelected
+                    val modeMultiplier = if (selectedModel != null) {
+                        com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.skillTokenMultiplier(
+                            model = selectedModel,
+                            hasActiveSkill = true,
+                            isCanvasSkill = mode == UraniumCreationMode.AUTO_CHAT
+                        )
+                    } else if (isUraniumSelected) 1 else 2
+                    val isCrossModelCost = modeMultiplier > 1
+                    val showCanvasX1Badge = !isUraniumSelected && modeMultiplier == 1 && mode == UraniumCreationMode.AUTO_CHAT
                     Surface(
                         onClick = {
                             onSelectCreationMode(mode)
@@ -346,13 +355,14 @@ fun UraniumComposerBottomSheet(
                                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                                         color = palette.inkPrimary
                                     )
-                                    if (isCrossModelCost) {
+                                    if (isCrossModelCost || showCanvasX1Badge) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = palette.geminiBlueAction.copy(alpha = 0.18f)
+                                            color = palette.geminiBlueAction.copy(alpha = 0.18f),
+                                            modifier = Modifier.testTag("skill_multiplier_badge_${mode.name.lowercase()}")
                                         ) {
                                             Text(
-                                                text = "×2 tokens",
+                                                text = if (showCanvasX1Badge) "×1 tokens" else "×${modeMultiplier} tokens",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = palette.glow,

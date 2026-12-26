@@ -582,12 +582,16 @@ private fun SmartRoutineCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val triggerText = if (routine.kind == RoutineKind.DAILY) {
+    val baseTriggerText = if (routine.kind == RoutineKind.DAILY) {
         "${stringResource(R.string.routines_daily_title)} • ${routine.dailySlots.joinToString(", ") { it.formattedTime() }}"
     } else {
         routine.conditions.firstOrNull()?.let { describeCondition(it) }
             ?: stringResource(R.string.cond_manual_title)
     }
+    val nextRunSummary = remember(routine.id, routine.enabled, routine.kind, routine.conditions, routine.dailySlots) {
+        com.adamixeraiop.android.eclipsehome.core.RoutineAlarmScheduler.formatNextRunSummary(routine)
+    }
+    val triggerText = if (nextRunSummary != null) "$baseTriggerText • $nextRunSummary" else baseTriggerText
     val actionSummary = routine.allExecutableActions.firstOrNull()?.let { first ->
         val extra = routine.allExecutableActions.size - 1
         if (extra > 0) "${describeAction(first)} (+$extra)" else describeAction(first)

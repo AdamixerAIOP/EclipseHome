@@ -244,7 +244,7 @@ fun DashboardScreen(
                                     color = InkPrimary
                                 )
                                 Text(
-                                    text = "Unlock with 250 coins or 183d streak: 3D Home Map, AI 3.5 Light (1M), Locate Lost Device & 25-item caps.",
+                                    text = "Unlock with 250 coins or 183d streak: 3D Home Map, AI 3.9 Portal, Locate Lost Device & 25-item caps.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = InkSecondary
                                 )

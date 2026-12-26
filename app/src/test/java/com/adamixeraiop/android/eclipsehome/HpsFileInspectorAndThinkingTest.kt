@@ -242,60 +242,78 @@ class HpsFileInspectorAndThinkingTest {
     }
 
     @Test
-    fun walletStore_radiumStopsAt1MWithIndependent24hResetWhileOtherModelsContinue() {
+    fun walletStore_radiumStopsAtPlusCapWithIndependentResetWhileOtherModelsContinue() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = EncryptedWalletStore(context)
         val initial = store.loadForUser("uid_cooldown_free", "free.cooldown@example.com", true)
-        assertEquals(1_000_000L, initial.effectiveRemainingFor(EclipseAiModel.RADIUM))
-        assertEquals(1_000_000_000L, initial.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
-        assertEquals(100_000_000_000L, initial.effectiveRemainingFor(EclipseAiModel.HELIUM))
+        assertEquals(0L, initial.effectiveRemainingFor(EclipseAiModel.RADIUM))
+        assertEquals(35_000L, initial.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
+        assertEquals(50_000L, initial.effectiveRemainingFor(EclipseAiModel.HELIUM))
         assertEquals(0L, initial.resetEpochMsForModel(EclipseAiModel.RADIUM))
 
-        // Partial spend keeps Radium's cooldown idle
-        val partial = store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 400_000).getOrThrow()
-        assertEquals(600_000L, partial.effectiveRemainingFor(EclipseAiModel.RADIUM))
-        assertEquals(0L, partial.resetEpochMsForModel(EclipseAiModel.RADIUM))
-        assertEquals(1_000_000_000L, partial.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
-
-        // Spend remaining tokens on Radium -> stops at 0, starts 24h reset ONLY for Radium
-        val exhausted = store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 600_000).getOrThrow()
-        assertEquals(0L, exhausted.effectiveRemainingFor(EclipseAiModel.RADIUM))
-        val radiumReachedAt = exhausted.limitReachedAtForModel(EclipseAiModel.RADIUM)
-        assertTrue(radiumReachedAt > 0L)
-        assertEquals(
-            radiumReachedAt + EclipsePlanLimits.FREE_TOKEN_RESET_COOLDOWN_MS,
-            exhausted.resetEpochMsForModel(EclipseAiModel.RADIUM)
-        )
-        assertTrue(store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 1).isFailure)
-
-        // Hydrogen and Helium still keep working independently!
-        val hydrogenOk = store.tryReserveTokensForModel(EclipseAiModel.HYDROGEN, 500)
-        assertTrue(hydrogenOk.isSuccess)
-        assertEquals(1_000_000_000L - 500L, hydrogenOk.getOrThrow().effectiveRemainingFor(EclipseAiModel.HYDROGEN))
-        assertEquals(0L, hydrogenOk.getOrThrow().resetEpochMsForModel(EclipseAiModel.HYDROGEN))
-
-        // Simulate 24h elapsed for Radium -> resets from 0 straight back to 1,000,000
-        val now = System.currentTimeMillis()
-        val resetState = store.mergeWithCloudWallet(
-            cloudCoins = 0,
+        // Upgrade to Plus (550c -> unlocks Radium with 4.5x = 22,500 tokens & 2h reset)
+        val now0 = System.currentTimeMillis()
+        val plus = store.mergeWithCloudWallet(
+            cloudCoins = 600,
             cloudStreakDays = 0,
             cloudLastStreakEpochDay = 0L,
-            cloudGoogleBonusClaimed = false,
+            cloudGoogleBonusClaimed = true,
             cloudPremiumLiteUnlocked = false,
             cloudPremiumUnlocked = false,
             cloudLifetimeOwner = false,
             cloudFreeTokensRemaining = EclipsePlanLimits.FREE_SHARED_TOKEN_CAP,
-            cloudLastRefillEpochMs = now - EclipsePlanLimits.FREE_TOKEN_RESET_COOLDOWN_MS - 10_000L,
-            cloudServerTimestampMs = now,
-            cloudModelTokensUsed = mapOf(EclipseAiModel.RADIUM.id to 1_000_000L),
-            cloudModelLimitReachedAtMs = mapOf(
-                EclipseAiModel.RADIUM.id to (now - EclipsePlanLimits.FREE_TOKEN_RESET_COOLDOWN_MS - 10_000L)
-            )
+            cloudLastRefillEpochMs = now0,
+            cloudServerTimestampMs = now0,
+            cloudSubscriptionTierId = com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.PLUS.id
         )
-        assertEquals(1_000_000L, resetState.effectiveRemainingFor(EclipseAiModel.RADIUM))
+        assertEquals(22_500L, plus.effectiveRemainingFor(EclipseAiModel.RADIUM))
+        assertEquals(157_500L, plus.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
+
+        // Partial spend keeps Radium's cooldown idle
+        val partial = store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 10_000).getOrThrow()
+        assertEquals(12_500L, partial.effectiveRemainingFor(EclipseAiModel.RADIUM))
+        assertEquals(0L, partial.resetEpochMsForModel(EclipseAiModel.RADIUM))
+
+        // Spend remaining tokens on Radium -> stops at 0, starts 2h reset ONLY for Radium
+        val exhausted = store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 12_500).getOrThrow()
+        assertEquals(0L, exhausted.effectiveRemainingFor(EclipseAiModel.RADIUM))
+        val radiumReachedAt = exhausted.limitReachedAtForModel(EclipseAiModel.RADIUM)
+        assertTrue(radiumReachedAt > 0L)
+        assertEquals(
+            radiumReachedAt + com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.PLUS.resetCooldownMs,
+            exhausted.resetEpochMsForModel(EclipseAiModel.RADIUM)
+        )
+        assertTrue(store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 1).isFailure)
+
+        // Hydrogen still keeps working independently!
+        val hydrogenOk = store.tryReserveTokensForModel(EclipseAiModel.HYDROGEN, 500)
+        assertTrue(hydrogenOk.isSuccess)
+        assertEquals(157_500L - 500L, hydrogenOk.getOrThrow().effectiveRemainingFor(EclipseAiModel.HYDROGEN))
+        assertEquals(0L, hydrogenOk.getOrThrow().resetEpochMsForModel(EclipseAiModel.HYDROGEN))
+
+        // Simulate reset elapsed for Radium -> resets from 0 straight back to 22,500
+        val now = System.currentTimeMillis()
+        val resetMs = com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.PLUS.resetCooldownMs
+        val resetState = store.mergeWithCloudWallet(
+            cloudCoins = 600,
+            cloudStreakDays = 0,
+            cloudLastStreakEpochDay = 0L,
+            cloudGoogleBonusClaimed = true,
+            cloudPremiumLiteUnlocked = false,
+            cloudPremiumUnlocked = false,
+            cloudLifetimeOwner = false,
+            cloudFreeTokensRemaining = EclipsePlanLimits.FREE_SHARED_TOKEN_CAP,
+            cloudLastRefillEpochMs = now - resetMs - 10_000L,
+            cloudServerTimestampMs = now,
+            cloudModelTokensUsed = mapOf(EclipseAiModel.RADIUM.id to 22_500L),
+            cloudModelLimitReachedAtMs = mapOf(
+                EclipseAiModel.RADIUM.id to (now - resetMs - 10_000L)
+            ),
+            cloudSubscriptionTierId = com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.PLUS.id
+        )
+        assertEquals(22_500L, resetState.effectiveRemainingFor(EclipseAiModel.RADIUM))
         assertEquals(0L, resetState.limitReachedAtForModel(EclipseAiModel.RADIUM))
         assertEquals(0L, resetState.resetEpochMsForModel(EclipseAiModel.RADIUM))
-        // Radium works again!
         assertTrue(store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 250).isSuccess)
     }
 
@@ -319,30 +337,30 @@ class HpsFileInspectorAndThinkingTest {
             cloudTokenLimitReachedAtMs = 0L
         )
         assertTrue(liteState.hasPremiumLiteOrFull)
-        assertEquals(3_000_000L, liteState.effectiveRemainingFor(EclipseAiModel.RADIUM))
-        assertEquals(3_000_000L, liteState.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
-        assertEquals(3_000_000_000L, liteState.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
-        assertEquals(300_000_000_000L, liteState.effectiveRemainingFor(EclipseAiModel.HELIUM))
+        assertEquals(0L, liteState.effectiveRemainingFor(EclipseAiModel.RADIUM))
+        assertEquals(20_000L, liteState.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(70_000L, liteState.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
+        assertEquals(100_000L, liteState.effectiveRemainingFor(EclipseAiModel.HELIUM))
 
-        // Spend entire 3,000,000 Lite cap on Radium -> starts 8h cooldown only on Radium
-        val exhausted = store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 3_000_000).getOrThrow()
-        assertEquals(0L, exhausted.effectiveRemainingFor(EclipseAiModel.RADIUM))
-        assertEquals(3_000_000L, exhausted.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
-        val reachedAt = exhausted.limitReachedAtForModel(EclipseAiModel.RADIUM)
+        // Spend entire 20,000 Lite cap on Portal 3.9 -> starts 8h cooldown only on Portal 3.9
+        val exhausted = store.tryReserveTokensForModel(EclipseAiModel.PORTAL_3_9, 20_000).getOrThrow()
+        assertEquals(0L, exhausted.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(70_000L, exhausted.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
+        val reachedAt = exhausted.limitReachedAtForModel(EclipseAiModel.PORTAL_3_9)
         assertTrue(reachedAt > 0L)
         assertEquals(
             reachedAt + EclipsePlanLimits.LITE_TOKEN_RESET_COOLDOWN_MS,
-            exhausted.resetEpochMsForModel(EclipseAiModel.RADIUM)
+            exhausted.resetEpochMsForModel(EclipseAiModel.PORTAL_3_9)
         )
 
-        // Refunding restores Radium balance and clears Radium's cooldown
-        val refunded = store.refundReservedTokensForModel(EclipseAiModel.RADIUM, 500)
-        assertEquals(500L, refunded.effectiveRemainingFor(EclipseAiModel.RADIUM))
-        assertEquals(0L, refunded.limitReachedAtForModel(EclipseAiModel.RADIUM))
-        assertEquals(0L, refunded.resetEpochMsForModel(EclipseAiModel.RADIUM))
+        // Refunding restores Portal 3.9 balance and clears cooldown
+        val refunded = store.refundReservedTokensForModel(EclipseAiModel.PORTAL_3_9, 500)
+        assertEquals(500L, refunded.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(0L, refunded.limitReachedAtForModel(EclipseAiModel.PORTAL_3_9))
+        assertEquals(0L, refunded.resetEpochMsForModel(EclipseAiModel.PORTAL_3_9))
 
-        // Exhaust again and simulate 8h elapsed -> resets back to 3,000,000
-        store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 500).getOrThrow()
+        // Exhaust again and simulate 8h elapsed -> resets back to 20,000
+        store.tryReserveTokensForModel(EclipseAiModel.PORTAL_3_9, 500).getOrThrow()
         val resetAfter8h = store.mergeWithCloudWallet(
             cloudCoins = 20,
             cloudStreakDays = 5,
@@ -354,14 +372,14 @@ class HpsFileInspectorAndThinkingTest {
             cloudFreeTokensRemaining = EclipsePlanLimits.LITE_SHARED_TOKEN_CAP,
             cloudLastRefillEpochMs = now - EclipsePlanLimits.LITE_TOKEN_RESET_COOLDOWN_MS - 10_000L,
             cloudServerTimestampMs = now,
-            cloudModelTokensUsed = mapOf(EclipseAiModel.RADIUM.id to 3_000_000L),
+            cloudModelTokensUsed = mapOf(EclipseAiModel.PORTAL_3_9.id to 20_000L),
             cloudModelLimitReachedAtMs = mapOf(
-                EclipseAiModel.RADIUM.id to (now - EclipsePlanLimits.LITE_TOKEN_RESET_COOLDOWN_MS - 10_000L)
+                EclipseAiModel.PORTAL_3_9.id to (now - EclipsePlanLimits.LITE_TOKEN_RESET_COOLDOWN_MS - 10_000L)
             )
         )
-        assertEquals(3_000_000L, resetAfter8h.effectiveRemainingFor(EclipseAiModel.RADIUM))
-        assertEquals(0L, resetAfter8h.limitReachedAtForModel(EclipseAiModel.RADIUM))
-        assertEquals(0L, resetAfter8h.resetEpochMsForModel(EclipseAiModel.RADIUM))
+        assertEquals(20_000L, resetAfter8h.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(0L, resetAfter8h.limitReachedAtForModel(EclipseAiModel.PORTAL_3_9))
+        assertEquals(0L, resetAfter8h.resetEpochMsForModel(EclipseAiModel.PORTAL_3_9))
     }
 
     private fun buildZipBytes(entries: Map<String, ByteArray>): ByteArray {

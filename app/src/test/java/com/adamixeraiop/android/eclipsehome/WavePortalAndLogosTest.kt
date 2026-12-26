@@ -37,10 +37,10 @@ class WavePortalAndLogosTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `all 9 AI models have unique valid logo resources and correct Wave and Portal metadata`() {
-        assertEquals(9, EclipseAiModel.entries.size)
+    fun `all 11 AI models have unique valid logo resources and correct Wave and Portal metadata`() {
+        assertEquals(11, EclipseAiModel.entries.size)
         val logoIds = EclipseAiModel.entries.map { it.logoRes }.toSet()
-        assertEquals("Every AI model must have a distinct logo drawable", 9, logoIds.size)
+        assertEquals("Every AI model must have a distinct logo drawable", 11, logoIds.size)
         assertTrue(logoIds.all { it != 0 })
 
         assertEquals(EclipseTier.PREMIUM_LITE, EclipseAiModel.WAVE_3_7.minimumTier)
@@ -55,20 +55,25 @@ class WavePortalAndLogosTest {
     }
 
     @Test
-    fun `wave and portal have independent 1M Lite caps and unlimited Full Premium`() {
+    fun `portal wave and light enforce cumulative tier locks with 10K base multiplier caps`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = EncryptedWalletStore(context)
 
-        // Free tier blocks both
+        // Free tier blocks Portal, Wave, and Light
         val freeState = store.loadForUser("uid_wp_free", "free.wp@example.com", true)
-        assertFalse(freeState.canAccessModel(EclipseAiModel.WAVE_3_7))
         assertFalse(freeState.canAccessModel(EclipseAiModel.PORTAL_3_9))
-        assertTrue(store.tryReserveTokensForModel(EclipseAiModel.WAVE_3_7, 100).isFailure)
+        assertFalse(freeState.canAccessModel(EclipseAiModel.WAVE_3_7))
+        assertFalse(freeState.canAccessModel(EclipseAiModel.LIGHT_3_5))
+        assertEquals(0L, freeState.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(0L, freeState.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+        assertEquals(0L, freeState.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
         assertTrue(store.tryReserveTokensForModel(EclipseAiModel.PORTAL_3_9, 100).isFailure)
+        assertTrue(store.tryReserveTokensForModel(EclipseAiModel.WAVE_3_7, 100).isFailure)
+        assertTrue(store.tryReserveTokensForModel(EclipseAiModel.LIGHT_3_5, 100).isFailure)
 
-        // Upgrade to Premium-Lite
+        // Upgrade to Lite (2x = 20,000): Portal unlocked, Wave & Light locked
         store.mergeWithCloudWallet(
-            cloudCoins = 300,
+            cloudCoins = 1000,
             cloudStreakDays = 0,
             cloudLastStreakEpochDay = 0L,
             cloudGoogleBonusClaimed = true,
@@ -80,27 +85,50 @@ class WavePortalAndLogosTest {
             cloudServerTimestampMs = System.currentTimeMillis()
         )
         val liteState = store.redeemPremiumLiteWithCoins().getOrThrow()
-        assertTrue(liteState.canAccessModel(EclipseAiModel.WAVE_3_7))
         assertTrue(liteState.canAccessModel(EclipseAiModel.PORTAL_3_9))
-        assertEquals(EclipsePlanLimits.LITE_WAVE_3_7_TOKEN_CAP, liteState.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
-        assertEquals(EclipsePlanLimits.LITE_PORTAL_3_9_TOKEN_CAP, liteState.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertFalse(liteState.canAccessModel(EclipseAiModel.WAVE_3_7))
+        assertFalse(liteState.canAccessModel(EclipseAiModel.LIGHT_3_5))
+        assertEquals(20_000L, liteState.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(0L, liteState.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+        assertEquals(0L, liteState.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
+
+        val afterPortalLite = store.tryReserveTokensForModel(EclipseAiModel.PORTAL_3_9, 400).getOrThrow()
+        assertEquals(20_000L - 400L, afterPortalLite.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+
+        // Upgrade to Essential (3x = 30,000): Portal & Wave unlocked, Light locked
+        val essentialState = store.redeemSubscriptionTier(
+            com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.ESSENTIAL
+        ).getOrThrow()
+        assertTrue(essentialState.canAccessModel(EclipseAiModel.PORTAL_3_9))
+        assertTrue(essentialState.canAccessModel(EclipseAiModel.WAVE_3_7))
+        assertFalse(essentialState.canAccessModel(EclipseAiModel.LIGHT_3_5))
+        assertEquals(30_000L, essentialState.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(30_000L, essentialState.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+        assertEquals(0L, essentialState.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
 
         val afterWave = store.tryReserveTokensForModel(EclipseAiModel.WAVE_3_7, 750).getOrThrow()
-        assertEquals(EclipsePlanLimits.LITE_WAVE_3_7_TOKEN_CAP - 750L, afterWave.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
-        assertEquals(EclipsePlanLimits.LITE_PORTAL_3_9_TOKEN_CAP, afterWave.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
-        assertEquals(EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP, afterWave.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
-
-        val afterPortal = store.tryReserveTokensForModel(EclipseAiModel.PORTAL_3_9, 400).getOrThrow()
-        assertEquals(EclipsePlanLimits.LITE_PORTAL_3_9_TOKEN_CAP - 400L, afterPortal.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
-        assertEquals(EclipsePlanLimits.LITE_WAVE_3_7_TOKEN_CAP - 750L, afterPortal.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+        assertEquals(30_000L - 750L, afterWave.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+        assertEquals(30_000L, afterWave.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
 
         val afterRefund = store.refundReservedTokensForModel(EclipseAiModel.WAVE_3_7, 250)
-        assertEquals(EclipsePlanLimits.LITE_WAVE_3_7_TOKEN_CAP - 500L, afterRefund.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+        assertEquals(30_000L - 500L, afterRefund.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+
+        // Upgrade to Pro (5x = 50,000): Portal, Wave, and Light all unlocked with reset usage
+        val proState = store.redeemSubscriptionTier(
+            com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.PRO
+        ).getOrThrow()
+        assertTrue(proState.canAccessModel(EclipseAiModel.PORTAL_3_9))
+        assertTrue(proState.canAccessModel(EclipseAiModel.WAVE_3_7))
+        assertTrue(proState.canAccessModel(EclipseAiModel.LIGHT_3_5))
+        assertEquals(50_000L, proState.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertEquals(50_000L, proState.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
+        assertEquals(50_000L, proState.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
 
         // Full Premium owner has unlimited access
         val owner = store.loadForUser("uid_wp_owner", EclipsePlanLimits.OWNER_LIFETIME_EMAIL, true)
         assertNull(owner.effectiveRemainingFor(EclipseAiModel.WAVE_3_7))
         assertNull(owner.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
+        assertNull(owner.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
     }
 
     @Test

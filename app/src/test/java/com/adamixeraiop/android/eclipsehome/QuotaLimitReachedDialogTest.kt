@@ -71,27 +71,27 @@ class QuotaLimitReachedDialogTest {
 
     @Test
     fun fromWallet_returnsAlertForExhaustedOrOverLimitAndNullWhenHealthy() {
-        val healthy = WalletUiState(radiumTokensUsed = 100L)
-        assertNull(QuotaLimitAlertState.fromWallet(healthy, EclipseAiModel.RADIUM, requiredTokens = 50L))
+        val healthy = WalletUiState(hydrogenTokensUsed = 100L)
+        assertNull(QuotaLimitAlertState.fromWallet(healthy, EclipseAiModel.HYDROGEN, requiredTokens = 50L))
 
-        val overLimit = WalletUiState(radiumTokensUsed = 999_900L)
-        val overAlert = QuotaLimitAlertState.fromWallet(overLimit, EclipseAiModel.RADIUM, requiredTokens = 250L)
+        val overLimit = WalletUiState(hydrogenTokensUsed = 34_900L)
+        val overAlert = QuotaLimitAlertState.fromWallet(overLimit, EclipseAiModel.HYDROGEN, requiredTokens = 250L)
         assertNotNull(overAlert)
         assertTrue(overAlert!!.isOverLimitOnly)
         assertEquals(99, overAlert.usedPercent)
-        assertEquals("Token Usage: 999,900 / 1,000,000 tokens", overAlert.formattedUsageLine)
+        assertEquals("Token Usage: 34,900 / 35,000 tokens", overAlert.formattedUsageLine)
 
         val now = System.currentTimeMillis()
         val exhausted = WalletUiState(
-            radiumTokensUsed = 1_000_000L,
-            modelLimitReachedAtMs = mapOf(EclipseAiModel.RADIUM.id to now),
+            hydrogenTokensUsed = 35_000L,
+            modelLimitReachedAtMs = mapOf(EclipseAiModel.HYDROGEN.id to now),
             tokenResetCooldownMs = EclipsePlanLimits.FREE_TOKEN_RESET_COOLDOWN_MS
         )
-        val exhAlert = QuotaLimitAlertState.fromWallet(exhausted, EclipseAiModel.RADIUM)
+        val exhAlert = QuotaLimitAlertState.fromWallet(exhausted, EclipseAiModel.HYDROGEN)
         assertNotNull(exhAlert)
         assertEquals(100, exhAlert!!.usedPercent)
-        assertEquals(EclipseAiModel.HYDROGEN, exhAlert.fallbackModel)
-        assertEquals("Token Usage: 1,000,000 / 1,000,000 tokens", exhAlert.formattedUsageLine)
+        assertEquals(EclipseAiModel.HELIUM, exhAlert.fallbackModel)
+        assertEquals("Token Usage: 35,000 / 35,000 tokens", exhAlert.formattedUsageLine)
     }
 
     @Test

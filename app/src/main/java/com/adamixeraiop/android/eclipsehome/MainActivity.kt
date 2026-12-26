@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -182,7 +183,7 @@ private enum class AppTab(
     MENU("menu", "Menu", Icons.Rounded.Menu, Icons.Outlined.Menu);
 
     companion object {
-        fun visibleTabs(isBetaBuild: Boolean = BuildConfig.IS_BETA_BUILD): List<AppTab> =
+        fun visibleTabs(isBetaBuild: Boolean = true): List<AppTab> =
             if (isBetaBuild) entries else entries.filterNot { it == MAP }
     }
 }
@@ -233,6 +234,11 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+
+        // Non-blocking background token verification so Diagnostics reflects real attestation state
+        lifecycleScope.launch {
+            com.adamixeraiop.android.eclipsehome.core.verifyAppCheckToken(forceRefresh = false)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -249,7 +255,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun captureQuickActionExtras(intent: Intent?) {
-        if (!BuildConfig.IS_BETA_BUILD || intent == null) return
+        if (intent == null) return
         intent.getStringExtra(EclipseQuickActionIntents.EXTRA_OPEN_TAB)?.let {
             pendingOpenTabRouteState = it
         }
@@ -515,6 +521,12 @@ private fun EclipseHomeShell(
     val giftDialogError by accountVm.giftDialogError.collectAsStateWithLifecycle()
     val giftSentSuccessTick by accountVm.giftSentSuccessTick.collectAsStateWithLifecycle()
     val activeReceivedGiftPopup by accountVm.activeReceivedGiftPopup.collectAsStateWithLifecycle()
+    val activeOwnerBugPopup by accountVm.activeOwnerBugPopup.collectAsStateWithLifecycle()
+    val activeUserBugReplyPopup by accountVm.activeUserBugReplyPopup.collectAsStateWithLifecycle()
+    val isSubmittingBugReport by accountVm.isSubmittingBugReport.collectAsStateWithLifecycle()
+    val isSendingBugReply by accountVm.isSendingBugReply.collectAsStateWithLifecycle()
+    val bugReportError by accountVm.bugReportError.collectAsStateWithLifecycle()
+    val bugReportSentTick by accountVm.bugReportSentTick.collectAsStateWithLifecycle()
     val cloudSyncState by accountVm.cloudSyncState.collectAsStateWithLifecycle()
     val isGeneratingCustomFunction by smartHomeVm.isGeneratingCustomFunction.collectAsStateWithLifecycle()
 
@@ -556,12 +568,14 @@ private fun EclipseHomeShell(
     val pinnedThreadIds by experiencePrefs.pinnedThreadIds.collectAsStateWithLifecycle()
     val chatNotebooks by experiencePrefs.notebooks.collectAsStateWithLifecycle()
 
-    val betaStore = remember(context) { BetaFeaturesStore(context.applicationContext) }
+    val betaStore = remember(context) { BetaFeaturesStore.getInstance(context.applicationContext) }
     val betaState by betaStore.state.collectAsStateWithLifecycle()
     val visibleTabs = remember { AppTab.visibleTabs() }
     var showEnergyDashboard by remember { mutableStateOf(false) }
     var showManagePinnedPrompts by remember { mutableStateOf(false) }
     var pendingHighRiskPrompt by remember { mutableStateOf<String?>(null) }
+    var showBetaAiSettings by remember { mutableStateOf(false) }
+    var showBetaReportBugDialog by remember { mutableStateOf(false) }
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showVirtualHouseMap by remember { mutableStateOf(false) }
@@ -603,8 +617,15 @@ private fun EclipseHomeShell(
     var activeToolsDeviceId by remember { mutableStateOf<String?>(null) }
     var fallbackEmailInvite by remember { mutableStateOf<AdminInvitation?>(null) }
     var activeStudioSection by remember { mutableStateOf<StudioSheetSection?>(null) }
+    var pendingUpgradeTargetTier by remember {
+        mutableStateOf<com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier?>(null)
+    }
     var offlineDialogDismissed by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val openUpgradePlans: (com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier?) -> Unit = { targetTier ->
+        pendingUpgradeTargetTier = targetTier
+        activeStudioSection = StudioSheetSection.PLANS_COINS
+    }
 
     LaunchedEffect(isOnline) {
         if (isOnline) {
@@ -632,13 +653,19 @@ private fun EclipseHomeShell(
         }
     }
 
+    LaunchedEffect(bugReportSentTick) {
+        if (bugReportSentTick > 0) {
+            showBetaReportBugDialog = false
+        }
+    }
+
     val openVirtualHouseIfPremium: () -> Unit = {
         if (walletState.hasPremiumLiteOrFull) {
             showVirtualHouseMap = true
         } else {
-            activeStudioSection = StudioSheetSection.PLANS_COINS
+            openUpgradePlans(com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.LITE)
             scope.launch {
-                snackbarHostState.showSnackbar("Interactive 3D/2D Virtual House Map requires EclipseHome Premium-Lite or Full Premium.")
+                snackbarHostState.showSnackbar("Interactive 3D/2D Virtual House Map requires EclipseHome Lite or higher.")
             }
         }
     }
@@ -646,14 +673,21 @@ private fun EclipseHomeShell(
         if (walletState.hasPremiumLiteOrFull) {
             showLostDeviceFinder = true
         } else {
-            activeStudioSection = StudioSheetSection.PLANS_COINS
+            openUpgradePlans(com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.LITE)
             scope.launch {
-                snackbarHostState.showSnackbar("Locate Lost Host & Admin Device requires EclipseHome Premium-Lite or Full Premium.")
+                snackbarHostState.showSnackbar("Locate Lost Host & Admin Device requires EclipseHome Lite or higher.")
             }
         }
     }
 
-    val resolvedPalette = remember(preferences, walletState.hasPremiumLiteOrFull, walletState.isFullPremium) {
+    val systemInDarkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+    val resolvedPalette = remember(
+        preferences,
+        walletState.hasPremiumLiteOrFull,
+        walletState.isFullPremium,
+        betaState.aiThemeFollowSystem,
+        systemInDarkTheme
+    ) {
         resolveEclipsePalette(
             themeMode = ThemeModeSetting.fromRaw(preferences.themeMode),
             customPreset = CustomThemePreset.fromRaw(preferences.customThemePreset),
@@ -664,7 +698,9 @@ private fun EclipseHomeShell(
             animationStyle = AnimationStyleSetting.fromRaw(preferences.animationStyle),
             ambientMotionEnabled = preferences.ambientMotionEnabled,
             isPremium = walletState.hasPremiumLiteOrFull,
-            isFullPremium = walletState.isFullPremium
+            isFullPremium = walletState.isFullPremium,
+            systemInDarkTheme = systemInDarkTheme,
+            followSystemTheme = betaState.aiThemeFollowSystem
         )
     }
 
@@ -793,7 +829,11 @@ private fun EclipseHomeShell(
 
     LaunchedEffect(upgradePromptEvent) {
         if (!upgradePromptEvent.isNullOrBlank()) {
-            activeStudioSection = StudioSheetSection.PLANS_COINS
+            openUpgradePlans(
+                com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.nextTierAbove(
+                    walletState.subscriptionTier
+                )
+            )
             smartHomeVm.clearUpgradePromptEvent()
         }
     }
@@ -862,11 +902,11 @@ private fun EclipseHomeShell(
     val executeAiPrompt: (String, Boolean) -> Unit = { promptText, bypassConfirm ->
         val clean = promptText.trim()
         if (clean.isNotEmpty()) {
-            if (BuildConfig.IS_BETA_BUILD && !bypassConfirm && betaState.confirmHighRiskAiActions && EnergyTelemetryEngine.isHighRiskCommand(clean)) {
+            if (!bypassConfirm && betaState.confirmHighRiskAiActions && EnergyTelemetryEngine.isHighRiskCommand(clean)) {
                 pendingHighRiskPrompt = clean
             } else {
                 var handledLocally = false
-                if (BuildConfig.IS_BETA_BUILD && selectedAiModel == EclipseAiModel.ENERGY_4_9) {
+                if (selectedAiModel == EclipseAiModel.ENERGY_4_9) {
                     EnergyTelemetryEngine.parsePeakHourSchedulePrompt(clean, devices)?.let { rule ->
                         betaStore.saveEnergySchedule(rule)
                         scope.launch {
@@ -904,7 +944,16 @@ private fun EclipseHomeShell(
                         disabledSkills = preferences.disabledSkills.toSet(),
                         isPremium = walletState.isPremium,
                         onNeedUpgrade = {
-                            activeStudioSection = StudioSheetSection.PLANS_COINS
+                            val target = if (!walletState.canAccessModel(selectedAiModel)) {
+                                com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.betaMinimumSubscriptionTierFor(
+                                    selectedAiModel
+                                )
+                            } else {
+                                com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.nextTierAbove(
+                                    walletState.subscriptionTier
+                                )
+                            }
+                            openUpgradePlans(target)
                         },
                         onNeedAccessibility = {
                             EclipseAccessibilityService.openAccessibilitySettings(context)
@@ -925,7 +974,6 @@ private fun EclipseHomeShell(
     }
 
     LaunchedEffect(devices) {
-        if (!BuildConfig.IS_BETA_BUILD) return@LaunchedEffect
         val lightsOn = devices.any { it.parsedType == DeviceType.LIGHT && it.powerOn }
         val locks = devices.filter { it.parsedType == DeviceType.LOCK }
         val allLocked = locks.isNotEmpty() && locks.all { it.powerOn }
@@ -937,7 +985,6 @@ private fun EclipseHomeShell(
     }
 
     LaunchedEffect(Unit) {
-        if (!BuildConfig.IS_BETA_BUILD) return@LaunchedEffect
         while (true) {
             delay(60_000L * 5L)
             val activeIds = devices.filter { it.powerOn }.map { it.id }
@@ -948,7 +995,6 @@ private fun EclipseHomeShell(
     }
 
     LaunchedEffect(pendingOpenTabRoute, pendingQuickAction, pendingLaunchPrompt, devices.isNotEmpty()) {
-        if (!BuildConfig.IS_BETA_BUILD) return@LaunchedEffect
         if (pendingOpenTabRoute == null && pendingQuickAction == null && pendingLaunchPrompt == null) return@LaunchedEffect
         pendingOpenTabRoute?.let { route ->
             visibleTabs.firstOrNull { it.route == route }?.let { tab ->
@@ -998,7 +1044,7 @@ private fun EclipseHomeShell(
 
     val aiOffline = !isOnline
     val readOnlyOffline = !isOnline && !isDeviceOnlyMode
-    val showOfflinePopup = !isOnline && !offlineDialogDismissed
+    val showOfflinePopup = !isOnline && !offlineDialogDismissed && currentTab != AppTab.AI
 
     val languageManager = remember(context) { com.adamixeraiop.android.eclipsehome.core.AppLanguageManager.getInstance(context) }
     val languageState by languageManager.state.collectAsStateWithLifecycle()
@@ -1169,7 +1215,7 @@ private fun EclipseHomeShell(
                                                         onOpenDevicesTab = { currentTab = AppTab.DEVICES },
                                                         onOpenRoutinesTab = { currentTab = AppTab.ROUTINES },
                                                         onOpenMenuTab = { currentTab = AppTab.MENU },
-                                                        onOpenStudio = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                                        onOpenStudio = { openUpgradePlans(null) },
                                                         onOpenSosSheet = { showSosSheet = true },
                                                         onAcknowledgeAlert = smartHomeVm::acknowledgeAlert,
                                                         extraBottomPadding = floatingBarClearance
@@ -1186,7 +1232,7 @@ private fun EclipseHomeShell(
                                                         isDeviceOnlyMode = isDeviceOnlyMode,
                                                         customBadgeBase64 = preferences.customBadgeBase64,
                                                         walletState = walletState,
-                                                        onOpenStudio = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                                        onOpenStudio = { openUpgradePlans(null) },
                                                         onSelectRoom = smartHomeVm::selectRoom,
                                                         onToggleDevice = smartHomeVm::toggleDevice,
                                                         onAdjustDeviceValue = smartHomeVm::setDeviceNumericValue,
@@ -1227,7 +1273,9 @@ private fun EclipseHomeShell(
                                                 onSimulateSensorReading = smartHomeVm::updateSensorReading,
                                                 onOpenAddDevice = { fromSens -> addDeviceFromSensors = fromSens },
                                                 onOpenVirtualHouseMap = openVirtualHouseIfPremium,
-                                                onRequestUpgrade = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                                onRequestUpgrade = {
+                                                    openUpgradePlans(com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.ULTRA)
+                                                },
                                                 extraBottomPadding = floatingBarClearance
                                             )
 
@@ -1367,8 +1415,13 @@ private fun EclipseHomeShell(
                                                     accountVm.applyCustomLogoBitmap(bmp)
                                                 },
                                                 onOpenStudioSection = { section ->
-                                                    activeStudioSection = section
+                                                    if (section == StudioSheetSection.PLANS_COINS) {
+                                                        openUpgradePlans(null)
+                                                    } else {
+                                                        activeStudioSection = section
+                                                    }
                                                 },
+                                                onOpenUpgradePlanForTier = openUpgradePlans,
                                                 onOpenRecentChatsDrawer = {
                                                     showRecentChatsDrawer = true
                                                 },
@@ -1486,7 +1539,7 @@ private fun EclipseHomeShell(
                                                     }
                                                 },
                                                 onHpsSetSecurityMode = smartHomeVm::setSecurityMode,
-                                                pinnedPrompts = if (BuildConfig.IS_BETA_BUILD) betaState.pinnedPrompts else emptyList(),
+                                                pinnedPrompts = betaState.pinnedPrompts,
                                                 ecoModeLocalRoutingEnabled = betaState.ecoModeLocalRoutingEnabled,
                                                 onRunPinnedPrompt = { pinned ->
                                                     if (pinned.iconKey == "map" || pinned.promptText.equals("Navigate home", ignoreCase = true)) {
@@ -1502,7 +1555,7 @@ private fun EclipseHomeShell(
                                                 extraBottomPadding = floatingBarClearance
                                             )
 
-                                            AppTab.MAP -> if (BuildConfig.IS_BETA_BUILD) {
+                                            AppTab.MAP -> {
                                                 val hasLocPerm = remember(context) {
                                                     ContextCompat.checkSelfPermission(
                                                         context,
@@ -1547,9 +1600,18 @@ private fun EclipseHomeShell(
                                                 adminInviteEmailError = adminInviteEmailError,
                                                 adminInviteSuccessTick = adminInviteSuccessTick,
                                                 onSyncCloudNow = accountVm::syncAllWithCloud,
-                                                onSelectThemeMode = accountVm::setThemeMode,
-                                                onSelectCustomPreset = accountVm::applyCustomThemePreset,
-                                                onUpdateCustomColors = accountVm::updateCustomColors,
+                                                onSelectThemeMode = { mode ->
+                                                    betaStore.setAiThemeFollowSystem(false)
+                                                    accountVm.setThemeMode(mode)
+                                                },
+                                                onSelectCustomPreset = { preset ->
+                                                    betaStore.setAiThemeFollowSystem(false)
+                                                    accountVm.applyCustomThemePreset(preset)
+                                                },
+                                                onUpdateCustomColors = { p, a, s, d ->
+                                                    betaStore.setAiThemeFollowSystem(false)
+                                                    accountVm.updateCustomColors(p, a, s, d)
+                                                },
                                                 onSetAnimationStyle = accountVm::setAnimationStyle,
                                                 onSelectLauncherPreset = accountVm::setLauncherLogoPreset,
                                                 onImportCustomLogoUri = accountVm::importCustomLogoFromUri,
@@ -1565,7 +1627,14 @@ private fun EclipseHomeShell(
                                                 onApplyGeneratedAiSvgLogo = accountVm::applyGeneratedAiSvgLogo,
                                                 onToggleAiSkill = accountVm::toggleAiSkill,
                                                 onEnableAllAiSkills = accountVm::enableAllAiSkills,
-                                                onOpenStudioSection = { sec -> activeStudioSection = sec },
+                                                onOpenStudioSection = { sec ->
+                                                    if (sec == StudioSheetSection.PLANS_COINS) {
+                                                        openUpgradePlans(null)
+                                                    } else {
+                                                        activeStudioSection = sec
+                                                    }
+                                                },
+                                                onOpenUpgradePlanForTier = openUpgradePlans,
                                                 onOpenGiftDialog = {
                                                     if (isDeviceOnlyMode) {
                                                         onExitGuest()
@@ -1752,8 +1821,10 @@ private fun EclipseHomeShell(
                                     aiVm.startNewChat()
                                     currentTab = AppTab.AI
                                 },
-                                onOpenSettings = { currentTab = AppTab.MENU },
-                                onOpenUpgradePlan = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                                onOpenSettings = {
+                                    showBetaAiSettings = true
+                                },
+                                onOpenUpgradePlan = { openUpgradePlans(null) },
                                 onOpenLibrary = { activeStudioSection = StudioSheetSection.HISTORY },
                                 onOpenImagesPortal = {
                                     val portal = com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel.PORTAL_3_9
@@ -1763,9 +1834,11 @@ private fun EclipseHomeShell(
                                         accountVm.saveSelectedAiModel(portal)
                                         currentTab = AppTab.AI
                                     } else {
-                                        activeStudioSection = StudioSheetSection.PLANS_COINS
+                                        openUpgradePlans(
+                                            com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.betaMinimumSubscriptionTierFor(portal)
+                                        )
                                         scope.launch {
-                                            snackbarHostState.showSnackbar("Eclipse AI 3.9 Portal requires Premium-Lite or Full Premium.")
+                                            snackbarHostState.showSnackbar("Eclipse AI 3.9 Portal requires EclipseHome Lite or higher.")
                                         }
                                     }
                                 },
@@ -1779,9 +1852,11 @@ private fun EclipseHomeShell(
                                         accountVm.saveSelectedAiModel(wave)
                                         currentTab = AppTab.AI
                                     } else {
-                                        activeStudioSection = StudioSheetSection.PLANS_COINS
+                                        openUpgradePlans(
+                                            com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.betaMinimumSubscriptionTierFor(wave)
+                                        )
                                         scope.launch {
-                                            snackbarHostState.showSnackbar("Eclipse AI 3.7 Wave requires Premium-Lite or Full Premium.")
+                                            snackbarHostState.showSnackbar("Eclipse AI 3.7 Wave requires EclipseHome Essential or higher.")
                                         }
                                     }
                                 },
@@ -1814,18 +1889,69 @@ private fun EclipseHomeShell(
                             )
                         }
 
+                        if (showBetaAiSettings) {
+                            com.adamixeraiop.android.eclipsehome.ui.screens.BetaAiSettingsOverlay(
+                                walletState = walletState,
+                                currentThemeMode = ThemeModeSetting.fromRaw(preferences.themeMode),
+                                betaState = betaState,
+                                onSetNotifScheduledActions = betaStore::setNotifScheduledActions,
+                                onSetNotifAiResponses = betaStore::setNotifAiResponses,
+                                onSetNotifProductUpdates = betaStore::setNotifProductUpdates,
+                                onSetNotifSuggestions = betaStore::setNotifSuggestions,
+                                onSelectSystemTheme = { betaStore.setAiThemeFollowSystem(true) },
+                                onSelectLightTheme = {
+                                    betaStore.setAiThemeFollowSystem(false)
+                                    accountVm.setThemeMode(ThemeModeSetting.LIGHT)
+                                },
+                                onSelectDarkTheme = {
+                                    betaStore.setAiThemeFollowSystem(false)
+                                    accountVm.setThemeMode(ThemeModeSetting.DARK)
+                                },
+                                onSetShowMediaWatermark = betaStore::setShowMediaWatermark,
+                                onOpenUpgradePlan = {
+                                    showBetaAiSettings = false
+                                    openUpgradePlans(null)
+                                },
+                                onOpenUpgradePlanForTier = { targetTier ->
+                                    showBetaAiSettings = false
+                                    openUpgradePlans(targetTier)
+                                },
+                                onOpenReportBugDialog = {
+                                    accountVm.clearBugReportError()
+                                    showBetaReportBugDialog = true
+                                },
+                                onClose = { showBetaAiSettings = false }
+                            )
+                        }
+
+                        if (currentTab == AppTab.AI && !isOnline && !showBetaAiSettings && !showRecentChatsDrawer) {
+                            com.adamixeraiop.android.eclipsehome.ui.components.OfflineAiBubbleOverlay(
+                                onRetry = {
+                                    val connected = smartHomeVm.retryConnection()
+                                    if (!connected) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Still offline. Please check your internet connection.")
+                                        }
+                                    }
+                                },
+                                onDismissToHome = {
+                                    currentTab = AppTab.HOME
+                                }
+                            )
+                        }
+
                         SnackbarHost(
                             hostState = snackbarHostState,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(
-                                    bottom = if (useRail || isImeVisible || showVirtualHouseMap || showLostDeviceFinder || showCreateRoutineBuilder || showRecentChatsDrawer) 16.dp else floatingBarClearance + 4.dp,
+                                    bottom = if (useRail || isImeVisible || showVirtualHouseMap || showLostDeviceFinder || showCreateRoutineBuilder || showRecentChatsDrawer || showBetaAiSettings) 16.dp else floatingBarClearance + 4.dp,
                                     start = 16.dp,
                                     end = 16.dp
                                 )
                         )
 
-                        if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder && !showRecentChatsDrawer) {
+                        if (!useRail && !isImeVisible && !showVirtualHouseMap && !showLostDeviceFinder && !showCreateRoutineBuilder && !showRecentChatsDrawer && !showBetaAiSettings) {
                             FloatingLiquidGlassNavBar(
                                 items = floatingNavItems,
                                 selectedIndex = visibleTabs.indexOf(currentTab).coerceAtLeast(0),
@@ -1918,7 +2044,9 @@ private fun EclipseHomeShell(
                         isPremium = walletState.isPremium
                     )
                 },
-                onRequestUpgrade = { activeStudioSection = StudioSheetSection.PLANS_COINS },
+                onRequestUpgrade = {
+                    openUpgradePlans(com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.ULTRA)
+                },
                 onDismiss = { activeToolsDeviceId = null },
                 onUpdateTools = { powerOn, numericValue, toolsMap ->
                     smartHomeVm.updateDeviceTools(toolsDevice, powerOn, numericValue, toolsMap)
@@ -1982,8 +2110,16 @@ private fun EclipseHomeShell(
                 isGeneratingLogo = isGeneratingLogo,
                 onRedeemPremiumLite = accountVm::redeemPremiumLiteWithCoins,
                 onRedeemPremium = accountVm::redeemPremiumWithCoins,
-                onSelectThemeMode = accountVm::setThemeMode,
-                onSelectCustomPreset = accountVm::applyCustomThemePreset,
+                onRedeemSubscriptionTier = accountVm::redeemSubscriptionTier,
+                initialTargetTier = pendingUpgradeTargetTier,
+                onSelectThemeMode = { mode ->
+                    betaStore.setAiThemeFollowSystem(false)
+                    accountVm.setThemeMode(mode)
+                },
+                onSelectCustomPreset = { preset ->
+                    betaStore.setAiThemeFollowSystem(false)
+                    accountVm.applyCustomThemePreset(preset)
+                },
                 onSetAnimationStyle = accountVm::setAnimationStyle,
                 onSelectLauncherPreset = accountVm::setLauncherLogoPreset,
                 onImportCustomLogoUri = accountVm::importCustomLogoFromUri,
@@ -2023,7 +2159,10 @@ private fun EclipseHomeShell(
                     onExitGuest()
                 },
                 isGuestMode = isDeviceOnlyMode,
-                onDismiss = { activeStudioSection = null }
+                onDismiss = {
+                    activeStudioSection = null
+                    pendingUpgradeTargetTier = null
+                }
             )
         }
 
@@ -2091,7 +2230,7 @@ private fun EclipseHomeShell(
         }
 
         val announcedModel = unannouncedModelToShow
-        if (announcedModel != null && !showWhatsNewDialog && !showTutorialDialog && activeStudioSection == null && !showGiftDialog) {
+        if (announcedModel != null && betaState.notifProductUpdates && !showWhatsNewDialog && !showTutorialDialog && activeStudioSection == null && !showGiftDialog) {
             com.adamixeraiop.android.eclipsehome.ui.components.NewModelAnnouncementDialog(
                 model = announcedModel,
                 onTryIt = {
@@ -2103,7 +2242,11 @@ private fun EclipseHomeShell(
                         aiVm.selectModel(announcedModel)
                         accountVm.saveSelectedAiModel(announcedModel)
                     } else {
-                        activeStudioSection = StudioSheetSection.PLANS_COINS
+                        openUpgradePlans(
+                            com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.betaMinimumSubscriptionTierFor(
+                                announcedModel
+                            )
+                        )
                     }
                 },
                 onDismiss = {
@@ -2113,7 +2256,7 @@ private fun EclipseHomeShell(
             )
         }
 
-        if (BuildConfig.IS_BETA_BUILD && showEnergyDashboard) {
+        if (showEnergyDashboard) {
             EnergyDashboardSheet(
                 summary = energySummary,
                 schedules = betaState.energySchedules,
@@ -2146,7 +2289,7 @@ private fun EclipseHomeShell(
             )
         }
 
-        if (BuildConfig.IS_BETA_BUILD && showManagePinnedPrompts) {
+        if (showManagePinnedPrompts) {
             ManagePinnedPromptsDialog(
                 prompts = betaState.pinnedPrompts,
                 confirmHighRiskEnabled = betaState.confirmHighRiskAiActions,
@@ -2190,7 +2333,7 @@ private fun EclipseHomeShell(
                 onOk = accountVm::markTrialExpiredPopupShown,
                 onUpgradeNow = {
                     accountVm.markTrialExpiredPopupShown()
-                    activeStudioSection = StudioSheetSection.PLANS_COINS
+                    openUpgradePlans(null)
                 }
             )
         }
@@ -2206,6 +2349,7 @@ private fun EclipseHomeShell(
                 isOnline = isOnline,
                 senderDisplayName = currentUserName,
                 isFullPremium = walletState.isFullPremium,
+                senderSubscriptionTier = walletState.subscriptionTier,
                 isSending = isSendingGift,
                 errorMessage = giftDialogError,
                 onClearError = accountVm::clearGiftDialogError,
@@ -2265,6 +2409,57 @@ private fun EclipseHomeShell(
         if (insufficientCoinsPopupVisible) {
             InsufficientCoinsDialog(
                 onOk = accountVm::dismissInsufficientCoinsPopup
+            )
+        }
+
+        if (showBetaReportBugDialog) {
+            val appVersionLabel = remember { "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" }
+            val deviceInfoLabel = remember {
+                "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} • Android ${android.os.Build.VERSION.RELEASE}".trim()
+            }
+            com.adamixeraiop.android.eclipsehome.ui.components.BetaReportBugDialog(
+                isGuestMode = isDeviceOnlyMode,
+                appVersionLabel = appVersionLabel,
+                isSubmitting = isSubmittingBugReport,
+                errorMessage = bugReportError,
+                onClearError = accountVm::clearBugReportError,
+                onSendBugReport = { issueText ->
+                    accountVm.submitBugReport(
+                        issueText = issueText,
+                        senderDisplayName = currentUserName,
+                        appVersion = appVersionLabel,
+                        deviceInfo = deviceInfoLabel
+                    )
+                },
+                onDismiss = {
+                    accountVm.clearBugReportError()
+                    showBetaReportBugDialog = false
+                }
+            )
+        }
+
+        val ownerBugPopup = activeOwnerBugPopup
+        val userBugReplyPopup = activeUserBugReplyPopup
+        if (ownerBugPopup != null && !isDeviceOnlyMode && com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.isOwnerEmail(effectiveUserEmail)) {
+            com.adamixeraiop.android.eclipsehome.ui.components.OwnerBugReportPopupDialog(
+                report = ownerBugPopup,
+                isSendingReply = isSendingBugReply,
+                errorMessage = bugReportError,
+                onClearError = accountVm::clearBugReportError,
+                onSendReply = { replyText ->
+                    accountVm.sendOwnerBugReply(ownerBugPopup.id, replyText)
+                },
+                onDismiss = {
+                    accountVm.clearBugReportError()
+                    accountVm.dismissOwnerBugPopup(ownerBugPopup.id)
+                }
+            )
+        } else if (userBugReplyPopup != null && !isDeviceOnlyMode) {
+            com.adamixeraiop.android.eclipsehome.ui.components.UserBugReplyPopupDialog(
+                report = userBugReplyPopup,
+                onAcknowledge = {
+                    accountVm.acknowledgeUserBugReplyPopup(userBugReplyPopup.id)
+                }
             )
         }
 

@@ -127,7 +127,7 @@ fun NewModelAnnouncementDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = model.subtitle,
+                    text = model.effectiveSubtitle(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.inkSecondary,
                     textAlign = TextAlign.Center
@@ -158,7 +158,7 @@ fun NewModelAnnouncementDialog(
                         border = BorderStroke(1.dp, palette.hairline)
                     ) {
                         Text(
-                            text = model.statedCapacityBadge,
+                            text = model.effectiveCapacityBadge(),
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.inkSecondary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)

@@ -41,6 +41,7 @@ import com.adamixeraiop.android.eclipsehome.data.model.AiSkill
 import com.adamixeraiop.android.eclipsehome.data.model.AnimationStyleSetting
 import com.adamixeraiop.android.eclipsehome.data.model.CloudSyncUiState
 import com.adamixeraiop.android.eclipsehome.data.model.CustomThemePreset
+import com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier
 import com.adamixeraiop.android.eclipsehome.data.model.EmergencyAlert
 import com.adamixeraiop.android.eclipsehome.data.model.LauncherLogoPreset
 import com.adamixeraiop.android.eclipsehome.data.model.ThemeModeSetting
@@ -85,6 +86,7 @@ fun MenuHubScreen(
     onToggleAiSkill: (AiSkill, Boolean) -> Unit,
     onEnableAllAiSkills: () -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
+    onOpenUpgradePlanForTier: (EclipseSubscriptionTier?) -> Unit = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
     onOpenGiftDialog: () -> Unit = {},
     versionInfo: com.adamixeraiop.android.eclipsehome.core.AppVersionInfo = com.adamixeraiop.android.eclipsehome.core.AppVersionInfo(),
     isPublishingVersion: Boolean = false,
@@ -166,7 +168,7 @@ fun MenuHubScreen(
                         }
                     }
                     Surface(
-                        onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
+                        onClick = { onOpenUpgradePlanForTier(null) },
                         shape = RoundedCornerShape(999.dp),
                         color = palette.lavenderWash
                     ) {
@@ -284,6 +286,7 @@ fun MenuHubScreen(
                 onToggleAiSkill = onToggleAiSkill,
                 onEnableAllAiSkills = onEnableAllAiSkills,
                 onOpenStudioSection = onOpenStudioSection,
+                onOpenUpgradePlanForTier = onOpenUpgradePlanForTier,
                 onOpenGiftDialog = onOpenGiftDialog,
                 versionInfo = versionInfo,
                 isPublishingVersion = isPublishingVersion,
@@ -319,7 +322,7 @@ fun MenuHubScreen(
                 isPremium = walletState.isFullPremium,
                 isPremiumLiteOrFull = walletState.hasPremiumLiteOrFull,
                 onOpenLostDeviceFinder = onOpenLostDeviceFinder,
-                onOpenStudio = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
+                onOpenStudio = { onOpenUpgradePlanForTier(null) },
                 onSignOut = onSignOut,
                 extraBottomPadding = extraBottomPadding,
                 modifier = Modifier.weight(1f)

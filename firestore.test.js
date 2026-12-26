@@ -1484,7 +1484,322 @@ test("Wallet: time-bounded 1 coin/hour, 40c 7-day bonus, and one-time 365-day re
   );
 });
 
+test("BugReports: reporter creates, owner reads and replies, reporter marks reply seen, outsiders blocked", async () => {
+  const past = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const ownerDb = testEnv.authenticatedContext("owner_uid", {
+    email: "bououkdaadam962@gmail.com",
+    email_verified: true,
+  }).firestore();
 
+  // Alice creates a bug report
+  await assertSucceeds(
+    aliceDb.doc("bugReports/bug_1").set({
+      reporterUid: ALICE_UID,
+      reporterEmail: "alice@example.com",
+      reporterName: "Alice",
+      issueText: "SVG download button flickers on dark theme",
+      appVersion: "1.1.2-beta (5)",
+      deviceInfo: "Google Pixel",
+      status: "OPEN",
+      ownerReply: "",
+      ownerSeen: false,
+      userSeenReply: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
 
+  // Outsider Bob cannot read Alice's report or list open reports
+  await assertFails(bobDb.doc("bugReports/bug_1").get());
+  await assertFails(bobDb.collection("bugReports").where("status", "==", "OPEN").get());
 
+  // Reporter cannot spoof status = RESPONDED on create
+  await assertFails(
+    aliceDb.doc("bugReports/bug_spoof").set({
+      reporterUid: ALICE_UID,
+      reporterEmail: "alice@example.com",
+      reporterName: "Alice",
+      issueText: "Fake reply",
+      appVersion: "1.1.2-beta (5)",
+      deviceInfo: "Google Pixel",
+      status: "RESPONDED",
+      ownerReply: "Fake",
+      ownerSeen: true,
+      userSeenReply: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Non-owner cannot respond to a bug report
+  await assertFails(
+    aliceDb.doc("bugReports/bug_1").update({
+      status: "RESPONDED",
+      ownerReply: "Self reply",
+      ownerSeen: true,
+      userSeenReply: false,
+      ownerRespondedAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner queries open bug reports and responds
+  await assertSucceeds(ownerDb.collection("bugReports").where("status", "==", "OPEN").get());
+  await assertSucceeds(
+    ownerDb.doc("bugReports/bug_1").update({
+      status: "RESPONDED",
+      ownerReply: "Fixed in the next Beta patch, thanks Alice!",
+      ownerSeen: true,
+      userSeenReply: false,
+      ownerRespondedAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Reporter queries their bug reports and acknowledges seeing the owner's reply
+  await assertSucceeds(aliceDb.collection("bugReports").where("reporterUid", "==", ALICE_UID).get());
+  await assertSucceeds(
+    aliceDb.doc("bugReports/bug_1").update({
+      userSeenReply: true,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reporter cannot alter ownerReply while acknowledging
+  await assertFails(
+    aliceDb.doc("bugReports/bug_1").update({
+      ownerReply: "Edited reply",
+      userSeenReply: true,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("SmartRoutines & AutomationState: household members sync, validation enforced, outsiders blocked", async () => {
+  const past = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const eveDb = testEnv.authenticatedContext("eve_uid", {
+    email: "eve@example.com",
+    email_verified: true,
+  }).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("households/home_rt").set({
+      ownerUid: ALICE_UID,
+      name: "Routine Home",
+      memberUids: [ALICE_UID, BOB_UID],
+      adminEmails: ["alice@example.com"],
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  // Member Alice creates a valid SmartRoutine
+  await assertSucceeds(
+    aliceDb.doc("households/home_rt/smartRoutines/sr_1").set({
+      ownerUid: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      name: "Morning Wakeup",
+      kind: "DAILY",
+      enabled: true,
+      routineJson: JSON.stringify({ id: "sr_1", name: "Morning Wakeup", kind: "DAILY" }),
+      lastRunAtMillis: 0,
+      lastRunSummary: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Member Bob reads and updates enabled/lastRunSummary
+  await assertSucceeds(bobDb.doc("households/home_rt/smartRoutines/sr_1").get());
+  await assertSucceeds(
+    bobDb.doc("households/home_rt/smartRoutines/sr_1").update({
+      enabled: false,
+      lastRunAtMillis: Date.now() - 500,
+      lastRunSummary: "Ran in background (2 step(s))",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Outsider Eve cannot read or create smartRoutine
+  await assertFails(eveDb.doc("households/home_rt/smartRoutines/sr_1").get());
+  await assertFails(
+    eveDb.doc("households/home_rt/smartRoutines/sr_eve").set({
+      ownerUid: "eve_uid",
+      memberUids: ["eve_uid"],
+      name: "Evil Routine",
+      kind: "IF_THEN",
+      enabled: true,
+      routineJson: "{}",
+      lastRunAtMillis: 0,
+      lastRunSummary: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Rejects invalid kind
+  await assertFails(
+    aliceDb.doc("households/home_rt/smartRoutines/sr_bad_kind").set({
+      ownerUid: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      name: "Bad Kind",
+      kind: "CRON",
+      enabled: true,
+      routineJson: "{}",
+      lastRunAtMillis: 0,
+      lastRunSummary: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Rejects oversized routineJson (> 16000 chars)
+  await assertFails(
+    aliceDb.doc("households/home_rt/smartRoutines/sr_huge").set({
+      ownerUid: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      name: "Huge Routine",
+      kind: "IF_THEN",
+      enabled: true,
+      routineJson: "x".repeat(16001),
+      lastRunAtMillis: 0,
+      lastRunSummary: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // AutomationState pinned to 'current'
+  await assertFails(
+    aliceDb.doc("households/home_rt/automationState/other").set({
+      ownerUid: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      locationMode: "PRESENT",
+      securityMode: "DISARMED",
+      weather: "CLEAR",
+      memberAtHome: true,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.doc("households/home_rt/automationState/current").set({
+      ownerUid: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      locationMode: "PRESENT",
+      securityMode: "DISARMED",
+      weather: "CLEAR",
+      memberAtHome: true,
+      updatedAt: past,
+    })
+  );
+
+  // Member Bob updates valid modes; invalid locationMode fails; outsider fails; delete blocked
+  await assertSucceeds(
+    bobDb.doc("households/home_rt/automationState/current").update({
+      locationMode: "AWAY",
+      securityMode: "ARMED_AWAY",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    bobDb.doc("households/home_rt/automationState/current").update({
+      locationMode: "VACATION",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(eveDb.doc("households/home_rt/automationState/current").get());
+  await assertFails(aliceDb.doc("households/home_rt/automationState/current").delete());
+
+  // Member deletes routine
+  await assertSucceeds(bobDb.doc("households/home_rt/smartRoutines/sr_1").delete());
+});
+
+test("Wallet: hps45TokensUsed, energy49TokensUsed, and giftedTier fields allowed with claim verification", async () => {
+  const past = new Date(Date.now() - 1000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`users/${ALICE_UID}/private/wallet`).set({
+      userId: ALICE_UID,
+      coins: 500,
+      streakDays: 3,
+      lastStreakEpochDay: 20000,
+      googleSignInBonusClaimed: true,
+      premiumLiteUnlocked: false,
+      premiumUnlocked: false,
+      lifetimeOwner: false,
+      lastTokenRefillEpochMs: 0,
+      subscriptionTierId: "MAX",
+      freeTokensRemaining: 35000,
+      hps45TokensUsed: 100,
+      energy49TokensUsed: 50,
+      giftedTierId: "",
+      giftedTierUntilMs: 0,
+      giftedTierPermanent: false,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await ctx.firestore().doc("tierGifts/gift_pro_1").set({
+      senderUid: BOB_UID,
+      senderEmail: "bob@example.com",
+      recipientEmail: "alice@example.com",
+      tier: "TIER_PRO",
+      duration: "MONTH_1",
+      coinsCost: 500,
+      claimed: true,
+      claimedByUid: ALICE_UID,
+      createdAt: past,
+      claimedAt: past,
+    });
+  });
+
+  // Updating hps45TokensUsed and energy49TokensUsed succeeds
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      hps45TokensUsed: 450,
+      energy49TokensUsed: 250,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Claiming valid TIER_PRO timed gift sets giftedTierId/giftedTierUntilMs without spoofing permanent
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      lastClaimedGiftId: "gift_pro_1",
+      giftedTierId: "PRO",
+      giftedTierUntilMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      giftedLiteUntilMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Cannot spoof giftedTierPermanent=true for a MONTH_1 gift
+  await assertFails(
+    aliceDb.doc(`users/${ALICE_UID}/private/wallet`).update({
+      lastClaimedGiftId: "gift_pro_1",
+      giftedTierPermanent: true,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
 

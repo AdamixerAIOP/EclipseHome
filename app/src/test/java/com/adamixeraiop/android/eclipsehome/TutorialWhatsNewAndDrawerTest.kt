@@ -190,7 +190,7 @@ class TutorialWhatsNewAndDrawerTest {
         // Step 1 -> Step 2 -> Back to Step 1
         composeTestRule.onNodeWithTag("tutorial_next_btn").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Smart Devices & 3D Floor Plan").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Smart Devices, 3D Plan & Eclipse Map").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("tutorial_back_btn").performScrollTo().performClick()
         composeTestRule.waitForIdle()

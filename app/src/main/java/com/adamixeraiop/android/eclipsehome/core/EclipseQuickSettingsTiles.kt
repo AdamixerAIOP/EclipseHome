@@ -43,7 +43,6 @@ object EclipseQuickActionIntents {
         anyLightsOn: Boolean,
         allDoorsLocked: Boolean
     ) {
-        if (!BuildConfig.IS_BETA_BUILD) return
         context.applicationContext
             .getSharedPreferences(PREFS_QUICK_STATE, Context.MODE_PRIVATE)
             .edit()
@@ -101,7 +100,6 @@ class EclipseLightsTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (!BuildConfig.IS_BETA_BUILD) return
         refreshTile()
         openMainWithAction(
             tabRoute = "home",
@@ -114,9 +112,7 @@ class EclipseLightsTileService : TileService() {
         val tile = qsTile ?: return
         val lightsOn = EclipseQuickActionIntents.readLightsOn(this)
         tile.label = if (lightsOn) "Lights On" else "Eclipse Lights"
-        tile.state = if (!BuildConfig.IS_BETA_BUILD) {
-            Tile.STATE_UNAVAILABLE
-        } else if (lightsOn) {
+        tile.state = if (lightsOn) {
             Tile.STATE_ACTIVE
         } else {
             Tile.STATE_INACTIVE
@@ -136,7 +132,6 @@ class EclipseLockTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (!BuildConfig.IS_BETA_BUILD) return
         refreshTile()
         openMainWithAction(
             tabRoute = "ai",
@@ -150,9 +145,7 @@ class EclipseLockTileService : TileService() {
         val tile = qsTile ?: return
         val locked = EclipseQuickActionIntents.readDoorsLocked(this)
         tile.label = if (locked) "Doors Locked" else "Lock Doors"
-        tile.state = if (!BuildConfig.IS_BETA_BUILD) {
-            Tile.STATE_UNAVAILABLE
-        } else if (locked) {
+        tile.state = if (locked) {
             Tile.STATE_ACTIVE
         } else {
             Tile.STATE_INACTIVE
@@ -169,13 +162,12 @@ class EclipseAskAiTileService : TileService() {
         super.onStartListening()
         val tile = qsTile ?: return
         tile.label = "Eclipse AI"
-        tile.state = if (BuildConfig.IS_BETA_BUILD) Tile.STATE_ACTIVE else Tile.STATE_UNAVAILABLE
+        tile.state = Tile.STATE_ACTIVE
         tile.updateTile()
     }
 
     override fun onClick() {
         super.onClick()
-        if (!BuildConfig.IS_BETA_BUILD) return
         openMainWithAction(
             tabRoute = "ai",
             quickAction = EclipseQuickActionIntents.ACTION_ASK_AI,

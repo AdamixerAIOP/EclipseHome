@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseTier
@@ -95,8 +96,11 @@ class GiftUpgradesAndPopupTest {
         // Premium 75% off badge is shown
         composeTestRule.onNodeWithTag("gift_discount_badge").performScrollTo().assertTextContains("75% OFF", substring = true)
 
-        // Select Free Gifting third option (1 credit = 950c base -> 238c with 75% Premium discount)
-        composeTestRule.onNodeWithTag("gift_tier_free_gifting").performScrollTo().performClick()
+        // Select Free Gifting option in the horizontal 7-option LazyRow
+        composeTestRule.onNodeWithTag("gift_beta_tier_row")
+            .performScrollTo()
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("gift_tier_free_gifting"))
+        composeTestRule.onNodeWithTag("gift_tier_free_gifting").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("gift_cost_label").performScrollTo().assertTextContains("238 Coins")
         composeTestRule.onNodeWithTag("gift_base_cost_label").performScrollTo().assertTextContains("950c")

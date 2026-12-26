@@ -42,19 +42,26 @@ class Beta112FeaturesTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `debug build stays at 1_1_1 build 4 and hides beta-only models`() {
-        assertEquals("1.1.1", BuildConfig.VERSION_NAME)
-        assertEquals(4, BuildConfig.VERSION_CODE)
+    fun `debug build graduates to 1_1_2 build 6 and enables all models`() {
+        assertEquals("1.1.2", BuildConfig.VERSION_NAME)
+        assertEquals(6, BuildConfig.VERSION_CODE)
         assertFalse(BuildConfig.IS_BETA_BUILD)
 
-        val stableModels = EclipseAiModel.availableForBuild(isBetaBuild = false)
-        assertFalse(stableModels.contains(EclipseAiModel.OMNIMATER_4_7))
-        assertFalse(stableModels.contains(EclipseAiModel.ENERGY_4_9))
+        val stableModels = EclipseAiModel.availableForBuild()
+        assertTrue(stableModels.contains(EclipseAiModel.OMNIMATER_4_7))
+        assertTrue(stableModels.contains(EclipseAiModel.ENERGY_4_9))
 
-        val betaModels = EclipseAiModel.availableForBuild(isBetaBuild = true)
-        assertTrue(betaModels.contains(EclipseAiModel.OMNIMATER_4_7))
-        assertTrue(betaModels.contains(EclipseAiModel.ENERGY_4_9))
+        val legacyHidden = EclipseAiModel.availableForBuild(isBetaBuild = false)
+        assertFalse(legacyHidden.contains(EclipseAiModel.OMNIMATER_4_7))
+        assertFalse(legacyHidden.contains(EclipseAiModel.ENERGY_4_9))
         assertEquals(10_000L, EclipsePlanLimits.modelCapFor(EclipseAiModel.OMNIMATER_4_7, EclipseTier.FREE))
+        assertEquals(
+            0L,
+            EclipsePlanLimits.modelCapFor(
+                EclipseAiModel.OMNIMATER_4_7,
+                com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.FREE
+            )
+        )
         assertEquals(EclipseTier.PREMIUM_FULL, EclipseAiModel.ENERGY_4_9.minimumTier)
     }
 
@@ -254,7 +261,6 @@ class Beta112FeaturesTest {
             }
         }
         composeTestRule.onNodeWithTag("eclipse_map_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("eclipse_map_setup_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Eclipse Map").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eclipse_osm_map_view").assertIsDisplayed()
     }
 }

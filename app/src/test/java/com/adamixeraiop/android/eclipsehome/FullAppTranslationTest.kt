@@ -66,7 +66,7 @@ class FullAppTranslationTest {
 
         val manager = AppLanguageManager.createForTesting(prefs, autoPumpEnabled = false)
         val seeds = whatsNewAndTutorialSeedStrings()
-        assertTrue(seeds.any { it.contains("All 240+ Google Translate Languages") })
+        assertTrue(seeds.any { it.contains("7-Tier Plans & Updated Rewards") })
         assertTrue(seeds.any { it.contains("Welcome to EclipseHome") })
 
         manager.seedBackgroundStrings(seeds)

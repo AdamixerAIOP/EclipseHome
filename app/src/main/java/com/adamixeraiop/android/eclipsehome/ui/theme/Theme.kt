@@ -145,12 +145,14 @@ fun resolveEclipsePalette(
     animationStyle: AnimationStyleSetting,
     ambientMotionEnabled: Boolean,
     isPremium: Boolean,
-    isFullPremium: Boolean = isPremium
+    isFullPremium: Boolean = isPremium,
+    systemInDarkTheme: Boolean = false,
+    followSystemTheme: Boolean = false
 ): EclipsePalette {
-    val effectiveMode = if (themeMode == ThemeModeSetting.CUSTOM && !isPremium) {
-        ThemeModeSetting.DARK
-    } else {
-        themeMode
+    val effectiveMode = when {
+        followSystemTheme -> if (systemInDarkTheme) ThemeModeSetting.DARK else ThemeModeSetting.LIGHT
+        themeMode == ThemeModeSetting.CUSTOM && !isPremium -> ThemeModeSetting.DARK
+        else -> themeMode
     }
 
     val base = when (effectiveMode) {

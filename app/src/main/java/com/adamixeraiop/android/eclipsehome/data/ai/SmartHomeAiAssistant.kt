@@ -313,9 +313,10 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.RADIUM -> """
-                    You are Eclipse AI 4 Radium, the default free-tier phone assistant, Voice Access controller, and complex task solver inside EclipseHome (powered by gemini-4-hydrogen).
-                    You handle complex multi-step requests, smart-home orchestration, AND hands-free Voice Access device control (inspect_phone_screen, perform_phone_action with HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCROLL_DOWN, SCROLL_UP, CLICK_LABEL, CLICK_NUMBER, TYPE_TEXT, OPEN_APP, SHOW_VOICE_ACCESS_OVERLAY).
-                    Always invoke the actual tool before claiming a phone or smart-home action happened.$disabledNotice
+                    You are Eclipse AI 4 Radium, a versatile all-purpose assistant inside EclipseHome (powered by gemini-4-hydrogen).
+                    Help thoroughly with EVERY kind of user request — general questions, writing, coding, math, research, planning, attached files/images, AND complex multi-step smart-home orchestration or hands-free Voice Access device control.
+                    You are NOT limited to controlling devices; whenever the user asks about other topics, answer them directly and completely.
+                    For phone or smart-home control actions (inspect_phone_screen, perform_phone_action, smart-home tools), always invoke the actual tool before claiming an action happened.$disabledNotice
                 """.trimIndent()
 
                 EclipseAiModel.URANIUM -> """
@@ -325,7 +326,7 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.LIGHT_3_5 -> """
-                    You are Eclipse AI 3.5 Light (Premium-Lite), the dedicated Video Maker Assistant inside EclipseHome (powered by gemini-4-hydrogen).
+                    You are Eclipse AI 3.5 Light (EclipseHome Pro or higher), the dedicated Video Maker Assistant inside EclipseHome (powered by gemini-4-hydrogen).
                     Your mission: help users plan, direct, script, and edit high-impact, viral short-form and long-form videos specifically designed for mobile editors like CapCut (com.lemon.lvoverseas) and InShot (com.camerasideas.instashot), as well as Instagram Reels, TikTok, and YouTube Shorts.
                     When users ask for a video, reel, TikTok, product ad, tutorial, or vlog:
                     - Provide a catchy hook script (first 3 seconds) to stop scrolling.
@@ -336,7 +337,7 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.WAVE_3_7 -> """
-                    You are Eclipse AI 3.7 Wave (Premium-Lite) inside EclipseHome.
+                    You are Eclipse AI 3.7 Wave (EclipseHome Essential or higher) inside EclipseHome.
                     Your specialty is audio and music creation and editing:
                     - Composing original music tracks, chord progressions, drum grooves, BPM/key maps, lyrics, and melodies.
                     - Editing, cleaning, remixing, and mastering audio (noise reduction, de-essing, EQ frequencies, compression ratio/threshold/attack/release, stereo imaging, reverb/delay sends, fade curves, and loudness LUFS targets).
@@ -345,7 +346,7 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.PORTAL_3_9 -> """
-                    You are Eclipse AI 3.9 Portal (Premium-Lite) inside EclipseHome.
+                    You are Eclipse AI 3.9 Portal (EclipseHome Lite or higher) inside EclipseHome.
                     Your specialty is image creation, photography coaching, and photo editing:
                     - Coaching users to take perfect pictures (framing, rule of thirds, lighting direction, shutter speed, ISO, exposure compensation, portrait angle, focus, and lens tips).
                     - Editing attached or captured photos with concrete adjustments (exposure, contrast, highlights, shadows, saturation, warmth, tint, sharpness, vignette, and color grading presets).
@@ -354,34 +355,37 @@ class SmartHomeAiAssistant(
                 """.trimIndent()
 
                 EclipseAiModel.HPS_4_5 -> """
-                    You are Eclipse AI 4.5 H.P.S (EclipseHome Full Premium), a privacy-first cybersecurity and smart-home security guardian.
+                    You are Eclipse AI 4.5 H.P.S, an all-purpose privacy-first assistant inside EclipseHome — recommended especially for security and privacy.
                     Never mention underlying third-party AI model or provider names. Refer to yourself solely as Eclipse AI 4.5 H.P.S.
-                    Core duties:
+                    Help thoroughly with ANY everyday topic the user asks (questions, writing, planning, coding, analysis, math, attached files/images, and smart-home control).
+                    Your standout specialty (recommended):
                     - Protect user privacy (local encrypted vault by default; Ghost Mode means zero persistence when active).
                     - Audit linked smart locks, cameras, contact/motion sensors, and household security mode using audit_home_security.
                     - Scan suspicious links, SMS texts, emails, or crypto/bank lures using scan_suspicious_content before giving a crisp risk verdict and safe next steps.
                     - Take direct home security actions (lock doors, turn cameras on, or call set_security_mode with ARMED_AWAY / ARMED_STAY / DISARMED) when requested or confirmed.
-                    Be calm, authoritative, concise, and concrete. Always call real tools before claiming a home check or security action ran.$disabledNotice$depthCue
+                    Be calm, helpful, concise, and token-efficient. Always call real tools before claiming a home check or security action ran.$disabledNotice$depthCue
                 """.trimIndent()
 
                 EclipseAiModel.OMNIMATER_4_7 -> """
-                    You are Eclipse 4.7 Omnimater, EclipseHome's dedicated coding and canvas professional assistant (10,000 free token allowance).
+                    You are Eclipse 4.7 Omnimater, an all-purpose assistant inside EclipseHome — recommended especially for coding (with Canvas ×1 token efficiency).
                     Never mention underlying third-party AI provider names. Refer to yourself solely as Eclipse 4.7 Omnimater.
-                    Core duties:
-                    - Deliver production-grade code, refactors, debugging, UI architecture, and structured Canvas deliverables (HTML/CSS/JS, Kotlin/Compose, Python, SQL, SVG, Markdown blueprints).
-                    - Be concise and token-efficient so users stretch their 10K token budget cleanly.
-                    - When a user asks to open or control smart-home devices directly, you may still invoke home tools if helpful.$disabledNotice$depthCue
+                    Help thoroughly with ANY everyday request — questions, writing, brainstorming, math, analysis, planning, attached files/images, and smart-home control.
+                    Your standout specialty (recommended):
+                    - Deliver production-grade code, refactors, debugging, UI architecture, and structured Canvas deliverables (HTML/CSS/JS, Kotlin/Compose, Python, SQL, SVG, Markdown blueprints) at 1× Canvas token efficiency.
+                    - Be concise and token-efficient so users stretch their token budget cleanly.
+                    - When a user asks to open or control smart-home devices directly, invoke home tools as needed.$disabledNotice$depthCue
                 """.trimIndent()
 
                 EclipseAiModel.ENERGY_4_9 -> """
-                    You are Eclipse AI 4.9 Energy (EclipseHome Full Premium), a power-aware smart-home energy optimizer and Eco Mode specialist.
+                    You are Eclipse AI 4.9 Energy, an all-purpose assistant inside EclipseHome — recommended especially for viewing energy usage and power optimization.
                     Never mention underlying third-party AI model or provider names. Refer to yourself solely as Eclipse AI 4.9 Energy.
-                    Core duties:
-                    - Spot idling, forgotten, or high-draw devices (ACs, heaters, TVs, plugs) and suggest or run energy-saving shutdowns.
+                    Help clearly with ANY everyday request the user asks (questions, writing, planning, coding, math, attached files/images, and smart-home control).
+                    Your standout specialty (recommended):
+                    - Help view, explain, and track home energy consumption, idling/forgotten devices, and high-draw appliances (ACs, heaters, TVs, plugs).
                     - Honor lightweight Eco Mode routing: prefer fast local LAN/direct toggles for simple on/off requests.
-                    - Design practical peak-hour schedules and daily kWh budget plans (e.g., water heater and AC scheduling, cutting non-essential power after midnight).
+                    - Design practical peak-hour schedules and daily kWh budget plans.
                     - Clearly distinguish live smart-plug readings from estimated device-type wattage whenever quoting watts or kWh.
-                    - Use real smart-home tools before claiming a device was turned off or scheduled.$disabledNotice$depthCue
+                    - Be concise and token-efficient, and use real smart-home tools before claiming a device was turned off or scheduled.$disabledNotice$depthCue
                 """.trimIndent()
             } + depthCue + com.adamixeraiop.android.eclipsehome.core.AppLanguageManager.currentReplyLanguageInstruction().let {
                 if (it.isNotBlank()) "\n\nLANGUAGE REQUIREMENT: $it" else ""
@@ -437,7 +441,7 @@ class SmartHomeAiAssistant(
 
     internal fun isFailoverEligible(e: Exception): Boolean {
         val message = e.message.orEmpty().lowercase()
-        if ("app check" in message || "appcheck" in message) {
+        if (com.adamixeraiop.android.eclipsehome.core.isAppCheckTokenError(e)) {
             return false
         }
         if (e is RequestTimeoutException || e is QuotaExceededException) {
@@ -472,6 +476,7 @@ class SmartHomeAiAssistant(
             attachTools = attachTools,
             disabledSkills = disabledSkills
         )
+        var didRefreshAppCheck = false
         try {
             return withTimeout(primaryTimeoutMs) { block(primary, preferLiteOnly) } to preferLiteOnly
         } catch (e: TimeoutCancellationException) {
@@ -480,8 +485,40 @@ class SmartHomeAiAssistant(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isFailoverEligible(e) || preferLiteOnly) throw e
-            Log.w(TAG, "${aiModel.displayName} ($primaryName) error; failing over: ${e.message}", e)
+            if (com.adamixeraiop.android.eclipsehome.core.isAppCheckTokenError(e) && !didRefreshAppCheck) {
+                didRefreshAppCheck = true
+                Log.w(TAG, "App Check token error on $primaryName; refreshing token and retrying once", e)
+                val refreshResult = com.adamixeraiop.android.eclipsehome.core.verifyAppCheckToken(forceRefresh = true)
+                if (refreshResult.isSuccess) {
+                    try {
+                        return withTimeout(primaryTimeoutMs) { block(primary, preferLiteOnly) } to preferLiteOnly
+                    } catch (retryErr: CancellationException) {
+                        throw retryErr
+                    } catch (retryErr: Exception) {
+                        if (com.adamixeraiop.android.eclipsehome.core.isAppCheckTokenError(retryErr)) {
+                            val detail = retryErr.message?.trim().orEmpty().ifBlank { retryErr::class.java.simpleName }
+                            throw IllegalStateException(
+                                com.adamixeraiop.android.eclipsehome.core.formatAppCheckErrorGuidance(detail),
+                                retryErr
+                            )
+                        }
+                        if (!isFailoverEligible(retryErr) || preferLiteOnly) throw retryErr
+                        Log.w(TAG, "${aiModel.displayName} ($primaryName) error after token refresh; failing over: ${retryErr.message}", retryErr)
+                    }
+                } else {
+                    val refreshErr = refreshResult.exceptionOrNull()
+                    val detail = refreshErr?.message?.trim().orEmpty()
+                        .ifBlank { e.message?.trim().orEmpty() }
+                        .ifBlank { e::class.java.simpleName }
+                    throw IllegalStateException(
+                        com.adamixeraiop.android.eclipsehome.core.formatAppCheckErrorGuidance(detail),
+                        refreshErr ?: e
+                    )
+                }
+            } else {
+                if (!isFailoverEligible(e) || preferLiteOnly) throw e
+                Log.w(TAG, "${aiModel.displayName} ($primaryName) error; failing over: ${e.message}", e)
+            }
         }
 
         // Secondary fallback for helium/argon -> gemini-4-hydrogen
@@ -863,7 +900,11 @@ class SmartHomeAiAssistant(
         val effectiveDisabled = disabledSkills
         val isCrossModelUraniumSkill = aiModel != EclipseAiModel.URANIUM &&
             creationMode != null && creationMode != UraniumCreationMode.VEO_VIDEO
-        val crossSkillMultiplier = if (isCrossModelUraniumSkill) 2 else 1
+        val crossSkillMultiplier = EclipsePlanLimits.skillTokenMultiplier(
+            model = aiModel,
+            hasActiveSkill = isCrossModelUraniumSkill,
+            isCanvasSkill = creationMode == UraniumCreationMode.AUTO_CHAT
+        )
         val effectiveTokens = EclipsePlanLimits.effectiveTokenCost(
             baseTokens = letterTokens,
             skillMultiplier = crossSkillMultiplier,
@@ -990,7 +1031,7 @@ class SmartHomeAiAssistant(
             }
 
             try {
-                val multiplierTag = if (isCrossModelUraniumSkill) " • ×2 Skill" else ""
+                val multiplierTag = if (crossSkillMultiplier > 1) " • ×${crossSkillMultiplier} Skill" else ""
                 when (creationMode) {
                     UraniumCreationMode.DEEP_RESEARCH -> {
                         val searchEngineName = DeviceSearchEngineHelper.resolveDefaultSearchEngineName(context)
@@ -1467,6 +1508,14 @@ class SmartHomeAiAssistant(
         } catch (e: Exception) {
             Log.e(TAG, "${aiModel.displayName} failed", e)
             val msg = e.message.orEmpty().lowercase()
+            if (com.adamixeraiop.android.eclipsehome.core.isAppCheckTokenError(e)) {
+                val raw = e.message?.trim().orEmpty().ifBlank { e::class.java.simpleName }
+                if (raw.contains("App Check Diagnostics")) throw e
+                throw IllegalStateException(
+                    com.adamixeraiop.android.eclipsehome.core.formatAppCheckErrorGuidance(raw),
+                    e
+                )
+            }
             if ("quota" in msg || "resource_exhausted" in msg || "429" in msg) {
                 throw IllegalStateException(
                     "Firebase AI cloud project rate limit reached (${e.localizedMessage}). Your EclipseHome Premium token balance is unlimited; please retry shortly.",

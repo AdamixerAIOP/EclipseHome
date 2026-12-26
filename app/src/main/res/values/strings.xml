@@ -225,4 +225,52 @@
     <string name="qs_tile_lights_label">Eclipse Lights</string>
     <string name="qs_tile_lock_label">Eclipse Lock</string>
     <string name="qs_tile_ai_label">Eclipse AI</string>
+
+    <!-- App Check Diagnostics & Retry -->
+    <string name="app_check_diag_title">APP CHECK DIAGNOSTICS</string>
+    <string name="app_check_status_verified">Verified</string>
+    <string name="app_check_status_checking">Checking…</string>
+    <string name="app_check_status_failed">Failed</string>
+    <string name="app_check_status_unknown">Unverified</string>
+    <string name="app_check_label_provider">Provider</string>
+    <string name="app_check_label_site_key_source">Site Key Source</string>
+    <string name="app_check_label_build">Build</string>
+    <string name="app_check_label_sha1">Installed SHA-1</string>
+    <string name="app_check_action_test_token">Test Token</string>
+    <string name="app_check_action_copy_sha1">Copy SHA-1</string>
+    <string name="app_check_sha1_copied">SHA-1 fingerprint copied</string>
+    <string name="app_check_cd_copy_sha1">Copy installed APK SHA-1 fingerprint</string>
+    <string name="app_check_cd_test_token">Refresh and verify Firebase App Check token</string>
+    <string name="app_check_remediation_hint">In Google Cloud / Firebase Console, ensure your reCAPTCHA Enterprise Android key matches package com.adamixeraiop.android.eclipsehome and the SHA-1 shown above. You can also override it via RECAPTCHA_SITE_KEY in GitHub Secrets.</string>
+    <string name="ai_retry_refresh_token">Refresh Token &amp; Retry</string>
+    <string name="ai_view_app_check_diagnostics">View Diagnostics</string>
+    <string name="ai_badge_app_check_token">App Check Token</string>
+
+    <!-- Beta AI Settings & Bidirectional Bug Reporting -->
+    <string name="beta_settings_title">Settings</string>
+    <string name="beta_settings_upgrade_premium">Upgrade to EclipseHome Premium</string>
+    <string name="beta_settings_upgrade_lite">Upgrade to EclipseHome Premium-lite</string>
+    <string name="beta_settings_usage_limits">Usage limits</string>
+    <string name="beta_settings_preferences">Preferences</string>
+    <string name="beta_settings_notifications">Notifications</string>
+    <string name="beta_settings_theme">Theme</string>
+    <string name="beta_settings_theme_system">System</string>
+    <string name="beta_settings_theme_light">Light</string>
+    <string name="beta_settings_theme_dark">Dark</string>
+    <string name="beta_settings_media">Media</string>
+    <string name="beta_settings_report_bug">Report bug</string>
+    <string name="beta_notif_scheduled_actions">Scheduled actions</string>
+    <string name="beta_notif_responses">Responses</string>
+    <string name="beta_notif_product_updates">Product updates &amp; tips</string>
+    <string name="beta_notif_suggestions">Suggestions</string>
+    <string name="beta_media_watermark_title">Show watermark on media</string>
+    <string name="beta_media_watermark_subtitle">Add a visible watermark to media you generate</string>
+    <string name="beta_bug_report_title">Report bug</string>
+    <string name="beta_bug_report_hint">Describe the issue you are experiencing…</string>
+    <string name="beta_bug_report_send">Send</string>
+    <string name="beta_owner_bug_popup_title">New Bug Report</string>
+    <string name="beta_owner_bug_reply_hint">Write your response to the user…</string>
+    <string name="beta_owner_bug_send_reply">Send Response</string>
+    <string name="beta_user_bug_reply_title">Developer Response</string>
+    <string name="beta_user_bug_reply_ack">Got it</string>
 </resources>

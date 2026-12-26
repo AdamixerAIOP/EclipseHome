@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Home
@@ -35,12 +36,15 @@ import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.CheckCircle
 import com.adamixeraiop.android.eclipsehome.core.tr
 import androidx.compose.material3.Button
@@ -91,52 +95,52 @@ internal data class AppTutorialStep(
 
 internal val WHATS_NEW_HIGHLIGHTS = listOf(
     WhatsNewHighlight(
-        title = "All 240+ Google Translate Languages",
-        description = "Switch app language at the top of Settings with live cached UI translation, automatic RTL layout mirroring, and AI replies in your chosen language.",
-        icon = Icons.Outlined.Language,
-        accent = Color(0xFF4285F4)
-    ),
-    WhatsNewHighlight(
-        title = "Microphone & Voice Input Fix",
-        description = "Fixed non-responsive mics across AI Chat, Home Assist, AI Live, and Wave Audio Studio with multi-service & voice dialog fallback, hardened recording, and status pills.",
-        icon = Icons.Outlined.Mic,
-        accent = Color(0xFF10B981)
-    ),
-    WhatsNewHighlight(
-        title = "Max (×3) & Ultra (×5) Thinking Warnings",
-        description = "Centered amber and crimson confirmation cards before enabling Max or Ultra thinking, with separate on-device \"Don't show again\" memory (unlimited Carbon skips warnings).",
-        icon = Icons.Outlined.WarningAmber,
+        title = "7-Tier Plans & Updated Rewards",
+        description = "Free, Lite, Essential, Plus, Pro, Max, and Ultra plans with scaled token and item limits, 1 coin per 1h 30m, 7-day streak bonus disabled in 1.1.2, and a 1-year streak unlocking 1 free month of Full Premium.",
+        icon = Icons.Outlined.Layers,
         accent = Color(0xFFF59E0B)
     ),
     WhatsNewHighlight(
-        title = "Liquid-Glass AI Popovers",
-        description = "Floating translucent menus with specular sheen and golden active pills across the model picker, mode selector, thinking menu, and Recent Chats drawer.",
-        icon = Icons.Outlined.Layers,
-        accent = Color(0xFF06B6D4)
-    ),
-    WhatsNewHighlight(
-        title = "Quota Limit Reached Alert",
-        description = "Obsidian modal with glowing coral-amber progress ring, exact token usage breakdown, Upgrade Plan action, and smart Switch to Hydrogen fallback.",
-        icon = Icons.Outlined.DataUsage,
-        accent = Color(0xFFEF4444)
-    ),
-    WhatsNewHighlight(
-        title = "Per-Model Token Quotas & 24h/8h Resets",
-        description = "Independent token caps for every Eclipse AI model: 24h Free resets, 3× caps with 8h resets on Premium-Lite, plus unlimited Carbon and Full Premium.",
-        icon = Icons.Outlined.Speed,
-        accent = Color(0xFF8B5CF6)
-    ),
-    WhatsNewHighlight(
-        title = "Eclipse AI 4.5 H.P.S & 30-Min Malware Guard",
-        description = "Play Protect-style APK & file inspector with scheduled 30-minute background scanning, boot receiver, threat alert notifications, and new-model announcements.",
-        icon = Icons.Outlined.Shield,
+        title = "3× Tier Gifting & All 6 Paid Tiers",
+        description = "Gift any of the 6 paid tiers or Free Gifting. Permanent tier gifts cost 3× the tier price with proportional duration pricing and sender tier discounts (25%–75%) applied after the 3× base.",
+        icon = Icons.Outlined.CardGiftcard,
         accent = Color(0xFFEC4899)
     ),
     WhatsNewHighlight(
-        title = "Default & Plan Modes + Chat UI Redesign",
-        description = "Interactive Plan Mode cards in +, dark prompt bubbles, borderless markdown replies, floating scroll-to-bottom button, 5-level Thinking selector, and non-Veo skills unlocked on all models at ×2.",
+        title = "All-Purpose AI Upgrades (11 Models)",
+        description = "Radium, H.P.S 4.5 (1,500 base), Omnimater 4.7 (Canvas ×1, other ×2), and Energy 4.9 (500 base) handle everyday tasks too. Creative studio tiers are now Portal 3.9 (Lite+), Wave 3.7 (Essential+), and Light 3.5 (Pro+) with 10K base tokens scaled by tier (Ultra unlimited).",
         icon = Icons.Outlined.AutoAwesome,
+        accent = Color(0xFF8B5CF6)
+    ),
+    WhatsNewHighlight(
+        title = "Cloud-Synced & Reboot-Safe Routines",
+        description = "Routines now run real scheduled alarms in the background that automatically reschedule after a device reboot and stay synced with your household in the cloud.",
+        icon = Icons.Outlined.Schedule,
+        accent = Color(0xFF06B6D4)
+    ),
+    WhatsNewHighlight(
+        title = "Eclipse Map with OpenStreetMap",
+        description = "Explore the new interactive Map tab powered by OpenStreetMap with saved places and quick actions—no API key required.",
+        icon = Icons.Outlined.Map,
+        accent = Color(0xFF10B981)
+    ),
+    WhatsNewHighlight(
+        title = "Quick Settings Tiles & Home Widget",
+        description = "Toggle Lights, lock doors, or launch Ask AI straight from your Android Quick Settings shade and the EclipseHome home screen widget.",
+        icon = Icons.Outlined.Widgets,
         accent = Color(0xFF3B82F6)
+    ),
+    WhatsNewHighlight(
+        title = "Energy Dashboard & Safety Confirmations",
+        description = "Track live and estimated power draw, use Eco Mode local LAN routing and peak-hour schedules, and require optional confirmation before high-risk lock or device-admin actions.",
+        icon = Icons.Outlined.Bolt,
+        accent = Color(0xFFEF4444)
+    ),
+    WhatsNewHighlight(
+        title = "AI Settings Hub, Pinned Prompts & Offline Bubble",
+        description = "View live per-model usage, pick System/Light/Dark AI themes, manage notifications and media watermarks, pin quick prompts, send bug reports, and see an animated offline AI screen.",
+        icon = Icons.Outlined.Tune,
+        accent = Color(0xFF4285F4)
     )
 )
 
@@ -169,80 +173,80 @@ internal val FULL_APP_TUTORIAL_STEPS = listOf(
         accent = Color(0xFF4285F4),
         bullets = listOf(
             "Control every room, device, light, lock, and thermostat from one calm dashboard.",
-            "Sign in with Google to keep your home, wallet, and chats backed up in the cloud.",
-            "Switch effortlessly between Home, Sensors, Routines, Eclipse AI, and Menu."
+            "Sign in with Google to keep your home, wallet, routines, and chats backed up in the cloud.",
+            "Switch effortlessly between Home, Devices, Routines, AI, Map, and Menu."
         )
     ),
     AppTutorialStep(
-        badge = "STEP 2 OF 7 • DEVICES & 3D MAP",
-        title = "Smart Devices & 3D Floor Plan",
-        subtitle = "Add, organize, and inspect devices across every room.",
+        badge = "STEP 2 OF 7 • DEVICES & MAPS",
+        title = "Smart Devices, 3D Plan & Eclipse Map",
+        subtitle = "Organize rooms, pair hardware, and pin saved places.",
         icon = Icons.Outlined.Map,
         accent = Color(0xFF06B6D4),
         bullets = listOf(
             "Tap any device card to toggle power, dim lights, or adjust climate targets.",
-            "Open the interactive 3D Home Map to see live room status at a glance.",
+            "Explore the 3D Home Map for room status and the OpenStreetMap Eclipse Map for saved places.",
             "Pair Bluetooth devices directly or add local Wi-Fi devices with IP control."
         )
     ),
     AppTutorialStep(
-        badge = "STEP 3 OF 7 • SENSORS & RULES",
-        title = "Live Sensors & Automations",
-        subtitle = "Keep tabs on temperature, motion, air quality, and door status.",
+        badge = "STEP 3 OF 7 • SENSORS, ENERGY & SAFETY",
+        title = "Live Sensors, Energy & Guardrails",
+        subtitle = "Track room telemetry, power usage, and high-risk action safety.",
         icon = Icons.Outlined.Sensors,
         accent = Color(0xFF10B981),
         bullets = listOf(
-            "Monitor real-time room readings and alert thresholds on the Sensors tab.",
-            "Create automatic if-this-then-that rules that react without lifting a finger.",
-            "Toggle rules on or off anytime to match your household schedule."
+            "Monitor real-time sensor readings and create automatic if-this-then-that rules.",
+            "Open the Energy Dashboard for Eco Mode local LAN routing and peak-hour schedules.",
+            "Enable confirmation prompts before AI executes door locks or remote device-admin actions."
         )
     ),
     AppTutorialStep(
         badge = "STEP 4 OF 7 • ROUTINES STUDIO",
-        title = "AI-Powered Routines",
-        subtitle = "Trigger multi-device scenes with one tap or let AI build them.",
+        title = "Cloud-Synced, Reboot-Safe Routines",
+        subtitle = "Run multi-device scenes locally, on schedule, or with AI.",
         icon = Icons.Outlined.PlayCircleOutline,
         accent = Color(0xFFF59E0B),
         bullets = listOf(
-            "Launch scenes like Good Morning, Movie Night, or Away Mode instantly.",
-            "Describe what you want in plain English and let Eclipse AI draft the routine.",
-            "Pin your favorite routines for quick access right from the Routines tab."
+            "Launch scenes like Good Morning, Movie Night, or Away Mode with one tap.",
+            "Background routine alarms survive device reboots and sync with your household cloud.",
+            "Describe what you want in plain English and let Eclipse AI build the routine for you."
         )
     ),
     AppTutorialStep(
         badge = "STEP 5 OF 7 • ECLIPSE AI & CHATS",
-        title = "8 AI Models, Wave, Portal & Notebooks",
-        subtitle = "From everyday smart-home help to audio, music, and photo studios.",
+        title = "11 AI Models, Pinned Prompts & Settings",
+        subtitle = "Everyday help paired with coding, security, energy, audio, and photo specialists.",
         icon = Icons.Outlined.AutoAwesome,
         accent = Color(0xFF8B5CF6),
         bullets = listOf(
-            "Use Eclipse AI 3.7 Wave for music/audio and 3.9 Portal for images & photos.",
-            "Open the top-left menu in AI Chat for the redesigned Recent Chats drawer.",
-            "Organize chats into Notebooks, filter by status, or long-press to Share, Pin, Rename, or Delete."
+            "Pick from 11 models including Portal 3.9 (Lite+), Wave 3.7 (Essential+), Light 3.5 (Pro+), Radium, Omnimater 4.7, Energy 4.9, and H.P.S 4.5.",
+            "Run pinned quick prompts right above the composer and manage chats in Notebooks.",
+            "Open AI Settings for live per-model usage, theme mode, notification controls, and bug reports."
         )
     ),
     AppTutorialStep(
-        badge = "STEP 6 OF 7 • REWARDS & GIFTING",
-        title = "Coins, 7-Day Trial & Plan Gifting",
-        subtitle = "Earn daily streak rewards and share EclipseHome plans with friends.",
+        badge = "STEP 6 OF 7 • PLANS, COINS & GIFTING",
+        title = "7-Tier Plans, Rewards & 3× Gifting",
+        subtitle = "Scale your limits and share any paid tier with friends.",
         icon = Icons.Outlined.CardGiftcard,
         accent = Color(0xFFEC4899),
         bullets = listOf(
-            "Build daily streaks to collect encrypted coins and unlock Premium-Lite or Premium.",
-            "Try Full Premium risk-free with the 7-day trial right from your account.",
-            "Gift custom durations to friends and tap Calculate Cost for instant Eclipse AI pricing."
+            "Choose from Free, Lite, Essential, Plus, Pro, Max, and Ultra—tapping any locked feature opens the exact plan that unlocks it.",
+            "Earn 1 coin every 1h 30m in-app, plus a 1-year streak unlocking a free month of Full Premium.",
+            "Gift all 6 paid tiers (3× permanent base price with scaled durations) and stack your tier discount."
         )
     ),
     AppTutorialStep(
-        badge = "STEP 7 OF 7 • SAFETY & CLOUD SYNC",
-        title = "Security, Cloud Sync & Updates",
-        subtitle = "Stay protected, synchronized, and always up to date.",
+        badge = "STEP 7 OF 7 • WIDGETS, SAFETY & SYNC",
+        title = "Quick Tiles, Home Widget & Updates",
+        subtitle = "Fast controls, protection, and cloud sync everywhere you go.",
         icon = Icons.Outlined.Security,
         accent = Color(0xFFEF4444),
         bullets = listOf(
-            "Use Emergency SOS and Find Lost Device in the Menu Hub for peace of mind.",
-            "Sync your wallet, themes, AI chats, and activity logs reliably with Google Cloud.",
-            "Check your app version, replay this tutorial, or view What's New anytime in Settings."
+            "Add the Lights, Lock, and Ask AI Quick Settings tiles plus the EclipseHome home widget.",
+            "Use Emergency SOS, Find Lost Device, and 30-min Malware Guard for peace of mind.",
+            "Check app updates, replay this tour, or reopen What's New anytime in Settings."
         )
     )
 )

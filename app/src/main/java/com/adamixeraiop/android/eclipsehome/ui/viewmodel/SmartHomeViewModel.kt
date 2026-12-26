@@ -10,6 +10,7 @@ import com.adamixeraiop.android.eclipsehome.core.LanDeviceClient
 import com.adamixeraiop.android.eclipsehome.core.LanProtocol
 import com.adamixeraiop.android.eclipsehome.core.LocalRoutineStore
 import com.adamixeraiop.android.eclipsehome.core.PendingRoutineConfirmation
+import com.adamixeraiop.android.eclipsehome.core.RoutineAlarmScheduler
 import com.adamixeraiop.android.eclipsehome.core.RoutineExecutionProgress
 import com.adamixeraiop.android.eclipsehome.core.RoutineNotificationAndSpeechHelper
 import com.adamixeraiop.android.eclipsehome.core.RoutineTriggerMatcher
@@ -374,6 +375,55 @@ class SmartHomeViewModel(
                         repository.syncMemberUidsToHouseholdDocs(household)
                     }
                 }
+            }
+        }
+        // Arm AlarmManager schedules for locally cached routines right away
+        appContext?.let { ctx ->
+            RoutineAlarmScheduler.syncAllRoutines(ctx, currentUserId, _localSmartRoutines.value)
+        }
+        // Cloud sync for rich SmartRoutines (merges newer entries & updates local alarms)
+        if (!isDeviceOnlyMode) {
+            viewModelScope.launch(Dispatchers.IO) {
+                activeHouseholdId
+                    .flatMapLatest { hId ->
+                        if (hId.isNullOrBlank()) flowOf(emptyList())
+                        else repository.observeSmartRoutines(hId, currentUserId)
+                    }
+                    .collect { cloudList ->
+                        if (cloudList.isEmpty()) return@collect
+                        val localById = _localSmartRoutines.value.associateBy { it.id }.toMutableMap()
+                        var changed = false
+                        cloudList.forEach { remote ->
+                            val existing = localById[remote.id]
+                            if (existing == null || remote.updatedAtMillis >= existing.updatedAtMillis) {
+                                if (existing != remote) {
+                                    localById[remote.id] = remote
+                                    changed = true
+                                }
+                            }
+                        }
+                        if (changed) {
+                            val merged = localById.values.sortedByDescending { it.updatedAtMillis }
+                            _localSmartRoutines.value = merged
+                            LocalRoutineStore.saveRoutines(appContext, currentUserId, merged)
+                            appContext?.let { ctx ->
+                                RoutineAlarmScheduler.syncAllRoutines(ctx, currentUserId, merged)
+                            }
+                        }
+                    }
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                activeHouseholdId
+                    .flatMapLatest { hId ->
+                        if (hId.isNullOrBlank()) flowOf(null)
+                        else repository.observeAutomationState(hId, currentUserId)
+                    }
+                    .collect { cloudState ->
+                        if (cloudState != null && cloudState != _automationState.value) {
+                            _automationState.value = cloudState
+                            LocalRoutineStore.saveAutomationState(appContext, currentUserId, cloudState)
+                        }
+                    }
             }
         }
         // Scheduled Time & Daily Routine evaluator (checks local clock every 20s)
@@ -1109,10 +1159,19 @@ class SmartHomeViewModel(
         }
         _localSmartRoutines.value = updatedList
         LocalRoutineStore.saveRoutines(appContext, currentUserId, updatedList)
+        appContext?.let { ctx ->
+            RoutineAlarmScheduler.syncAllRoutines(ctx, currentUserId, updatedList)
+        }
         _feedbackMessage.value = "Routine '${routine.name}' saved"
 
-        // Mirror device actions to household Firestore/Room routines when present
+        // Sync rich SmartRoutine to Firestore for cross-device availability
         val household = currentHousehold()
+        if (household != null && !isDeviceOnlyMode) {
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.upsertSmartRoutine(household.id, household.memberUids, routine)
+            }
+        }
+        // Mirror device actions to household Firestore/Room routines when present
         val legacySpecs = routine.extractLegacyDeviceSpecs()
         if (isNew && household != null && legacySpecs.isNotEmpty()) {
             viewModelScope.launch {
@@ -1157,6 +1216,16 @@ class SmartHomeViewModel(
         }
         _localSmartRoutines.value = next
         LocalRoutineStore.saveRoutines(appContext, currentUserId, next)
+        appContext?.let { ctx ->
+            RoutineAlarmScheduler.syncAllRoutines(ctx, currentUserId, next)
+        }
+        val toggled = next.firstOrNull { it.id == routineId }
+        val household = currentHousehold()
+        if (toggled != null && household != null && !isDeviceOnlyMode) {
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.upsertSmartRoutine(household.id, household.memberUids, toggled)
+            }
+        }
     }
 
     fun deleteSmartRoutine(routineId: String) {
@@ -1164,9 +1233,15 @@ class SmartHomeViewModel(
         val next = _localSmartRoutines.value.filterNot { it.id == routineId }
         _localSmartRoutines.value = next
         LocalRoutineStore.saveRoutines(appContext, currentUserId, next)
+        appContext?.let { ctx ->
+            RoutineAlarmScheduler.syncAllRoutines(ctx, currentUserId, next)
+        }
         val hId = currentHousehold()?.id
         if (hId != null) {
             viewModelScope.launch {
+                if (!isDeviceOnlyMode) {
+                    repository.deleteSmartRoutine(hId, routineId)
+                }
                 val matchingLegacy = effectiveRoutines.value.firstOrNull {
                     it.id == routineId || (target != null && it.name.equals(target.name, ignoreCase = true))
                 }
@@ -1184,6 +1259,13 @@ class SmartHomeViewModel(
         val next = prev.copy(locationMode = mode)
         _automationState.value = next
         LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+        currentHousehold()?.let { h ->
+            if (!isDeviceOnlyMode) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.upsertAutomationState(h.id, h.memberUids, next)
+                }
+            }
+        }
         _feedbackMessage.value = "Location mode set to ${mode.name}"
         smartRoutines.value
             .filter { RoutineTriggerMatcher.matchesLocationMode(it, mode) }
@@ -1196,6 +1278,13 @@ class SmartHomeViewModel(
         val next = prev.copy(securityMode = mode)
         _automationState.value = next
         LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+        currentHousehold()?.let { h ->
+            if (!isDeviceOnlyMode) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.upsertAutomationState(h.id, h.memberUids, next)
+                }
+            }
+        }
         _feedbackMessage.value = "Home Monitor set to ${mode.name}"
         smartRoutines.value
             .filter { RoutineTriggerMatcher.matchesSecurityMode(it, mode) }
@@ -1208,6 +1297,13 @@ class SmartHomeViewModel(
         val next = prev.copy(weather = weather)
         _automationState.value = next
         LocalRoutineStore.saveAutomationState(appContext, currentUserId, next)
+        currentHousehold()?.let { h ->
+            if (!isDeviceOnlyMode) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.upsertAutomationState(h.id, h.memberUids, next)
+                }
+            }
+        }
         smartRoutines.value
             .filter { RoutineTriggerMatcher.matchesWeather(it, weather) }
             .forEach { runSmartRoutine(it) }
@@ -1503,6 +1599,28 @@ class SmartHomeViewModel(
                                 runSmartRoutine(chained, visitedIds = visited)
                                 executedCount++
                             }
+                        }
+                    }
+                }
+                val completedSummary = "Completed ($executedCount step(s))"
+                val completedAt = System.currentTimeMillis()
+                val currentLocal = _localSmartRoutines.value
+                val idx = currentLocal.indexOfFirst { it.id == routine.id }
+                if (idx >= 0) {
+                    val updatedRoutine = currentLocal[idx].copy(
+                        lastRunAtMillis = completedAt,
+                        lastRunSummary = completedSummary,
+                        updatedAtMillis = completedAt
+                    )
+                    val nextList = currentLocal.toMutableList().apply { this[idx] = updatedRoutine }
+                    _localSmartRoutines.value = nextList
+                    LocalRoutineStore.saveRoutines(appContext, currentUserId, nextList)
+                    appContext?.let { ctx ->
+                        RoutineAlarmScheduler.scheduleSingleRoutine(ctx, currentUserId, updatedRoutine, completedAt)
+                    }
+                    currentHousehold()?.let { h ->
+                        if (!isDeviceOnlyMode) {
+                            repository.upsertSmartRoutine(h.id, h.memberUids, updatedRoutine)
                         }
                     }
                 }

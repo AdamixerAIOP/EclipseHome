@@ -98,9 +98,9 @@ class AppLanguageAndWhatsNewTest {
     }
 
     @Test
-    fun `app version is 1_1_1 build 4 and whats new displays every post-1_1 highlight`() {
-        assertEquals("1.1.1", BuildConfig.VERSION_NAME)
-        assertEquals(4, BuildConfig.VERSION_CODE)
+    fun `app version is 1_1_2 build 6 and whats new displays every 1_1_2 highlight`() {
+        assertEquals("1.1.2", BuildConfig.VERSION_NAME)
+        assertEquals(6, BuildConfig.VERSION_CODE)
         assertEquals(8, WHATS_NEW_HIGHLIGHTS.size)
 
         composeTestRule.setContent {
@@ -114,15 +114,15 @@ class AppLanguageAndWhatsNewTest {
         }
 
         composeTestRule.onNodeWithTag("whats_new_dialog").assertIsDisplayed()
-        composeTestRule.onNodeWithText("VERSION 1.1.1").assertIsDisplayed()
-        composeTestRule.onNodeWithText("All 240+ Google Translate Languages").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Microphone & Voice Input Fix").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Max (×3) & Ultra (×5) Thinking Warnings").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Liquid-Glass AI Popovers").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Quota Limit Reached Alert").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Per-Model Token Quotas & 24h/8h Resets").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Eclipse AI 4.5 H.P.S & 30-Min Malware Guard").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Default & Plan Modes + Chat UI Redesign").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("VERSION 1.1.2").assertIsDisplayed()
+        composeTestRule.onNodeWithText("7-Tier Plans & Updated Rewards").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("3× Tier Gifting & All 6 Paid Tiers").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("All-Purpose AI Upgrades (11 Models)").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cloud-Synced & Reboot-Safe Routines").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Eclipse Map with OpenStreetMap").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Quick Settings Tiles & Home Widget").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Energy Dashboard & Safety Confirmations").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("AI Settings Hub, Pinned Prompts & Offline Bubble").performScrollTo().assertIsDisplayed()
     }
 
     @Test

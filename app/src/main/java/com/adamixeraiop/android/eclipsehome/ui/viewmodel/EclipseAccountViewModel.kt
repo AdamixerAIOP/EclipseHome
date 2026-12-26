@@ -20,10 +20,12 @@ import com.adamixeraiop.android.eclipsehome.data.local.CachedActivityLogEntity
 import com.adamixeraiop.android.eclipsehome.data.local.CachedAiThreadEntity
 import com.adamixeraiop.android.eclipsehome.data.model.AiSkill
 import com.adamixeraiop.android.eclipsehome.data.model.AnimationStyleSetting
+import com.adamixeraiop.android.eclipsehome.data.model.BugReportDoc
 import com.adamixeraiop.android.eclipsehome.data.model.CloudSyncUiState
 import com.adamixeraiop.android.eclipsehome.data.model.CustomThemePreset
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel
 import com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
+import com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseTier
 import com.adamixeraiop.android.eclipsehome.data.model.GiftDuration
 import com.adamixeraiop.android.eclipsehome.data.model.GiftDurationQuote
@@ -141,6 +143,68 @@ class EclipseAccountViewModel(
     private var incomingGiftObserverEmail: String = ""
     @Volatile
     private var isClaimingLiveGifts: Boolean = false
+
+    private val _openBugReportsForOwner = MutableStateFlow<List<BugReportDoc>>(emptyList())
+    val activeOwnerBugPopup: StateFlow<BugReportDoc?> = _openBugReportsForOwner
+        .map { it.firstOrNull() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _unreadUserBugReplies = MutableStateFlow<List<BugReportDoc>>(emptyList())
+    val activeUserBugReplyPopup: StateFlow<BugReportDoc?> = _unreadUserBugReplies
+        .map { it.firstOrNull() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _isSubmittingBugReport = MutableStateFlow(false)
+    val isSubmittingBugReport: StateFlow<Boolean> = _isSubmittingBugReport.asStateFlow()
+
+    private val _isSendingBugReply = MutableStateFlow(false)
+    val isSendingBugReply: StateFlow<Boolean> = _isSendingBugReply.asStateFlow()
+
+    private val _bugReportError = MutableStateFlow<String?>(null)
+    val bugReportError: StateFlow<String?> = _bugReportError.asStateFlow()
+
+    private val _bugReportSentTick = MutableStateFlow(0)
+    val bugReportSentTick: StateFlow<Int> = _bugReportSentTick.asStateFlow()
+
+    private var ownerBugObserverJob: Job? = null
+    private var ownerBugObserverEmail: String = ""
+    private var userBugReplyObserverJob: Job? = null
+
+    fun clearBugReportError() {
+        _bugReportError.value = null
+    }
+
+    private fun startBugReportListenersIfReady() {
+        if (currentUserId == SmartHomeRepository.GUEST_USER_ID) return
+        if (userBugReplyObserverJob?.isActive != true) {
+            userBugReplyObserverJob?.cancel()
+            userBugReplyObserverJob = viewModelScope.launch(Dispatchers.IO) {
+                cloudRepository.observeUnreadBugReportRepliesForUser(currentUserId)
+                    .catch { }
+                    .collect { replies ->
+                        _unreadUserBugReplies.value = replies
+                    }
+            }
+        }
+        val email = activeUserEmail.trim().ifBlank { cloudRepository.currentSignedInEmailOrEmpty() }.lowercase()
+        if (EclipsePlanLimits.isOwnerEmail(email)) {
+            if (ownerBugObserverEmail != email || ownerBugObserverJob?.isActive != true) {
+                ownerBugObserverJob?.cancel()
+                ownerBugObserverEmail = email
+                ownerBugObserverJob = viewModelScope.launch(Dispatchers.IO) {
+                    cloudRepository.observeOpenBugReportsForOwner(currentUserId, email)
+                        .catch { }
+                        .collect { reports ->
+                            _openBugReportsForOwner.value = reports
+                        }
+                }
+            }
+        } else {
+            ownerBugObserverJob?.cancel()
+            ownerBugObserverEmail = ""
+            _openBugReportsForOwner.value = emptyList()
+        }
+    }
 
     fun dismissCurrentReceivedGiftPopup() {
         val current = _receivedGiftQueue.value
@@ -291,6 +355,7 @@ class EclipseAccountViewModel(
         }
 
         startIncomingGiftListenerIfReady()
+        startBugReportListenersIfReady()
     }
 
     fun updateSignedInIdentity(email: String, emailVerified: Boolean) {
@@ -313,6 +378,7 @@ class EclipseAccountViewModel(
             syncAllWithCloud()
         }
         startIncomingGiftListenerIfReady()
+        startBugReportListenersIfReady()
     }
 
     fun syncAllWithCloud() {
@@ -434,11 +500,17 @@ class EclipseAccountViewModel(
             lastMinuteCoinSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
             viewModelScope.launch {
                 cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = false)
-                val weeklyMsg = if (streakIncreased && updated.streakDays > 0 && updated.streakDays % 7 == 0) {
-                    " (+${EclipsePlanLimits.WEEKLY_STREAK_BONUS_COINS} weekly bonus!)"
+                val weeklyBonusCoins = EclipsePlanLimits.weeklyStreakBonusCoins()
+                val weeklyMsg = if (streakIncreased && updated.streakDays > 0 && updated.streakDays % 7 == 0 && weeklyBonusCoins > 0) {
+                    " (+$weeklyBonusCoins weekly bonus!)"
                 } else ""
+                val yearlyBonusCoins = EclipsePlanLimits.yearlyStreakBonusCoins()
                 val yearlyMsg = if (yearlyJustClaimed) {
-                    " 1-Year Streak! Unlocked 1 free month of Premium + ${EclipsePlanLimits.YEARLY_STREAK_BONUS_COINS} coins!"
+                    if (yearlyBonusCoins > 0) {
+                        " 1-Year Streak! Unlocked 1 free month of Premium + $yearlyBonusCoins coins!"
+                    } else {
+                        " 1-Year Streak! Unlocked 1 free month of Full Premium!"
+                    }
                 } else ""
                 if (prevStreak >= 0 || yearlyJustClaimed) {
                     _feedbackMessage.value = when {
@@ -447,12 +519,13 @@ class EclipseAccountViewModel(
                         else -> "Day ${updated.streakDays} streak completed!"
                     }
                 }
+                val coinRateDetail = "Streak kept alive! Earn 1 coin every 1h 30m in the app."
                 cloudRepository.recordActivity(
                     userId = currentUserId,
                     isPremium = updated.hasPremiumLiteOrFull,
                     category = "STREAK",
                     title = if (yearlyJustClaimed) "1-Year Streak Reward Unlocked" else "Day ${updated.streakDays} Streak Completed",
-                    details = (weeklyMsg + yearlyMsg).trim().ifBlank { "Streak kept alive! Earn 1 coin per hour in the app." },
+                    details = (weeklyMsg + yearlyMsg).trim().ifBlank { coinRateDetail },
                     maxSavedHistory = updated.maxSavedHistory
                 )
             }
@@ -465,13 +538,28 @@ class EclipseAccountViewModel(
         }
     }
 
+    fun redeemSubscriptionTier(targetTier: EclipseSubscriptionTier) {
+        viewModelScope.launch {
+            val res = walletStore.redeemSubscriptionTier(targetTier)
+            res.fold(
+                onSuccess = {
+                    cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
+                    _feedbackMessage.value = "${targetTier.label} unlocked! ${targetTier.unlockSummary}"
+                },
+                onFailure = { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Not enough coins for ${targetTier.label}."
+                }
+            )
+        }
+    }
+
     fun redeemPremiumLiteWithCoins() {
         viewModelScope.launch {
             val res = walletStore.redeemPremiumLiteWithCoins()
             res.fold(
                 onSuccess = {
                     cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
-                    _feedbackMessage.value = "EclipseHome Premium-Lite unlocked! Enjoy AI 3.5–3.9, 3× per-model limits (8h reset), 25-item caps & 3D Map."
+                    _feedbackMessage.value = "EclipseHome Lite unlocked! 2× tokens, 15 routines, 8h reset & -25% gifting."
                 },
                 onFailure = { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "Need ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST} coins or a ${EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS}-day streak."
@@ -486,7 +574,7 @@ class EclipseAccountViewModel(
             res.fold(
                 onSuccess = {
                     cloudRepository.pushWalletToCloud(currentUserId, createIfMissing = false, isPurchase = true)
-                    _feedbackMessage.value = "EclipseHome Premium unlocked! Enjoy Unlimited AI, Studio, Live Screen Share & Customizer."
+                    _feedbackMessage.value = "EclipseHome Ultra unlocked! Full Premium, all AI models, unlimited tokens & -75% gifting."
                 },
                 onFailure = { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "Not enough coins yet."
@@ -865,7 +953,8 @@ class EclipseAccountViewModel(
             senderEmail = activeUserEmail.ifBlank { cloudRepository.currentSignedInEmailOrEmpty() },
             isFullPremium = walletState.value.isFullPremium,
             senderTier = walletState.value.tier,
-            hasFreeGiftingPass = walletState.value.hasActiveFreeGiftingPass
+            hasFreeGiftingPass = walletState.value.hasActiveFreeGiftingPass,
+            senderSubscriptionTier = walletState.value.subscriptionTier
         )
 
     suspend fun calculateGiftDurationQuote(
@@ -921,12 +1010,22 @@ class EclipseAccountViewModel(
             return
         }
         val currentWallet = walletState.value
-        val discountPercent = EclipsePlanLimits.giftingDiscountPercent(
-            senderEmail = normSender,
-            senderTier = currentWallet.tier,
-            hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass,
-            giftType = giftType
-        )
+        val senderSubTier: EclipseSubscriptionTier? = currentWallet.subscriptionTier
+        val discountPercent = if (senderSubTier != null) {
+            EclipsePlanLimits.giftingDiscountPercentForSubscription(
+                senderEmail = normSender,
+                subscriptionTier = senderSubTier,
+                hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass,
+                giftType = giftType
+            )
+        } else {
+            EclipsePlanLimits.giftingDiscountPercent(
+                senderEmail = normSender,
+                senderTier = currentWallet.tier,
+                hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass,
+                giftType = giftType
+            )
+        }
         val effectiveDuration = quote?.durationEnum ?: duration
         val cost = if (discountPercent >= 100) {
             0
@@ -938,7 +1037,8 @@ class EclipseAccountViewModel(
                 duration = effectiveDuration,
                 senderEmail = normSender,
                 senderTier = currentWallet.tier,
-                hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass
+                hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass,
+                senderSubscriptionTier = senderSubTier
             )
         }
         val label = quote?.displayLabel ?: effectiveDuration.label
@@ -960,7 +1060,8 @@ class EclipseAccountViewModel(
                 hideSenderName = hideSenderName,
                 senderDisplayName = senderDisplayName,
                 senderTier = currentWallet.tier,
-                hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass
+                hasFreeGiftingPass = currentWallet.hasActiveFreeGiftingPass,
+                senderSubscriptionTier = senderSubTier
             )
             _isSendingGift.value = false
             res.onSuccess { spent ->
@@ -977,6 +1078,80 @@ class EclipseAccountViewModel(
                     _giftDialogError.value = err.localizedMessage ?: "Failed to send gift."
                 }
             }
+        }
+    }
+
+    fun submitBugReport(
+        issueText: String,
+        senderDisplayName: String,
+        appVersion: String,
+        deviceInfo: String
+    ) {
+        if (currentUserId == SmartHomeRepository.GUEST_USER_ID) {
+            _bugReportError.value = "Sign in with Google to send a bug report."
+            return
+        }
+        val clean = issueText.trim()
+        if (clean.isBlank()) {
+            _bugReportError.value = "Please describe the bug before sending."
+            return
+        }
+        _isSubmittingBugReport.value = true
+        _bugReportError.value = null
+        viewModelScope.launch {
+            val res = cloudRepository.submitBugReport(
+                userId = currentUserId,
+                reporterEmail = activeUserEmail,
+                reporterName = senderDisplayName,
+                issueText = clean,
+                appVersion = appVersion,
+                deviceInfo = deviceInfo
+            )
+            _isSubmittingBugReport.value = false
+            res.onSuccess {
+                _bugReportSentTick.value += 1
+                _feedbackMessage.value = "Bug report sent to developer (${EclipsePlanLimits.OWNER_LIFETIME_EMAIL})."
+            }.onFailure { err ->
+                _bugReportError.value = err.localizedMessage ?: "Failed to submit bug report."
+            }
+        }
+    }
+
+    fun sendOwnerBugReply(reportId: String, replyText: String) {
+        val clean = replyText.trim()
+        if (clean.isBlank()) {
+            _bugReportError.value = "Please write a response before sending."
+            return
+        }
+        _isSendingBugReply.value = true
+        _bugReportError.value = null
+        viewModelScope.launch {
+            val res = cloudRepository.respondToBugReport(
+                ownerUid = currentUserId,
+                reportId = reportId,
+                replyText = clean
+            )
+            _isSendingBugReply.value = false
+            res.onSuccess {
+                _openBugReportsForOwner.value = _openBugReportsForOwner.value.filterNot { it.id == reportId }
+                _feedbackMessage.value = "Response sent to the reporter."
+            }.onFailure { err ->
+                _bugReportError.value = err.localizedMessage ?: "Failed to send response."
+            }
+        }
+    }
+
+    fun dismissOwnerBugPopup(reportId: String) {
+        _openBugReportsForOwner.value = _openBugReportsForOwner.value.filterNot { it.id == reportId }
+        viewModelScope.launch {
+            cloudRepository.dismissBugReportAsOwner(ownerUid = currentUserId, reportId = reportId)
+        }
+    }
+
+    fun acknowledgeUserBugReplyPopup(reportId: String) {
+        _unreadUserBugReplies.value = _unreadUserBugReplies.value.filterNot { it.id == reportId }
+        viewModelScope.launch {
+            cloudRepository.acknowledgeBugReportReply(userId = currentUserId, reportId = reportId)
         }
     }
 

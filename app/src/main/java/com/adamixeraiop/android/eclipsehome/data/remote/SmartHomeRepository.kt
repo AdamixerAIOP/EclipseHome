@@ -26,6 +26,9 @@ import com.adamixeraiop.android.eclipsehome.data.model.EmergencyAlert
 import com.adamixeraiop.android.eclipsehome.data.model.HomeRoutine
 import com.adamixeraiop.android.eclipsehome.data.model.HomeSensor
 import com.adamixeraiop.android.eclipsehome.data.model.Household
+import com.adamixeraiop.android.eclipsehome.data.model.HouseholdAutomationState
+import com.adamixeraiop.android.eclipsehome.data.model.HouseholdLocationMode
+import com.adamixeraiop.android.eclipsehome.data.model.HouseholdSecurityMode
 import com.adamixeraiop.android.eclipsehome.data.model.InvitationDeliveryMode
 import com.adamixeraiop.android.eclipsehome.data.model.InvitationStatus
 import com.adamixeraiop.android.eclipsehome.data.model.LostDeviceCommand
@@ -34,7 +37,11 @@ import com.adamixeraiop.android.eclipsehome.data.model.RoutineActionSpec
 import com.adamixeraiop.android.eclipsehome.data.model.RuleOperator
 import com.adamixeraiop.android.eclipsehome.data.model.SensorType
 import com.adamixeraiop.android.eclipsehome.data.model.SmartDevice
+import com.adamixeraiop.android.eclipsehome.data.model.SmartRoutine
 import com.adamixeraiop.android.eclipsehome.data.model.UserDirectoryEntry
+import com.adamixeraiop.android.eclipsehome.data.model.WeatherConditionType
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -1137,6 +1144,189 @@ class SmartHomeRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private val smartRoutineJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        classDiscriminator = "kind_type"
+    }
+
+    fun observeSmartRoutines(householdId: String, uid: String): Flow<List<SmartRoutine>> {
+        if (isDeviceOnlyHousehold(householdId) || uid.isBlank()) return flow { emit(emptyList()) }
+        val path = "households/$householdId/smartRoutines"
+        return db.collection("households").document(householdId).collection("smartRoutines")
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.documents.mapNotNull { doc ->
+                    val rawJson = doc.getString("routineJson").orEmpty()
+                    val decoded = runCatching {
+                        smartRoutineJson.decodeFromString<SmartRoutine>(rawJson)
+                    }.getOrNull() ?: return@mapNotNull null
+                    decoded.copy(
+                        id = decoded.id.ifBlank { doc.id },
+                        enabled = doc.getBoolean("enabled") ?: decoded.enabled,
+                        lastRunAtMillis = (doc.get("lastRunAtMillis") as? Number)?.toLong() ?: decoded.lastRunAtMillis,
+                        lastRunSummary = doc.getString("lastRunSummary") ?: decoded.lastRunSummary
+                    )
+                }.sortedByDescending { it.updatedAtMillis }
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleFirestoreError(e, OperationType.LIST, path)
+                emit(emptyList())
+            }
+    }
+
+    suspend fun upsertSmartRoutine(
+        householdId: String,
+        memberUids: List<String>,
+        routine: SmartRoutine
+    ): Result<Unit> {
+        if (isDeviceOnlyHousehold(householdId)) return Result.success(Unit)
+        val path = "households/$householdId/smartRoutines/${routine.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanId = routine.id.trim().take(128)
+            require(cleanId.isNotBlank()) { "Routine ID cannot be blank" }
+            val encoded = smartRoutineJson.encodeToString(routine)
+            require(encoded.length <= 16_000) { "Routine definition exceeds cloud sync size limit" }
+            val docRef = db.collection("households").document(householdId)
+                .collection("smartRoutines").document(cleanId)
+            val snap = docRef.get().await()
+            val members = (memberUids + uid).distinct().take(50)
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "name" to routine.name.trim().ifBlank { "Routine" }.take(80),
+                        "kind" to routine.kind.name,
+                        "enabled" to routine.enabled,
+                        "routineJson" to encoded,
+                        "lastRunAtMillis" to routine.lastRunAtMillis.coerceIn(0L, 4_102_444_800_000L),
+                        "lastRunSummary" to routine.lastRunSummary.take(240),
+                        "memberUids" to members,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "ownerUid" to uid,
+                        "memberUids" to members,
+                        "name" to routine.name.trim().ifBlank { "Routine" }.take(80),
+                        "kind" to routine.kind.name,
+                        "enabled" to routine.enabled,
+                        "routineJson" to encoded,
+                        "lastRunAtMillis" to routine.lastRunAtMillis.coerceIn(0L, 4_102_444_800_000L),
+                        "lastRunSummary" to routine.lastRunSummary.take(240),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSmartRoutine(householdId: String, routineId: String): Result<Unit> {
+        if (routineId.isBlank() || isDeviceOnlyHousehold(householdId)) return Result.success(Unit)
+        val path = "households/$householdId/smartRoutines/$routineId"
+        return try {
+            requireUserId()
+            db.collection("households").document(householdId)
+                .collection("smartRoutines").document(routineId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAutomationState(householdId: String, uid: String): Flow<HouseholdAutomationState?> {
+        if (isDeviceOnlyHousehold(householdId) || uid.isBlank()) return flow { emit(null) }
+        val path = "households/$householdId/automationState/current"
+        return db.collection("households").document(householdId).collection("automationState")
+            .document("current")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) return@map null
+                val loc = HouseholdLocationMode.entries.firstOrNull {
+                    it.name == snap.getString("locationMode")
+                } ?: HouseholdLocationMode.PRESENT
+                val sec = HouseholdSecurityMode.entries.firstOrNull {
+                    it.name == snap.getString("securityMode")
+                } ?: HouseholdSecurityMode.DISARMED
+                val weather = WeatherConditionType.entries.firstOrNull {
+                    it.name == snap.getString("weather")
+                } ?: WeatherConditionType.CLEAR
+                val atHome = snap.getBoolean("memberAtHome") ?: true
+                HouseholdAutomationState(
+                    locationMode = loc,
+                    securityMode = sec,
+                    weather = weather,
+                    memberAtHome = atHome
+                )
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleFirestoreError(e, OperationType.GET, path)
+                emit(null)
+            }
+    }
+
+    suspend fun upsertAutomationState(
+        householdId: String,
+        memberUids: List<String>,
+        state: HouseholdAutomationState
+    ): Result<Unit> {
+        if (isDeviceOnlyHousehold(householdId)) return Result.success(Unit)
+        val path = "households/$householdId/automationState/current"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("households").document(householdId)
+                .collection("automationState").document("current")
+            val snap = docRef.get().await()
+            val members = (memberUids + uid).distinct().take(50)
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "locationMode" to state.locationMode.name,
+                        "securityMode" to state.securityMode.name,
+                        "weather" to state.weather.name,
+                        "memberAtHome" to state.memberAtHome,
+                        "memberUids" to members,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "ownerUid" to uid,
+                        "memberUids" to members,
+                        "locationMode" to state.locationMode.name,
+                        "securityMode" to state.securityMode.name,
+                        "weather" to state.weather.name,
+                        "memberAtHome" to state.memberAtHome,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

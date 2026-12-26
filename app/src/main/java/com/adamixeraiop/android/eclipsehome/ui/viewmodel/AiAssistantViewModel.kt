@@ -901,22 +901,20 @@ class AiAssistantViewModel(
         val modelCap = wallet.capForModel(model)
         return when {
             !wallet.canAccessModel(model) -> {
-                if (model.minimumTier == com.adamixeraiop.android.eclipsehome.data.model.EclipseTier.PREMIUM_FULL) {
-                    "Full EclipseHome Premium (500 coins, or 250 coins from Premium-Lite) is required to unlock ${model.displayName}."
-                } else {
-                    "EclipseHome Premium-Lite (250 coins or 183-day streak) or Full Premium is needed to unlock ${model.displayName}."
-                }
+                val req = EclipsePlanLimits.betaMinimumSubscriptionTierFor(model)
+                val delta = com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.upgradeCostCoins(wallet.subscriptionTier, req)
+                "${req.label} (${req.coinCost}c, ${delta}c upgrade) is required to unlock ${model.displayName}."
             }
             effRem != null && effRem <= 0L -> {
                 val capFmt = EclipsePlanLimits.formatCompactTokenCount(modelCap ?: 0L)
-                val window = wallet.tokenResetWindowHours
+                val windowLabel = wallet.subscriptionTier.resetLabel
                 val countdown = wallet.formatResetCountdownFor(model)
                 val resetNote = if (countdown.isNotBlank()) {
                     "Resets from 0 to $capFmt in $countdown"
                 } else {
-                    "Resets from 0 to $capFmt ${window}h after hitting 0"
+                    "Resets from 0 to $capFmt $windowLabel after hitting 0"
                 }
-                "${model.displayName} stopped: limit of $capFmt tokens reached (1 token = 1 letter). $resetNote, or switch to another model / upgrade to Premium."
+                "${model.displayName} stopped: limit of $capFmt tokens reached (1 token = 1 letter). $resetNote, or switch to another model / upgrade."
             }
             else -> null
         }
@@ -960,7 +958,11 @@ class AiAssistantViewModel(
             _creationMode.value
         }
         val activeThinkingLevel = _thinkingLevel.value
-        val skillMultiplier = if (model != EclipseAiModel.URANIUM && activeCreationMode != null) 2 else 1
+        val skillMultiplier = EclipsePlanLimits.skillTokenMultiplier(
+            model = model,
+            hasActiveSkill = activeCreationMode != null,
+            isCanvasSkill = activeCreationMode == UraniumCreationMode.AUTO_CHAT
+        )
 
         val typedTokens = EclipsePlanLimits.countLetterTokens(
             text = typedPrompt,
@@ -1000,6 +1002,8 @@ class AiAssistantViewModel(
             reservedTokens = effectiveTokens
             onTokensConsumed()
         }
+        val betaStore = com.adamixeraiop.android.eclipsehome.core.BetaFeaturesStore.getInstance(appContext)
+        betaStore.recordAiModelTokens(model.id, effectiveTokens)
 
         val attachmentLabels = currentAttachments.map { it.previewLabel }
         val userMsg = AiChatMessage(
@@ -1012,6 +1016,7 @@ class AiAssistantViewModel(
         _messages.value = _messages.value + userMsg
         _attachments.value = emptyList()
         _inputState.value = AiInputState.Thinking
+        val startedElapsedMs = android.os.SystemClock.elapsedRealtime()
 
         viewModelScope.launch {
             try {
@@ -1083,6 +1088,15 @@ class AiAssistantViewModel(
                 _messages.value = updatedMessages
                 _inputState.value = AiInputState.Idle
 
+                if (android.os.SystemClock.elapsedRealtime() - startedElapsedMs >= 4_000L) {
+                    com.adamixeraiop.android.eclipsehome.core.RoutineNotificationAndSpeechHelper
+                        .postAiResponseNotificationIfEnabled(
+                            context = appContext,
+                            modelName = model.displayName,
+                            replyPreview = parsedPlan.cleanText
+                        )
+                }
+
                 if (model == EclipseAiModel.HPS_4_5) {
                     // Strict privacy rule: H.P.S never uploads chat history to Firestore or cloud sync.
                     persistHpsIfAllowed(
@@ -1116,6 +1130,7 @@ class AiAssistantViewModel(
                     }
                 }
             } catch (e: TimeoutCancellationException) {
+                betaStore.refundAiModelTokens(model.id, effectiveTokens)
                 if (reservedTokens > 0) {
                     walletStore.refundReservedTokensForModel(model, reservedTokens)
                     if (_quotaReachedEvent.value?.model == model) _quotaReachedEvent.value = null
@@ -1132,6 +1147,7 @@ class AiAssistantViewModel(
                 )
                 _inputState.value = AiInputState.Error(errText)
             } catch (e: CancellationException) {
+                betaStore.refundAiModelTokens(model.id, effectiveTokens)
                 if (reservedTokens > 0) {
                     walletStore.refundReservedTokensForModel(model, reservedTokens)
                     if (_quotaReachedEvent.value?.model == model) _quotaReachedEvent.value = null
@@ -1139,6 +1155,7 @@ class AiAssistantViewModel(
                 }
                 throw e
             } catch (e: Exception) {
+                betaStore.refundAiModelTokens(model.id, effectiveTokens)
                 if (reservedTokens > 0) {
                     walletStore.refundReservedTokensForModel(model, reservedTokens)
                     if (_quotaReachedEvent.value?.model == model) _quotaReachedEvent.value = null

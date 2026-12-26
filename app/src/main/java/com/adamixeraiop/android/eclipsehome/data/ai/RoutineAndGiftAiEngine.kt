@@ -451,13 +451,14 @@ object RoutineAndGiftAiEngine {
         senderEmail: String,
         isFullPremium: Boolean,
         senderTier: EclipseTier = if (isFullPremium) EclipseTier.PREMIUM_FULL else EclipseTier.FREE,
-        hasFreeGiftingPass: Boolean = false
+        hasFreeGiftingPass: Boolean = false,
+        senderSubscriptionTier: com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier? = null
     ): Result<GiftDurationQuote> = withContext(Dispatchers.IO) {
         val clean = durationText.trim()
         if (clean.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Enter a duration such as \"30 days\", \"3 months\", or \"permanent\"."))
         }
-        val cacheKey = "$clean|${giftType.id}|$senderEmail|$isFullPremium|${senderTier.name}|$hasFreeGiftingPass"
+        val cacheKey = "$clean|${giftType.id}|$senderEmail|$isFullPremium|${senderTier.name}|${senderSubscriptionTier?.id.orEmpty()}|$hasFreeGiftingPass"
         giftQuoteCache[cacheKey]?.let { return@withContext Result.success(it) }
 
         val modelLabel = modelLabelFor(isFullPremium)
@@ -468,7 +469,8 @@ object RoutineAndGiftAiEngine {
                 senderEmail = senderEmail,
                 modelLabel = modelLabel,
                 senderTier = senderTier,
-                hasFreeGiftingPass = hasFreeGiftingPass
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                senderSubscriptionTier = senderSubscriptionTier
             )
             return@withContext if (parsed != null) {
                 giftQuoteCache[cacheKey] = parsed
@@ -499,7 +501,8 @@ object RoutineAndGiftAiEngine {
                 senderEmail = senderEmail,
                 modelLabel = modelLabel,
                 senderTier = senderTier,
-                hasFreeGiftingPass = hasFreeGiftingPass
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                senderSubscriptionTier = senderSubscriptionTier
             )
             giftQuoteCache[cacheKey] = quote
             Result.success(quote)
@@ -512,7 +515,8 @@ object RoutineAndGiftAiEngine {
                 senderEmail = senderEmail,
                 modelLabel = "$modelLabel (local)",
                 senderTier = senderTier,
-                hasFreeGiftingPass = hasFreeGiftingPass
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                senderSubscriptionTier = senderSubscriptionTier
             )
             if (fallback != null) {
                 giftQuoteCache[cacheKey] = fallback

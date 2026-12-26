@@ -217,7 +217,11 @@ private fun AssistOverlayContent(
         )
     }
 
-    val resolvedPalette = remember(preferences, effectivePremium) {
+    val betaStore = remember(context) { com.adamixeraiop.android.eclipsehome.core.BetaFeaturesStore.getInstance(context.applicationContext) }
+    val betaState by betaStore.state.collectAsStateWithLifecycle()
+    val systemInDark = androidx.compose.foundation.isSystemInDarkTheme()
+
+    val resolvedPalette = remember(preferences, effectivePremium, betaState.aiThemeFollowSystem, systemInDark) {
         resolveEclipsePalette(
             themeMode = ThemeModeSetting.fromRaw(preferences.themeMode),
             customPreset = CustomThemePreset.fromRaw(preferences.customThemePreset),
@@ -227,7 +231,9 @@ private fun AssistOverlayContent(
             customDarkSurface = preferences.customDarkSurface,
             animationStyle = AnimationStyleSetting.fromRaw(preferences.animationStyle),
             ambientMotionEnabled = preferences.ambientMotionEnabled,
-            isPremium = effectivePremium
+            isPremium = effectivePremium,
+            systemInDarkTheme = systemInDark,
+            followSystemTheme = betaState.aiThemeFollowSystem
         )
     }
 

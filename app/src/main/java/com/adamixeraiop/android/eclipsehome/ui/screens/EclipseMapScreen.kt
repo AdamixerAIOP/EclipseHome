@@ -132,6 +132,15 @@ fun EclipseMapScreen(
     extraBottomPadding: Dp = 96.dp,
     modifier: Modifier = Modifier
 ) {
+    BetaOpenStreetMapView(
+        savedPlaces = savedPlaces,
+        onSavePlace = onSavePlace,
+        onDeletePlace = onDeletePlace,
+        onShowMessage = onShowMessage,
+        extraBottomPadding = extraBottomPadding,
+        modifier = modifier
+    )
+    return
     val context = LocalContext.current
     val palette = EclipseTheme.palette
     val scope = rememberCoroutineScope()
@@ -651,7 +660,7 @@ fun EclipseMapScreen(
 }
 
 @Composable
-private fun MapQuickChip(
+internal fun MapQuickChip(
     label: String,
     icon: ImageVector,
     selected: Boolean,
@@ -694,7 +703,7 @@ private fun MapQuickChip(
 }
 
 @Composable
-private fun FloatingMapLayerButton(
+internal fun FloatingMapLayerButton(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean,
@@ -728,7 +737,7 @@ private fun FloatingMapLayerButton(
 }
 
 @Composable
-private fun AddSavedPlaceDialog(
+internal fun AddSavedPlaceDialog(
     initialLat: Double,
     initialLng: Double,
     onSave: (SavedMapPlace) -> Unit,

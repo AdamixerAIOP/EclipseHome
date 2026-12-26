@@ -490,7 +490,7 @@ class AppLanguageManager private constructor(
             val indexedPrompt = buildString {
                 appendLine("Translate every UI label below from English into ${target.englishName} (${target.nativeName}, code: ${target.code}).")
                 appendLine("Keep product brand names (EclipseHome, Eclipse AI, Carbon, Helium, Hydrogen, Radium, Uranium, H.P.S, Light, Wave, Portal, Google, Samsung, Tizen) natural and readable.")
-                appendLine("Keep numeric tokens like 1.1.1, ×3, ×5, 24h, 8h, %, °C, emojis, bullets, and placeholders unchanged. Return concise natural UI phrasing.")
+                appendLine("Keep numeric tokens like 1.1.2, ×3, ×5, 24h, 8h, %, °C, emojis, bullets, and placeholders unchanged. Return concise natural UI phrasing.")
                 batch.forEachIndexed { idx, text ->
                     appendLine("$idx: $text")
                 }

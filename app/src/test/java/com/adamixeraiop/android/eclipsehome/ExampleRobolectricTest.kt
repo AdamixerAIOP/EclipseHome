@@ -2,12 +2,14 @@ package com.adamixeraiop.android.eclipsehome
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.adamixeraiop.android.eclipsehome.core.EncryptedWalletStore
@@ -99,21 +101,21 @@ class ExampleRobolectricTest {
     val state = store.loadForUser("uid_free_test", "free.member@example.com", true)
     assertFalse(state.isPremium)
     assertFalse(state.hasPremiumLiteOrFull)
-    assertEquals(100_000_000_000L, state.effectiveRemainingFor(EclipseAiModel.HELIUM))
-    assertEquals(1_000_000_000L, state.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
-    assertEquals(1_000_000L, state.effectiveRemainingFor(EclipseAiModel.RADIUM))
+    assertEquals(50_000L, state.effectiveRemainingFor(EclipseAiModel.HELIUM))
+    assertEquals(35_000L, state.effectiveRemainingFor(EclipseAiModel.HYDROGEN))
+    assertEquals(0L, state.effectiveRemainingFor(EclipseAiModel.RADIUM))
     assertEquals(15, state.maxDevices)
     assertEquals(5, state.maxAdmins)
 
-    val liteBlocked = store.tryReserveTokensForModel(EclipseAiModel.LIGHT_3_5, 10)
-    assertTrue(liteBlocked.isFailure)
+    val plusBlocked = store.tryReserveTokensForModel(EclipseAiModel.RADIUM, 10)
+    assertTrue(plusBlocked.isFailure)
 
     val reserveOk = store.tryReserveTokensForModel(EclipseAiModel.HELIUM, 120)
     assertTrue(reserveOk.isSuccess)
     val after = reserveOk.getOrThrow()
     assertFalse(after.isPremium)
-    assertEquals(100_000_000_000L - 120L, after.effectiveRemainingFor(EclipseAiModel.HELIUM))
-    assertEquals(1_000_000L, after.effectiveRemainingFor(EclipseAiModel.RADIUM))
+    assertEquals(50_000L - 120L, after.effectiveRemainingFor(EclipseAiModel.HELIUM))
+    assertEquals(0L, after.effectiveRemainingFor(EclipseAiModel.RADIUM))
   }
 
   @Test
@@ -142,22 +144,24 @@ class ExampleRobolectricTest {
     assertEquals(25, liteState.maxDevices)
     assertEquals(25, liteState.maxSensors)
     assertEquals(25, liteState.maxAdmins)
-    assertEquals(25, liteState.maxRoutines)
+    assertEquals(15, liteState.maxRoutines)
     assertEquals(25, liteState.maxRules)
     assertEquals(25, liteState.maxSavedHistory)
-    assertEquals(300_000_000_000L, liteState.capForModel(EclipseAiModel.HELIUM))
-    assertEquals(3_000_000_000L, liteState.capForModel(EclipseAiModel.HYDROGEN))
-    assertEquals(3_000_000L, liteState.capForModel(EclipseAiModel.RADIUM))
+    assertEquals(100_000L, liteState.capForModel(EclipseAiModel.HELIUM))
+    assertEquals(70_000L, liteState.capForModel(EclipseAiModel.HYDROGEN))
+    assertEquals(0L, liteState.capForModel(EclipseAiModel.RADIUM))
     assertFalse(liteState.canAccessModel(EclipseAiModel.URANIUM))
     assertEquals(0L, liteState.effectiveRemainingFor(EclipseAiModel.URANIUM))
     assertTrue(store.tryReserveTokensForModel(EclipseAiModel.URANIUM, 10).isFailure)
-    assertTrue(liteState.canAccessModel(EclipseAiModel.LIGHT_3_5))
-    assertEquals(EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP, liteState.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5))
+    assertFalse(liteState.canAccessModel(EclipseAiModel.LIGHT_3_5))
+    assertFalse(liteState.canAccessModel(EclipseAiModel.WAVE_3_7))
+    assertTrue(liteState.canAccessModel(EclipseAiModel.PORTAL_3_9))
+    assertEquals(20_000L, liteState.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9))
 
-    val after35 = store.tryReserveTokensForModel(EclipseAiModel.LIGHT_3_5, 500).getOrThrow()
+    val afterPortal = store.tryReserveTokensForModel(EclipseAiModel.PORTAL_3_9, 500).getOrThrow()
     assertEquals(
-      EclipsePlanLimits.LITE_LIGHT_3_5_TOKEN_CAP - 500L,
-      after35.effectiveRemainingFor(EclipseAiModel.LIGHT_3_5)
+      19_500L,
+      afterPortal.effectiveRemainingFor(EclipseAiModel.PORTAL_3_9)
     )
   }
 
@@ -348,6 +352,9 @@ class ExampleRobolectricTest {
           isGeneratingLogo = false,
           onRedeemPremiumLite = { redeemedLite = true },
           onRedeemPremium = {},
+          onRedeemSubscriptionTier = { tier ->
+            if (tier == com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.LITE) redeemedLite = true
+          },
           onSelectThemeMode = {},
           onSelectCustomPreset = {},
           onSetAnimationStyle = { _, _ -> },
@@ -369,29 +376,29 @@ class ExampleRobolectricTest {
     assertTrue(composeTestRule.onAllNodesWithText("Themes & Logo").fetchSemanticsNodes().isEmpty())
     assertTrue(composeTestRule.onAllNodesWithText("Trusted Apps").fetchSemanticsNodes().isEmpty())
 
-    // Defaults to Lite for Free user with 260 coins
-    composeTestRule.onNodeWithText("EclipseHome Premium-Lite").assertIsDisplayed()
-    composeTestRule.onNodeWithText("AI 3.5–3.9 unlocked · 3× per-model caps (8h reset)").assertIsDisplayed()
-    assertTrue(composeTestRule.onAllNodesWithText("AI 5 (100k)", substring = true).fetchSemanticsNodes().isEmpty())
-    composeTestRule.onNodeWithTag("redeem_premium_lite_button")
+    // 7-tier plans dialog defaults to Lite for Free user with 260 coins
+    composeTestRule.onNodeWithText("EclipseHome Plans").assertIsDisplayed()
+    composeTestRule.onNodeWithText("EclipseHome Lite").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("redeem_tier_lite_button")
       .performScrollTo()
       .performClick()
     composeTestRule.waitForIdle()
     assertTrue(redeemedLite)
 
-    // Switch to Free and Premium tabs (one tier visible at a time)
+    // Switch to Free and Ultra tabs (one tier visible at a time)
+    composeTestRule.onNodeWithTag("upgrade_tier_tab_row")
+      .performScrollToNode(hasTestTag("upgrade_tier_tab_free"))
     composeTestRule.onNodeWithTag("upgrade_tier_tab_free")
-      .performScrollTo()
       .performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("EclipseHome Free").assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("upgrade_tier_tab_pro")
-      .performScrollTo()
+    composeTestRule.onNodeWithTag("upgrade_tier_tab_row")
+      .performScrollToNode(hasTestTag("upgrade_tier_tab_ultra"))
+    composeTestRule.onNodeWithTag("upgrade_tier_tab_ultra")
       .performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("EclipseHome Premium").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Eclipse AI 5 Uranium + unlimited tokens on all models").assertIsDisplayed()
+    composeTestRule.onNodeWithText("EclipseHome Ultra").assertIsDisplayed()
 
     composeTestRule.onNodeWithTag("upgrade_dialog_close_button")
       .performScrollTo()

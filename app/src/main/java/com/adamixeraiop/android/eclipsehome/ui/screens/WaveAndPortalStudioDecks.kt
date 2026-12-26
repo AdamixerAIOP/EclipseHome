@@ -70,17 +70,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -94,13 +99,56 @@ import com.adamixeraiop.android.eclipsehome.ui.theme.EclipseTheme
 import com.adamixeraiop.android.eclipsehome.ui.theme.EmeraldSafe
 import com.adamixeraiop.android.eclipsehome.ui.theme.ObsidianVoid
 import com.adamixeraiop.android.eclipsehome.ui.theme.WhitePure
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val WaveTealAccent = Color(0xFF14B8A6)
 private val PortalVioletAccent = Color(0xFFA855F7)
+
+private object AiModelLogoCache {
+    private val cache = LruCache<Long, ImageBitmap>(24)
+
+    private fun key(resId: Int, targetMaxPx: Int): Long =
+        (resId.toLong() shl 32) or (targetMaxPx.toLong() and 0xFFFFFFFFL)
+
+    fun get(resId: Int, targetMaxPx: Int): ImageBitmap? =
+        cache.get(key(resId, targetMaxPx))
+
+    fun put(resId: Int, targetMaxPx: Int, bitmap: ImageBitmap) {
+        cache.put(key(resId, targetMaxPx), bitmap)
+    }
+}
+
+private fun decodeDownsampledLogo(
+    resources: android.content.res.Resources,
+    resId: Int,
+    targetMaxPx: Int
+): ImageBitmap? = runCatching {
+    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeResource(resources, resId, boundsOpts)
+    val rawWidth = boundsOpts.outWidth
+    val rawHeight = boundsOpts.outHeight
+    var sampleSize = 1
+    if (rawWidth > 0 && rawHeight > 0) {
+        while (rawWidth / (sampleSize * 2) >= targetMaxPx &&
+            rawHeight / (sampleSize * 2) >= targetMaxPx
+        ) {
+            sampleSize *= 2
+        }
+    } else {
+        sampleSize = if (targetMaxPx <= 256) 4 else 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    BitmapFactory.decodeResource(resources, resId, decodeOpts)?.asImageBitmap()
+}.getOrNull()
 
 @Composable
 fun AiModelLogoAvatar(
@@ -109,22 +157,67 @@ fun AiModelLogoAvatar(
     showBorder: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
     val palette = EclipseTheme.palette
     val corner = (size.value * 0.28f).dp
-    Image(
-        painter = painterResource(id = model.logoRes),
-        contentDescription = "${model.displayName} logo",
-        contentScale = ContentScale.Crop,
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(corner))
-            .background(Color.Black)
-            .then(
-                if (showBorder) {
-                    Modifier.border(0.8.dp, palette.hairline, RoundedCornerShape(corner))
-                } else Modifier
-            )
-    )
+    val shape = remember(corner) { RoundedCornerShape(corner) }
+    val targetMaxPx = remember(size, density) {
+        val px = with(density) { size.toPx() }.roundToInt()
+        when {
+            px <= 160 -> 192
+            px <= 256 -> 256
+            else -> 512
+        }
+    }
+    val cached = remember(model.logoRes, targetMaxPx) {
+        AiModelLogoCache.get(model.logoRes, targetMaxPx)
+    }
+    val loadedEntry by produceState<Pair<Long, ImageBitmap>?>(
+        initialValue = cached?.let { (model.logoRes.toLong() shl 32 or targetMaxPx.toLong()) to it },
+        key1 = model.logoRes,
+        key2 = targetMaxPx
+    ) {
+        val entryKey = model.logoRes.toLong() shl 32 or targetMaxPx.toLong()
+        if (cached != null) {
+            value = entryKey to cached
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            decodeDownsampledLogo(context.resources, model.logoRes, targetMaxPx)
+        }
+        if (decoded != null) {
+            AiModelLogoCache.put(model.logoRes, targetMaxPx, decoded)
+            value = entryKey to decoded
+        }
+    }
+    val currentKey = model.logoRes.toLong() shl 32 or targetMaxPx.toLong()
+    val logoBitmap = cached ?: loadedEntry?.takeIf { it.first == currentKey }?.second
+    val avatarModifier = modifier
+        .size(size)
+        .clip(shape)
+        .background(if (logoBitmap != null) Color.Black else palette.cardHighlightedColor)
+        .then(
+            if (showBorder) {
+                Modifier.border(0.8.dp, palette.hairline, shape)
+            } else Modifier
+        )
+
+    val bitmap = logoBitmap
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = "${model.displayName} logo",
+            contentScale = ContentScale.Crop,
+            modifier = avatarModifier
+        )
+    } else {
+        Box(
+            modifier = avatarModifier.semantics {
+                contentDescription = "${model.displayName} logo"
+            }
+        )
+    }
 }
 
 @Composable
@@ -717,9 +810,15 @@ private fun PortalPhotoEditorDialog(
                     OutlinedButton(
                         onClick = {
                             runCatching {
+                                val stamped = com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                                    .applyWatermarkToBitmapIfEnabled(
+                                        bitmap = previewBitmap,
+                                        enabled = com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                                            .isWatermarkEnabled(context)
+                                    )
                                 val outFile = File(context.cacheDir, "portal_edit_${System.currentTimeMillis()}.jpg")
                                 FileOutputStream(outFile).use { fos ->
-                                    previewBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+                                    stamped.compress(Bitmap.CompressFormat.JPEG, 92, fos)
                                 }
                                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
                                 val share = Intent(Intent.ACTION_SEND).apply {
@@ -741,7 +840,15 @@ private fun PortalPhotoEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onApplyAndAttach(previewBitmap) },
+                onClick = {
+                    val stamped = com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                        .applyWatermarkToBitmapIfEnabled(
+                            bitmap = previewBitmap,
+                            enabled = com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                                .isWatermarkEnabled(context)
+                        )
+                    onApplyAndAttach(stamped)
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = PortalVioletAccent, contentColor = WhitePure),
                 modifier = Modifier.heightIn(min = 48.dp).testTag("portal_editor_attach_btn")
             ) {

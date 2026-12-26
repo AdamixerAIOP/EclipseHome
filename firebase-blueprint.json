@@ -300,6 +300,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["latestVersionName", "latestVersionCode", "minSupportedVersionCode", "releaseNotes", "updatedAt"]
+    },
+    "BugReport": {
+      "title": "BugReport",
+      "description": "Beta in-app bug report submitted by a signed-in user to the app owner with bidirectional owner reply delivery.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "reporterEmail": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "issueText": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "deviceInfo": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "RESPONDED", "CLOSED"] },
+        "ownerReply": { "type": "string" },
+        "ownerSeen": { "type": "boolean" },
+        "userSeenReply": { "type": "boolean" },
+        "ownerRespondedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "reporterEmail", "reporterName", "issueText", "appVersion", "deviceInfo", "status", "ownerReply", "ownerSeen", "userSeenReply", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -366,6 +387,10 @@
     "/appConfig/{docId}": {
       "schema": { "$ref": "#/entities/AppVersionConfig" },
       "description": "Published app version metadata (signed-in read, verified owner write)."
+    },
+    "/bugReports/{reportId}": {
+      "schema": { "$ref": "#/entities/BugReport" },
+      "description": "In-app bug reports sent to owner with bidirectional owner reply popups."
     }
   }
 }

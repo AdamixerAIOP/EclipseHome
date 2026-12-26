@@ -229,6 +229,22 @@ jobs:
             fi
           fi
 
+      - name: Configure App Check reCAPTCHA key
+        env:
+          RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
+        run: |
+          if [ -n "${RECAPTCHA_SITE_KEY:-}" ]; then
+            touch .env
+            grep -v '^RECAPTCHA_SITE_KEY=' .env > .env.tmp || true
+            mv .env.tmp .env
+            printf 'RECAPTCHA_SITE_KEY=%s\n' "$RECAPTCHA_SITE_KEY" >> .env
+            echo "RECAPTCHA_OVERRIDE_STATUS=Configured via GitHub Secret (RECAPTCHA_SITE_KEY)" >> "$GITHUB_ENV"
+            echo "Applied RECAPTCHA_SITE_KEY override to .env."
+          else
+            echo "RECAPTCHA_OVERRIDE_STATUS=Using firebase_applet_config.xml default" >> "$GITHUB_ENV"
+            echo "RECAPTCHA_SITE_KEY secret not set; falling back to app/src/main/res/values/firebase_applet_config.xml."
+          fi
+
       - name: Build Debug APK
         run: |
           set -o pipefail
@@ -344,7 +360,7 @@ jobs:
             echo "- **Release APK Artifact**: \`eclipsehome-release-apk\` (1.1.1)"
             echo "- **Beta APK Artifact**: \`eclipsehome-beta-apk\` (1.1.2-beta)"
             echo "- **Release Signing Mode**: ${RELEASE_SIGNING_MODE:-Not set}"
-            echo "- **Firebase App Check**: Dual-mode verified (reCAPTCHA Enterprise automatically protects real phones; emulator debug tokens supported)"
+            echo "- **Firebase App Check**: reCAPTCHA Enterprise (${RECAPTCHA_OVERRIDE_STATUS:-Using firebase_applet_config.xml default}); emulator debug tokens supported"
             echo ""
             echo "Install **\`eclipsehome-debug-apk\`** on your Android phone for Google Sign-In, AI Chat, and Uranium Skills to work immediately."
             echo 'To sign Release APKs with your own upload keystore, configure `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** and register that key SHA-1 in Firebase.'

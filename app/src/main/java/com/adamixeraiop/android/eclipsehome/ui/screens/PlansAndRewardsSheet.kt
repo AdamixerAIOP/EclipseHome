@@ -134,6 +134,8 @@ fun PlansAndRewardsSheet(
     isGeneratingLogo: Boolean,
     onRedeemPremiumLite: () -> Unit = {},
     onRedeemPremium: () -> Unit,
+    onRedeemSubscriptionTier: (com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier) -> Unit = {},
+    initialTargetTier: com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier? = null,
     onSelectThemeMode: (ThemeModeSetting) -> Unit,
     onSelectCustomPreset: (CustomThemePreset) -> Unit,
     onSetAnimationStyle: (AnimationStyleSetting, Boolean) -> Unit,
@@ -158,6 +160,21 @@ fun PlansAndRewardsSheet(
     onDismiss: () -> Unit
 ) {
     if (initialSection == StudioSheetSection.PLANS_COINS) {
+        BetaSevenTierUpgradeDialog(
+            currentUserEmail = currentUserEmail,
+            walletState = walletState,
+            preferences = preferences,
+            isGuestMode = isGuestMode,
+            initialTargetTier = initialTargetTier,
+            onRedeemSubscriptionTier = onRedeemSubscriptionTier,
+            onStartSevenDayTrial = onStartSevenDayTrial,
+            onOpenGiftDialog = onOpenGiftDialog,
+            onRequireGoogleSignIn = onRequireGoogleSignIn,
+            onDismiss = onDismiss
+        )
+        return
+    }
+    if (false) {
         MinimalistUpgradePlanDialog(
             currentUserEmail = currentUserEmail,
             walletState = walletState,
@@ -473,7 +490,7 @@ private fun MinimalistUpgradePlanDialog(
                                     "Obsidian & Gold Dark or Light Mode"
                                 )
                                 UpgradeTierTab.LITE -> listOf(
-                                    "AI 3.5–3.9 unlocked · 3× per-model caps (8h reset)",
+                                    "AI 3.9 Portal unlocked · 2× per-model caps (8h reset)",
                                     "25% off all plan gifts (Lite, Premium & Free Gifting)",
                                     "Up to 25 Devices, Sensors, Admins & Rules",
                                     "3D Virtual House Map & Locate Lost Device",

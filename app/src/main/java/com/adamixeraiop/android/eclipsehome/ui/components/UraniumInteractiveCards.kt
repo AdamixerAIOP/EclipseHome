@@ -103,6 +103,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -1093,7 +1094,13 @@ fun AiSvgPreviewCard(
     var refineInput by remember { mutableStateOf("") }
     var copiedCode by remember { mutableStateOf(false) }
 
-    val resolvedMarkup = remember(svgMarkup, filePath) {
+    val watermarkStoreState by com.adamixeraiop.android.eclipsehome.core.BetaFeaturesStore
+        .getInstance(context)
+        .state
+        .collectAsStateWithLifecycle()
+    val watermarkEnabled = watermarkStoreState.showMediaWatermark
+
+    val rawMarkup = remember(svgMarkup, filePath) {
         if (!svgMarkup.isNullOrBlank()) {
             svgMarkup
         } else {
@@ -1106,7 +1113,14 @@ fun AiSvgPreviewCard(
         }
     }
 
-    val displayBitmap = remember(previewBitmap, pngFilePath, resolvedMarkup) {
+    val resolvedMarkup = remember(rawMarkup, watermarkEnabled) {
+        com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper.applyWatermarkToSvgIfEnabled(
+            rawMarkup,
+            watermarkEnabled
+        )
+    }
+
+    val baseBitmap = remember(previewBitmap, pngFilePath, rawMarkup) {
         previewBitmap
             ?: pngFilePath?.let { path ->
                 runCatching {
@@ -1114,9 +1128,18 @@ fun AiSvgPreviewCard(
                     if (f.exists()) android.graphics.BitmapFactory.decodeFile(path) else null
                 }.getOrNull()
             }
-            ?: if (resolvedMarkup.contains("<svg", ignoreCase = true)) {
-                runCatching { SvgVectorRenderer.renderSvgToBitmap(resolvedMarkup, 1024) }.getOrNull()
+            ?: if (rawMarkup.contains("<svg", ignoreCase = true)) {
+                runCatching { SvgVectorRenderer.renderSvgToBitmap(rawMarkup, 1024) }.getOrNull()
             } else null
+    }
+
+    val displayBitmap = remember(baseBitmap, watermarkEnabled) {
+        baseBitmap?.let {
+            com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper.applyWatermarkToBitmapIfEnabled(
+                it,
+                watermarkEnabled
+            )
+        }
     }
 
     LaunchedEffect(actionNotice) {
@@ -1243,6 +1266,11 @@ fun AiSvgPreviewCard(
                 Button(
                     onClick = {
                         val svgTarget = when {
+                            resolvedMarkup.isNotBlank() && watermarkEnabled -> {
+                                val out = File(File(context.cacheDir, "uranium_images").apply { mkdirs() }, "svg_dl_wm_${System.currentTimeMillis()}.svg")
+                                out.writeText(resolvedMarkup, Charsets.UTF_8)
+                                out.absolutePath
+                            }
                             File(filePath).exists() && filePath.endsWith(".svg", ignoreCase = true) -> filePath
                             resolvedMarkup.isNotBlank() -> {
                                 val out = File(File(context.cacheDir, "uranium_images").apply { mkdirs() }, "svg_dl_${System.currentTimeMillis()}.svg")
@@ -1275,14 +1303,22 @@ fun AiSvgPreviewCard(
                 OutlinedButton(
                     onClick = {
                         val pngTarget = runCatching {
-                            if (resolvedMarkup.contains("<svg", ignoreCase = true)) {
-                                val hdBmp = SvgVectorRenderer.renderSvgToBitmap(resolvedMarkup, 2048)
+                            if (rawMarkup.contains("<svg", ignoreCase = true)) {
+                                val hdBase = SvgVectorRenderer.renderSvgToBitmap(rawMarkup, 2048)
+                                val hdBmp = com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                                    .applyWatermarkToBitmapIfEnabled(hdBase, watermarkEnabled)
                                 val dir = File(context.cacheDir, "uranium_images").apply { mkdirs() }
                                 val out = File(dir, "svg_hd_2048_${System.currentTimeMillis()}.png")
                                 out.outputStream().use { hdBmp.compress(Bitmap.CompressFormat.PNG, 96, it) }
                                 out.absolutePath
                             } else if (!pngFilePath.isNullOrBlank() && File(pngFilePath).exists()) {
-                                pngFilePath
+                                com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                                    .exportBitmapFileWithWatermarkIfEnabled(
+                                        context = context,
+                                        sourcePath = pngFilePath,
+                                        enabled = watermarkEnabled,
+                                        filePrefix = "svg_hd_wm"
+                                    )
                             } else {
                                 ""
                             }

@@ -35,6 +35,7 @@ data class AppVersionInfo(
     val minSupportedVersionCode: Int = 1,
     val releaseNotes: String = AppVersionChecker.DEFAULT_RELEASE_NOTES,
     val updateUrl: String = "",
+    val betaCountsAsLatest: Boolean = false,
     val updatedBy: String = "",
     val status: AppVersionStatus = AppVersionStatus.IDLE,
     val source: AppVersionSource = AppVersionSource.UNVERIFIED,
@@ -46,7 +47,11 @@ data class AppVersionInfo(
     val isChecking: Boolean get() = status == AppVersionStatus.CHECKING
     val isNotPublished: Boolean get() = status == AppVersionStatus.NOT_PUBLISHED
     val isError: Boolean get() = status == AppVersionStatus.ERROR
-    val isBelowMinimumSupported: Boolean get() = isOutdated && installedVersionCode < minSupportedVersionCode
+    val isBelowMinimumSupported: Boolean
+        get() = isOutdated && (
+            installedVersionCode < minSupportedVersionCode ||
+                (BuildConfig.IS_BETA_BUILD && !betaCountsAsLatest && !latestVersionName.contains("beta", ignoreCase = true))
+            )
     val hasValidUpdateUrl: Boolean get() = updateUrl.isNotBlank() && AppVersionChecker.isValidUpdateUrl(updateUrl)
 }
 
@@ -55,7 +60,8 @@ data class AppVersionPublishRequest(
     val versionCode: Int,
     val minSupportedVersionCode: Int,
     val releaseNotes: String,
-    val updateUrl: String = ""
+    val updateUrl: String = "",
+    val betaCountsAsLatest: Boolean = false
 )
 
 data class PublishValidationResult(
@@ -83,7 +89,7 @@ object AppVersionChecker {
     const val MAX_RELEASE_NOTES_LENGTH = 400
     const val MAX_UPDATE_URL_LENGTH = 300
     const val DEFAULT_RELEASE_NOTES =
-        "EclipseHome 1.1.1 adds live full-app translation across 240+ languages, persistent AI model selection, and public cloud update verification."
+        "EclipseHome 1.1.2 graduates the full 7-tier plans, all-purpose AI upgrades, OpenStreetMap, Quick Settings tiles, home widget, reboot-safe routines with cloud sync, and 3x tier gifting."
 
     private val HTTPS_URL_REGEX =
         Regex("""^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?(/[^\s]*)?$""")
@@ -99,11 +105,12 @@ object AppVersionChecker {
         versionCodeInput: String,
         minSupportedInput: String,
         releaseNotesInput: String,
-        updateUrlInput: String
+        updateUrlInput: String,
+        betaCountsAsLatest: Boolean = false
     ): PublishValidationResult {
         val cleanName = versionNameInput.trim()
         val versionNameError = when {
-            cleanName.isEmpty() -> "Enter a version name (for example, 1.1.1)."
+            cleanName.isEmpty() -> "Enter a version name (for example, 1.1.2)."
             cleanName.length > MAX_VERSION_NAME_LENGTH -> "Version name must be $MAX_VERSION_NAME_LENGTH characters or fewer."
             else -> null
         }
@@ -150,7 +157,8 @@ object AppVersionChecker {
                 versionCode = parsedCode,
                 minSupportedVersionCode = parsedMin,
                 releaseNotes = cleanNotes.ifBlank { DEFAULT_RELEASE_NOTES },
-                updateUrl = cleanUrl
+                updateUrl = cleanUrl,
+                betaCountsAsLatest = betaCountsAsLatest
             )
         } else {
             null
@@ -189,8 +197,19 @@ object AppVersionChecker {
         installedName: String,
         installedCode: Int,
         latestName: String,
-        latestCode: Int
+        latestCode: Int,
+        isBetaBuild: Boolean = BuildConfig.IS_BETA_BUILD,
+        betaCountsAsLatest: Boolean = false
     ): AppVersionStatus {
+        val latestIsBeta = latestName.contains("beta", ignoreCase = true)
+        if (isBetaBuild) {
+            if (betaCountsAsLatest) {
+                return AppVersionStatus.UP_TO_DATE
+            }
+            if (!latestIsBeta) {
+                return AppVersionStatus.OUTDATED
+            }
+        }
         val semCmp = compareSemanticNames(installedName, latestName)
         return when {
             latestCode > installedCode && installedCode > 0 -> AppVersionStatus.OUTDATED
@@ -208,8 +227,10 @@ object AppVersionChecker {
         releaseNotes: String?,
         updateUrl: String?,
         updatedBy: String?,
+        betaCountsAsLatest: Boolean = false,
         installedName: String = BuildConfig.VERSION_NAME,
         installedCode: Int = BuildConfig.VERSION_CODE,
+        isBetaBuild: Boolean = BuildConfig.IS_BETA_BUILD,
         checkedAtMs: Long = System.currentTimeMillis()
     ): AppVersionInfo {
         if (!exists) {
@@ -218,6 +239,7 @@ object AppVersionChecker {
                 installedVersionCode = installedCode,
                 latestVersionName = installedName,
                 latestVersionCode = installedCode,
+                betaCountsAsLatest = betaCountsAsLatest,
                 status = AppVersionStatus.NOT_PUBLISHED,
                 source = AppVersionSource.UNVERIFIED,
                 checkedAtMs = checkedAtMs,
@@ -233,6 +255,7 @@ object AppVersionChecker {
                 installedVersionCode = installedCode,
                 latestVersionName = installedName,
                 latestVersionCode = installedCode,
+                betaCountsAsLatest = betaCountsAsLatest,
                 status = AppVersionStatus.ERROR,
                 source = AppVersionSource.UNVERIFIED,
                 checkedAtMs = checkedAtMs,
@@ -250,7 +273,9 @@ object AppVersionChecker {
             installedName = installedName,
             installedCode = installedCode,
             latestName = cleanName,
-            latestCode = cleanCode
+            latestCode = cleanCode,
+            isBetaBuild = isBetaBuild,
+            betaCountsAsLatest = betaCountsAsLatest
         )
 
         return AppVersionInfo(
@@ -261,6 +286,7 @@ object AppVersionChecker {
             minSupportedVersionCode = safeMin,
             releaseNotes = cleanNotes,
             updateUrl = safeUrl,
+            betaCountsAsLatest = betaCountsAsLatest,
             updatedBy = cleanAuthor,
             status = status,
             source = AppVersionSource.REMOTE_FIRESTORE,
@@ -302,6 +328,7 @@ object AppVersionChecker {
                 releaseNotes = snap.getString("releaseNotes"),
                 updateUrl = snap.getString("updateUrl"),
                 updatedBy = snap.getString("updatedBy"),
+                betaCountsAsLatest = snap.getBoolean("betaCountsAsLatest") ?: false,
                 installedName = installedName,
                 installedCode = installedCode,
                 checkedAtMs = now
@@ -335,7 +362,8 @@ object AppVersionChecker {
             versionCodeInput = request.versionCode.toString(),
             minSupportedInput = request.minSupportedVersionCode.toString(),
             releaseNotesInput = request.releaseNotes,
-            updateUrlInput = request.updateUrl
+            updateUrlInput = request.updateUrl,
+            betaCountsAsLatest = request.betaCountsAsLatest
         )
         val sanitized = validation.sanitized ?: return Result.failure(
             IllegalArgumentException(
@@ -357,6 +385,7 @@ object AppVersionChecker {
                 "minSupportedVersionCode" to sanitized.minSupportedVersionCode,
                 "releaseNotes" to sanitized.releaseNotes,
                 "updateUrl" to sanitized.updateUrl,
+                "betaCountsAsLatest" to sanitized.betaCountsAsLatest,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (cleanAuthor.isNotEmpty()) {
@@ -371,7 +400,8 @@ object AppVersionChecker {
                 installedName = installedName,
                 installedCode = installedCode,
                 latestName = sanitized.versionName,
-                latestCode = sanitized.versionCode
+                latestCode = sanitized.versionCode,
+                betaCountsAsLatest = sanitized.betaCountsAsLatest
             )
             Result.success(
                 AppVersionInfo(
@@ -382,6 +412,7 @@ object AppVersionChecker {
                     minSupportedVersionCode = sanitized.minSupportedVersionCode,
                     releaseNotes = sanitized.releaseNotes,
                     updateUrl = sanitized.updateUrl,
+                    betaCountsAsLatest = sanitized.betaCountsAsLatest,
                     updatedBy = cleanAuthor,
                     status = status,
                     source = AppVersionSource.REMOTE_FIRESTORE,

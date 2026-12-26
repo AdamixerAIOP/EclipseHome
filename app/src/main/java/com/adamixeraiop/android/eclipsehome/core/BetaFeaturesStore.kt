@@ -66,8 +66,113 @@ data class BetaFeaturesSnapshot(
     val confirmHighRiskAiActions: Boolean = true,
     val ecoModeLocalRoutingEnabled: Boolean = true,
     val runtimeEpochDay: Long = 0L,
-    val runtimeMinutesByDevice: Map<String, Int> = emptyMap()
+    val runtimeMinutesByDevice: Map<String, Int> = emptyMap(),
+    val notifScheduledActions: Boolean = true,
+    val notifAiResponses: Boolean = true,
+    val notifProductUpdates: Boolean = true,
+    val notifSuggestions: Boolean = true,
+    val aiThemeFollowSystem: Boolean = false,
+    val showMediaWatermark: Boolean = false,
+    val aiModelTokensUsed: Map<String, Long> = emptyMap()
 )
+
+data class AiModelUsageSummary(
+    val model: com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel,
+    val tokensUsed: Long,
+    val tokenCap: Long?,
+    val percentUsed: Double,
+    val isLockedForTier: Boolean,
+    val isUnlimitedForTier: Boolean,
+    val resetCountdown: String
+)
+
+object BetaAiUsageCalculator {
+    fun computeForModel(
+        model: com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel,
+        wallet: com.adamixeraiop.android.eclipsehome.data.model.WalletUiState,
+        betaTokensByModel: Map<String, Long>
+    ): AiModelUsageSummary {
+        val cap = wallet.capForModel(model)
+        val walletUsed = wallet.usedForModel(model)
+        val betaUsed = betaTokensByModel[model.id] ?: 0L
+        val canAccess = wallet.canAccessModel(model)
+        val isLocked = !canAccess || (cap != null && cap <= 0L)
+        val isUnlimited = !isLocked && cap == null
+        val used = when {
+            isLocked -> 0L
+            isUnlimited -> maxOf(walletUsed, betaUsed)
+            else -> walletUsed.coerceIn(0L, cap ?: 0L)
+        }
+        val percent = when {
+            isLocked -> 0.0
+            isUnlimited -> 0.0
+            cap != null && cap > 0L -> ((used.toDouble() / cap.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+            else -> 0.0
+        }
+        val countdown = if (!isLocked && !isUnlimited && cap != null && cap > 0L && used >= cap) {
+            wallet.formatResetCountdownFor(model)
+        } else {
+            ""
+        }
+        return AiModelUsageSummary(
+            model = model,
+            tokensUsed = used,
+            tokenCap = cap,
+            percentUsed = percent,
+            isLockedForTier = isLocked,
+            isUnlimitedForTier = isUnlimited,
+            resetCountdown = countdown
+        )
+    }
+
+    fun buildAllBetaModelsUsage(
+        wallet: com.adamixeraiop.android.eclipsehome.data.model.WalletUiState,
+        betaTokensByModel: Map<String, Long>
+    ): List<AiModelUsageSummary> =
+        com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel.availableForBuild(isBetaBuild = true)
+            .map { model -> computeForModel(model, wallet, betaTokensByModel) }
+
+    fun formatPercentUsed(summary: AiModelUsageSummary): String {
+        if (summary.isLockedForTier) return "Locked"
+        if (summary.isUnlimitedForTier) return "0% (Unlimited)"
+        val used = summary.tokensUsed
+        val p = summary.percentUsed
+        if (used <= 0L || p <= 0.0) return "0%"
+        if (p >= 99.995) return "100%"
+        if (p < 0.01) return "<0.01%"
+        if (p < 1.0) return String.format(java.util.Locale.US, "%.2f%%", p)
+        val oneDecimal = String.format(java.util.Locale.US, "%.1f", p)
+        return if (oneDecimal.endsWith(".0")) {
+            "${oneDecimal.dropLast(2)}%"
+        } else {
+            "$oneDecimal%"
+        }
+    }
+
+    fun formatTokensUsedLine(summary: AiModelUsageSummary): String {
+        val limits = com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
+        val reqLabel = limits.betaMinimumSubscriptionTierFor(summary.model).label
+        return when {
+            summary.isLockedForTier -> "Requires $reqLabel"
+            summary.isUnlimitedForTier -> "${limits.formatFullTokenCount(summary.tokensUsed)} tokens used • Unlimited"
+            summary.tokenCap != null -> "${limits.formatFullTokenCount(summary.tokensUsed)} / ${limits.formatCompactTokenCount(summary.tokenCap)} tokens used"
+            else -> "${limits.formatFullTokenCount(summary.tokensUsed)} tokens used"
+        }
+    }
+
+    fun upgradeTargetsFor(
+        wallet: com.adamixeraiop.android.eclipsehome.data.model.WalletUiState
+    ): List<com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier> =
+        com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.upgradeTargetsAbove(
+            wallet.subscriptionTier
+        )
+
+    fun showUpgradeFullPremiumCard(wallet: com.adamixeraiop.android.eclipsehome.data.model.WalletUiState): Boolean =
+        !wallet.isFullPremium
+
+    fun showUpgradePremiumLiteCard(wallet: com.adamixeraiop.android.eclipsehome.data.model.WalletUiState): Boolean =
+        !wallet.hasPremiumLiteOrFull
+}
 
 class BetaFeaturesStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -102,6 +207,46 @@ class BetaFeaturesStore(context: Context) {
 
     fun setEcoModeLocalRoutingEnabled(enabled: Boolean) {
         persist(_state.value.copy(ecoModeLocalRoutingEnabled = enabled))
+    }
+
+    fun setNotifScheduledActions(enabled: Boolean) {
+        persist(_state.value.copy(notifScheduledActions = enabled))
+    }
+
+    fun setNotifAiResponses(enabled: Boolean) {
+        persist(_state.value.copy(notifAiResponses = enabled))
+    }
+
+    fun setNotifProductUpdates(enabled: Boolean) {
+        persist(_state.value.copy(notifProductUpdates = enabled))
+    }
+
+    fun setNotifSuggestions(enabled: Boolean) {
+        persist(_state.value.copy(notifSuggestions = enabled))
+    }
+
+    fun setAiThemeFollowSystem(followSystem: Boolean) {
+        persist(_state.value.copy(aiThemeFollowSystem = followSystem))
+    }
+
+    fun setShowMediaWatermark(enabled: Boolean) {
+        persist(_state.value.copy(showMediaWatermark = enabled))
+    }
+
+    fun recordAiModelTokens(modelId: String, tokens: Int) {
+        if (modelId.isBlank() || tokens <= 0) return
+        val nextMap = _state.value.aiModelTokensUsed.toMutableMap()
+        val prev = nextMap[modelId] ?: 0L
+        nextMap[modelId] = (prev + tokens.toLong()).coerceAtLeast(0L)
+        persist(_state.value.copy(aiModelTokensUsed = nextMap))
+    }
+
+    fun refundAiModelTokens(modelId: String, tokens: Int) {
+        if (modelId.isBlank() || tokens <= 0) return
+        val nextMap = _state.value.aiModelTokensUsed.toMutableMap()
+        val prev = nextMap[modelId] ?: 0L
+        nextMap[modelId] = (prev - tokens.toLong()).coerceAtLeast(0L)
+        persist(_state.value.copy(aiModelTokensUsed = nextMap))
     }
 
     fun savePlace(place: SavedMapPlace) {
@@ -172,6 +317,14 @@ class BetaFeaturesStore(context: Context) {
         private const val KEY_SNAPSHOT = "beta_snapshot_json"
         private val secureRandom = SecureRandom()
         private const val RARE_MODULUS = 1_000_000_000
+
+        @Volatile
+        private var instance: BetaFeaturesStore? = null
+
+        fun getInstance(context: Context): BetaFeaturesStore =
+            instance ?: synchronized(this) {
+                instance ?: BetaFeaturesStore(context.applicationContext).also { instance = it }
+            }
 
         fun defaultPinnedPrompts(): List<PinnedAiPrompt> = listOf(
             PinnedAiPrompt(

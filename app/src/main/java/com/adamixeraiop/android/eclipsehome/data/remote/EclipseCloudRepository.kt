@@ -2,6 +2,7 @@ package com.adamixeraiop.android.eclipsehome.data.remote
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.adamixeraiop.android.eclipsehome.BuildConfig
 import com.adamixeraiop.android.eclipsehome.R
 import com.adamixeraiop.android.eclipsehome.core.EncryptedWalletStore
 import com.adamixeraiop.android.eclipsehome.core.OperationType
@@ -12,9 +13,11 @@ import com.adamixeraiop.android.eclipsehome.data.local.EclipseCacheDatabase
 import com.adamixeraiop.android.eclipsehome.data.local.OfflineCacheDao
 import com.adamixeraiop.android.eclipsehome.data.model.ActivityLogDoc
 import com.adamixeraiop.android.eclipsehome.data.model.AiThreadDoc
+import com.adamixeraiop.android.eclipsehome.data.model.BugReportDoc
 import com.adamixeraiop.android.eclipsehome.data.model.CustomThemePreset
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel
 import com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
+import com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseTier
 import com.adamixeraiop.android.eclipsehome.data.model.GiftDuration
 import com.adamixeraiop.android.eclipsehome.data.model.GiftDurationQuote
@@ -133,6 +136,7 @@ class EclipseCloudRepository(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val localPrefFlows = ConcurrentHashMap<String, MutableStateFlow<UserPreferencesDoc>>()
     private val preferenceWriteMutexes = ConcurrentHashMap<String, Mutex>()
+    private val walletWriteMutexes = ConcurrentHashMap<String, Mutex>()
 
     private fun isGuest(userId: String): Boolean = userId == SmartHomeRepository.GUEST_USER_ID
 
@@ -264,7 +268,9 @@ class EclipseCloudRepository(
                     EclipseAiModel.RADIUM.id to ((snap.get("radiumTokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
                     EclipseAiModel.LIGHT_3_5.id to ((snap.get("light35TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
                     EclipseAiModel.WAVE_3_7.id to ((snap.get("wave37TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
-                    EclipseAiModel.PORTAL_3_9.id to ((snap.get("portal39TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                    EclipseAiModel.PORTAL_3_9.id to ((snap.get("portal39TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                    EclipseAiModel.HPS_4_5.id to ((snap.get("hps45TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+                    EclipseAiModel.ENERGY_4_9.id to ((snap.get("energy49TokensUsed") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
                 )
                 @Suppress("UNCHECKED_CAST")
                 val rawTimers = snap.get("modelLimitReachedAtMs") as? Map<String, Any?>
@@ -286,6 +292,10 @@ class EclipseCloudRepository(
                 val cloudLastGiftId = snap.getString("lastClaimedGiftId").orEmpty()
                 val yearlyClaimed = snap.getBoolean("yearlyStreakRewardClaimed") ?: false
                 val yearlyPremiumUntil = (snap.get("yearlyStreakPremiumUntilMs") as? Number)?.toLong() ?: 0L
+                val cloudSubTierId = snap.getString("subscriptionTierId").orEmpty()
+                val cloudGiftedTierId = snap.getString("giftedTierId").orEmpty()
+                val cloudGiftedTierUntil = (snap.get("giftedTierUntilMs") as? Number)?.toLong() ?: 0L
+                val cloudGiftedTierPerm = snap.getBoolean("giftedTierPermanent") ?: false
                 val serverMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: System.currentTimeMillis()
 
                 walletStore.mergeWithCloudWallet(
@@ -315,7 +325,11 @@ class EclipseCloudRepository(
                     cloudYearlyStreakPremiumUntilMs = yearlyPremiumUntil,
                     cloudTokenLimitReachedAtMs = limitReachedMs,
                     cloudModelTokensUsed = modelUsedMap,
-                    cloudModelLimitReachedAtMs = modelTimersMap
+                    cloudModelLimitReachedAtMs = modelTimersMap,
+                    cloudSubscriptionTierId = cloudSubTierId,
+                    cloudGiftedTierId = cloudGiftedTierId,
+                    cloudGiftedTierUntilMs = cloudGiftedTierUntil,
+                    cloudGiftedTierPermanent = cloudGiftedTierPerm
                 )
             }
             val (_, claimedNow) = walletStore.claimGoogleSignInBonusIfEligible()
@@ -326,7 +340,9 @@ class EclipseCloudRepository(
                 payloadBeforePush.giftedFreeGiftingCredits > 0 ||
                 payloadBeforePush.giftedPremiumUntilMs > 0L ||
                 payloadBeforePush.giftedLiteUntilMs > 0L ||
-                payloadBeforePush.giftedFreeGiftingUntilMs > 0L
+                payloadBeforePush.giftedFreeGiftingUntilMs > 0L ||
+                payloadBeforePush.giftedTierPermanent ||
+                payloadBeforePush.giftedTierUntilMs > 0L
             if (hasLocalGiftState && payloadBeforePush.lastClaimedGiftId.isBlank() && effectiveEmail.isNotBlank()) {
                 val recoveredGiftId = runCatching {
                     db.collection("tierGifts")
@@ -373,84 +389,102 @@ class EclipseCloudRepository(
     ): Result<Unit> {
         if (isGuest(userId)) return Result.success(Unit)
         val path = "users/$userId/private/wallet"
-        return try {
-            requireSignedInUid(userId)
-            val payload = walletStore.currentPayload()
-            val poolCap = if (payload.hasPremiumLiteAccess) {
-                EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
-            } else {
-                EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
-            }
-            val docRef = db.collection("users").document(userId)
-                .collection("private").document("wallet")
-            val exists = docRef.get().await().exists()
-            val commonMap = mutableMapOf<String, Any>(
-                "userId" to userId,
-                "coins" to payload.coins.coerceIn(0, 1_000_000),
-                "streakDays" to payload.streakDays.coerceIn(0, 36_500),
-                "lastStreakEpochDay" to payload.lastStreakEpochDay,
-                "googleSignInBonusClaimed" to payload.googleSignInBonusClaimed,
-                "premiumLiteUnlocked" to payload.premiumLiteUnlocked,
-                "premiumUnlocked" to payload.premiumUnlocked,
-                "lifetimeOwner" to payload.lifetimeOwner,
-                "trialStartedAtMs" to payload.trialStartedAtMs.coerceAtLeast(0L),
-                "trialExpiresAtMs" to payload.trialExpiresAtMs.coerceAtLeast(0L),
-                "trialPromptDismissed" to payload.trialPromptDismissed,
-                "trialExpiredPopupShown" to payload.trialExpiredPopupShown,
-                "giftedLiteUntilMs" to payload.giftedLiteUntilMs.coerceAtLeast(0L),
-                "giftedPremiumUntilMs" to payload.giftedPremiumUntilMs.coerceAtLeast(0L),
-                "giftedLitePermanent" to payload.giftedLitePermanent,
-                "giftedPremiumPermanent" to payload.giftedPremiumPermanent,
-                "giftedFreeGiftingUntilMs" to payload.giftedFreeGiftingUntilMs.coerceAtLeast(0L),
-                "giftedFreeGiftingCredits" to payload.giftedFreeGiftingCredits.coerceIn(0, 1_000),
-                "giftedFreeGiftingPermanent" to payload.giftedFreeGiftingPermanent,
-                "yearlyStreakRewardClaimed" to payload.yearlyStreakRewardClaimed,
-                "yearlyStreakPremiumUntilMs" to payload.yearlyStreakPremiumUntilMs.coerceAtLeast(0L),
-                "freeTokensRemaining" to payload.freeTokensRemaining.coerceIn(0, poolCap),
-                "heliumTokensUsed" to payload.heliumTokensUsed.coerceAtLeast(0L),
-                "hydrogenTokensUsed" to payload.hydrogenTokensUsed.coerceAtLeast(0L),
-                "radiumTokensUsed" to payload.radiumTokensUsed.coerceAtLeast(0L),
-                "light35TokensUsed" to payload.light35TokensUsed.coerceAtLeast(0L),
-                "wave37TokensUsed" to payload.wave37TokensUsed.coerceAtLeast(0L),
-                "portal39TokensUsed" to payload.portal39TokensUsed.coerceAtLeast(0L),
-                "uraniumTokensUsed" to payload.uraniumTokensUsed.coerceAtLeast(0L),
-                "lastTokenRefillEpochMs" to payload.lastTokenRefillEpochMs,
-                "tokenLimitReachedAtMs" to payload.tokenLimitReachedAtMs.coerceAtLeast(0L),
-                "modelLimitReachedAtMs" to payload.modelLimitReachedAtMs.filterValues { it > 0L },
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            val effectiveLastGiftId = lastClaimedGiftId?.trim()?.takeIf { it.isNotBlank() }
-                ?: payload.lastClaimedGiftId.trim().takeIf { it.isNotBlank() }
-            if (!effectiveLastGiftId.isNullOrBlank()) {
-                commonMap["lastClaimedGiftId"] = effectiveLastGiftId.take(128)
-            }
-            if (!exists) {
-                docRef.set(commonMap + ("createdAt" to FieldValue.serverTimestamp())).await()
-            } else {
-                commonMap.remove("userId")
-                docRef.update(commonMap).await()
-            }
-            if (isPurchase) {
-                val tierTitle = if (payload.isFullPremium) "Unlocked EclipseHome Premium" else "Unlocked EclipseHome Premium-Lite"
-                val costText = if (payload.isFullPremium) {
-                    "Upgraded to Full Premium"
+        val mutex = walletWriteMutexes.getOrPut(userId) { Mutex() }
+        return mutex.withLock {
+            try {
+                requireSignedInUid(userId)
+                val payload = walletStore.currentPayload()
+                val poolCap = if (payload.hasPremiumLiteAccess) {
+                    EclipsePlanLimits.LITE_SHARED_TOKEN_CAP
                 } else {
-                    "Redeemed ${EclipsePlanLimits.PREMIUM_LITE_COIN_COST} encrypted coins"
+                    EclipsePlanLimits.FREE_SHARED_TOKEN_CAP
                 }
-                recordActivity(
-                    userId = userId,
-                    isPremium = true,
-                    category = "PLAN",
-                    title = tierTitle,
-                    details = costText
+                val docRef = db.collection("users").document(userId)
+                    .collection("private").document("wallet")
+                val exists = docRef.get().await().exists()
+                val commonMap = mutableMapOf<String, Any>(
+                    "userId" to userId,
+                    "coins" to payload.coins.coerceIn(0, 1_000_000),
+                    "streakDays" to payload.streakDays.coerceIn(0, 36_500),
+                    "lastStreakEpochDay" to payload.lastStreakEpochDay,
+                    "googleSignInBonusClaimed" to payload.googleSignInBonusClaimed,
+                    "premiumLiteUnlocked" to payload.premiumLiteUnlocked,
+                    "premiumUnlocked" to payload.premiumUnlocked,
+                    "lifetimeOwner" to payload.lifetimeOwner,
+                    "subscriptionTierId" to payload.ownedSubscriptionTier.id,
+                    "trialStartedAtMs" to payload.trialStartedAtMs.coerceAtLeast(0L),
+                    "trialExpiresAtMs" to payload.trialExpiresAtMs.coerceAtLeast(0L),
+                    "trialPromptDismissed" to payload.trialPromptDismissed,
+                    "trialExpiredPopupShown" to payload.trialExpiredPopupShown,
+                    "giftedLiteUntilMs" to payload.giftedLiteUntilMs.coerceAtLeast(0L),
+                    "giftedPremiumUntilMs" to payload.giftedPremiumUntilMs.coerceAtLeast(0L),
+                    "giftedLitePermanent" to payload.giftedLitePermanent,
+                    "giftedPremiumPermanent" to payload.giftedPremiumPermanent,
+                    "giftedFreeGiftingUntilMs" to payload.giftedFreeGiftingUntilMs.coerceAtLeast(0L),
+                    "giftedFreeGiftingCredits" to payload.giftedFreeGiftingCredits.coerceIn(0, 1_000),
+                    "giftedFreeGiftingPermanent" to payload.giftedFreeGiftingPermanent,
+                    "giftedTierId" to payload.giftedTierId,
+                    "giftedTierUntilMs" to payload.giftedTierUntilMs.coerceAtLeast(0L),
+                    "giftedTierPermanent" to payload.giftedTierPermanent,
+                    "yearlyStreakRewardClaimed" to payload.yearlyStreakRewardClaimed,
+                    "yearlyStreakPremiumUntilMs" to payload.yearlyStreakPremiumUntilMs.coerceAtLeast(0L),
+                    "freeTokensRemaining" to payload.freeTokensRemaining.coerceIn(0, poolCap),
+                    "heliumTokensUsed" to payload.heliumTokensUsed.coerceAtLeast(0L),
+                    "hydrogenTokensUsed" to payload.hydrogenTokensUsed.coerceAtLeast(0L),
+                    "radiumTokensUsed" to payload.radiumTokensUsed.coerceAtLeast(0L),
+                    "light35TokensUsed" to payload.light35TokensUsed.coerceAtLeast(0L),
+                    "wave37TokensUsed" to payload.wave37TokensUsed.coerceAtLeast(0L),
+                    "portal39TokensUsed" to payload.portal39TokensUsed.coerceAtLeast(0L),
+                    "hps45TokensUsed" to payload.hps45TokensUsed.coerceAtLeast(0L),
+                    "energy49TokensUsed" to payload.energy49TokensUsed.coerceAtLeast(0L),
+                    "uraniumTokensUsed" to payload.uraniumTokensUsed.coerceAtLeast(0L),
+                    "lastTokenRefillEpochMs" to payload.lastTokenRefillEpochMs,
+                    "tokenLimitReachedAtMs" to payload.tokenLimitReachedAtMs.coerceAtLeast(0L),
+                    "modelLimitReachedAtMs" to payload.modelLimitReachedAtMs.filterValues { it > 0L },
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                val effectiveLastGiftId = lastClaimedGiftId?.trim()?.takeIf { it.isNotBlank() }
+                    ?: payload.lastClaimedGiftId.trim().takeIf { it.isNotBlank() }
+                if (!effectiveLastGiftId.isNullOrBlank()) {
+                    commonMap["lastClaimedGiftId"] = effectiveLastGiftId.take(128)
+                }
+                if (!exists) {
+                    try {
+                        docRef.set(commonMap + ("createdAt" to FieldValue.serverTimestamp())).await()
+                    } catch (createErr: FirebaseFirestoreException) {
+                        val nowExists = runCatching {
+                            docRef.get(com.google.firebase.firestore.Source.SERVER).await().exists()
+                        }.getOrDefault(false)
+                        if (nowExists) {
+                            commonMap.remove("userId")
+                            docRef.update(commonMap).await()
+                        } else {
+                            throw createErr
+                        }
+                    }
+                } else {
+                    commonMap.remove("userId")
+                    docRef.update(commonMap).await()
+                }
+                if (isPurchase) {
+                    val subTier = payload.subscriptionTier
+                    val tierTitle = "Unlocked ${subTier.label}"
+                    val costText = subTier.unlockSummary
+                    recordActivity(
+                        userId = userId,
+                        isPremium = true,
+                        category = "PLAN",
+                        title = tierTitle,
+                        details = costText
+                    )
+                }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+                Result.failure(e)
             }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
         }
     }
 
@@ -485,7 +519,8 @@ class EclipseCloudRepository(
         hideSenderName: Boolean = false,
         senderDisplayName: String = "",
         senderTier: EclipseTier = walletStore.walletState.value.tier,
-        hasFreeGiftingPass: Boolean = walletStore.walletState.value.hasActiveFreeGiftingPass
+        hasFreeGiftingPass: Boolean = walletStore.walletState.value.hasActiveFreeGiftingPass,
+        senderSubscriptionTier: EclipseSubscriptionTier? = walletStore.walletState.value.subscriptionTier
     ): Result<Int> {
         if (isGuest(senderUid)) {
             return Result.failure(IllegalStateException("Sign in to send gifts."))
@@ -503,12 +538,21 @@ class EclipseCloudRepository(
         }
 
         val isOwnerSender = EclipsePlanLimits.isOwnerEmail(normalizedSender)
-        val discountPercent = EclipsePlanLimits.giftingDiscountPercent(
-            senderEmail = normalizedSender,
-            senderTier = senderTier,
-            hasFreeGiftingPass = hasFreeGiftingPass,
-            giftType = giftType
-        )
+        val discountPercent = if (senderSubscriptionTier != null) {
+            EclipsePlanLimits.giftingDiscountPercentForSubscription(
+                senderEmail = normalizedSender,
+                subscriptionTier = senderSubscriptionTier,
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                giftType = giftType
+            )
+        } else {
+            EclipsePlanLimits.giftingDiscountPercent(
+                senderEmail = normalizedSender,
+                senderTier = senderTier,
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                giftType = giftType
+            )
+        }
         val isFreeGift = discountPercent >= 100
         val currentWalletPayload = walletStore.currentPayload()
         val hasUnlimitedFreeGifting = currentWalletPayload.giftedFreeGiftingPermanent ||
@@ -531,7 +575,8 @@ class EclipseCloudRepository(
                 duration = effectiveDuration,
                 senderEmail = normalizedSender,
                 senderTier = senderTier,
-                hasFreeGiftingPass = hasFreeGiftingPass
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                senderSubscriptionTier = senderSubscriptionTier
             )
         }
         val durationLabel = effectiveQuote?.displayLabel ?: effectiveDuration.label
@@ -764,13 +809,38 @@ class EclipseCloudRepository(
                     "disabledSkills" to prefs.disabledSkills.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(20),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                try {
-                    docRef.update(baseMap - "userId").await()
-                } catch (updateErr: FirebaseFirestoreException) {
-                    if (updateErr.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                val exists = docRef.get().await().exists()
+                if (!exists) {
+                    try {
                         docRef.set(baseMap + ("createdAt" to FieldValue.serverTimestamp())).await()
-                    } else {
-                        throw updateErr
+                    } catch (createErr: FirebaseFirestoreException) {
+                        val nowExists = runCatching {
+                            docRef.get(com.google.firebase.firestore.Source.SERVER).await().exists()
+                        }.getOrDefault(false)
+                        if (nowExists) {
+                            docRef.update(baseMap - "userId").await()
+                        } else {
+                            throw createErr
+                        }
+                    }
+                } else {
+                    try {
+                        docRef.update(baseMap - "userId").await()
+                    } catch (updateErr: FirebaseFirestoreException) {
+                        if (updateErr.code == FirebaseFirestoreException.Code.NOT_FOUND ||
+                            updateErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        ) {
+                            val stillMissing = runCatching {
+                                !docRef.get(com.google.firebase.firestore.Source.SERVER).await().exists()
+                            }.getOrDefault(false)
+                            if (stillMissing) {
+                                docRef.set(baseMap + ("createdAt" to FieldValue.serverTimestamp())).await()
+                            } else {
+                                throw updateErr
+                            }
+                        } else {
+                            throw updateErr
+                        }
                     }
                 }
                 Result.success(Unit)
@@ -1111,5 +1181,179 @@ class EclipseCloudRepository(
                     )
                 }
             }
+    }
+
+    suspend fun submitBugReport(
+        userId: String,
+        reporterEmail: String,
+        reporterName: String,
+        issueText: String,
+        appVersion: String,
+        deviceInfo: String
+    ): Result<String> {
+        if (isGuest(userId)) {
+            return Result.failure(IllegalStateException("Sign in with Google to send a bug report."))
+        }
+        val cleanIssue = issueText.trim()
+        if (cleanIssue.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please describe the issue before sending."))
+        }
+        val reportId = "bug_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val path = "bugReports/$reportId"
+        return try {
+            requireSignedInUid(userId)
+            val resolvedEmail = auth.currentUser?.email?.trim()?.takeIf { it.isNotBlank() }
+                ?: reporterEmail.trim()
+            val cleanName = reporterName.trim().ifBlank {
+                resolvedEmail.substringBefore("@").ifBlank { "EclipseHome User" }
+            }.take(80)
+            val payload = mapOf(
+                "reporterUid" to userId,
+                "reporterEmail" to resolvedEmail.lowercase().take(200),
+                "reporterName" to cleanName,
+                "issueText" to cleanIssue.take(1500),
+                "appVersion" to appVersion.trim().ifBlank { BuildConfig.VERSION_NAME }.take(64),
+                "deviceInfo" to deviceInfo.trim().take(120),
+                "status" to "OPEN",
+                "ownerReply" to "",
+                "ownerSeen" to false,
+                "userSeenReply" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("bugReports").document(reportId).set(payload).await()
+            Result.success(reportId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeOpenBugReportsForOwner(
+        currentUserId: String,
+        currentEmail: String
+    ): Flow<List<BugReportDoc>> {
+        if (isGuest(currentUserId) || auth.currentUser?.uid != currentUserId) {
+            return flowOf(emptyList())
+        }
+        val effectiveEmail = currentEmail.trim().ifBlank { currentSignedInEmailOrEmpty() }
+        if (!EclipsePlanLimits.isOwnerEmail(effectiveEmail)) {
+            return flowOf(emptyList())
+        }
+        return db.collection("bugReports")
+            .whereEqualTo("status", "OPEN")
+            .snapshots()
+            .map { snap ->
+                snap.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        BugReportDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+            }
+    }
+
+    suspend fun respondToBugReport(
+        ownerUid: String,
+        reportId: String,
+        replyText: String
+    ): Result<Unit> {
+        val cleanReply = replyText.trim()
+        if (cleanReply.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter a response before sending."))
+        }
+        val path = "bugReports/$reportId"
+        return try {
+            requireSignedInUid(ownerUid)
+            db.collection("bugReports").document(reportId)
+                .update(
+                    mapOf(
+                        "status" to "RESPONDED",
+                        "ownerReply" to cleanReply.take(1500),
+                        "ownerSeen" to true,
+                        "userSeenReply" to false,
+                        "ownerRespondedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun dismissBugReportAsOwner(
+        ownerUid: String,
+        reportId: String
+    ): Result<Unit> {
+        val path = "bugReports/$reportId"
+        return try {
+            requireSignedInUid(ownerUid)
+            db.collection("bugReports").document(reportId)
+                .update(
+                    mapOf(
+                        "status" to "CLOSED",
+                        "ownerSeen" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUnreadBugReportRepliesForUser(userId: String): Flow<List<BugReportDoc>> {
+        if (isGuest(userId) || auth.currentUser?.uid != userId) {
+            return flowOf(emptyList())
+        }
+        return db.collection("bugReports")
+            .whereEqualTo("reporterUid", userId)
+            .snapshots()
+            .map { snap ->
+                snap.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        BugReportDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.filter {
+                    it.status == "RESPONDED" && !it.userSeenReply && it.ownerReply.isNotBlank()
+                }.sortedBy { it.ownerRespondedAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
+            }
+    }
+
+    suspend fun acknowledgeBugReportReply(
+        userId: String,
+        reportId: String
+    ): Result<Unit> {
+        if (isGuest(userId)) return Result.success(Unit)
+        val path = "bugReports/$reportId"
+        return try {
+            requireSignedInUid(userId)
+            db.collection("bugReports").document(reportId)
+                .update(
+                    mapOf(
+                        "userSeenReply" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
     }
 }

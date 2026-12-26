@@ -52,6 +52,7 @@ class HpsBootCompletedReceiver : BroadcastReceiver() {
             if (HpsBackgroundMalwareGuard.isEnabled(context)) {
                 HpsBackgroundMalwareGuard.schedulePeriodicScan(context)
             }
+            RoutineAlarmScheduler.rescheduleAllStoredRoutines(context)
         }
     }
 }

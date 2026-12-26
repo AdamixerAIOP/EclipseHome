@@ -87,6 +87,15 @@ object LocalRoutineStore {
         prefs.edit().putString("$KEY_STATE_PREFIX$userId", encoded).apply()
     }
 
+    fun listStoredUserIds(context: Context?): List<String> {
+        if (context == null) return emptyList()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.all.keys
+            .filter { it.startsWith(KEY_ROUTINES_PREFIX) }
+            .map { it.removePrefix(KEY_ROUTINES_PREFIX) }
+            .filter { it.isNotBlank() }
+    }
+
     /**
      * Converts any legacy Firestore HomeRoutine (that doesn't yet have a rich local record)
      * into an executable SmartRoutine so existing routines continue to appear and work.
@@ -136,6 +145,9 @@ object RoutineNotificationAndSpeechHelper {
     ): Boolean {
         return try {
             val appCtx = context.applicationContext
+            if (!BetaFeaturesStore.getInstance(appCtx).state.value.notifScheduledActions) {
+                return false
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 val channel = NotificationChannel(
@@ -165,6 +177,48 @@ object RoutineNotificationAndSpeechHelper {
             true
         } catch (e: Exception) {
             Log.w(TAG, "Routine notification failed: ${e.message}")
+            false
+        }
+    }
+
+    fun postAiResponseNotificationIfEnabled(
+        context: Context,
+        modelName: String,
+        replyPreview: String
+    ): Boolean {
+        return try {
+            val appCtx = context.applicationContext
+            if (!BetaFeaturesStore.getInstance(appCtx).state.value.notifAiResponses) return false
+            val aiChannelId = "eclipse_ai_responses_channel"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                val channel = NotificationChannel(
+                    aiChannelId,
+                    "Eclipse AI Responses",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Notifications when long or complex AI answers complete"
+                }
+                nm?.createNotificationChannel(channel)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+            val cleanPreview = replyPreview.trim().ifBlank { "Your Eclipse AI answer is ready." }.take(140)
+            val notification = NotificationCompat.Builder(appCtx, aiChannelId)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("$modelName finished responding")
+                .setContentText(cleanPreview)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(cleanPreview))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .build()
+            NotificationManagerCompat.from(appCtx).notify(notifIdCounter.incrementAndGet(), notification)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "AI response notification failed: ${e.message}")
             false
         }
     }

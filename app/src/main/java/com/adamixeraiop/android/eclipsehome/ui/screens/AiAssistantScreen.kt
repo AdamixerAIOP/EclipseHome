@@ -116,8 +116,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.foundation.layout.heightIn
 import androidx.core.content.ContextCompat
 import com.adamixeraiop.android.eclipsehome.R
+import com.adamixeraiop.android.eclipsehome.core.isAppCheckTokenErrorMessage
+import com.adamixeraiop.android.eclipsehome.core.verifyAppCheckToken
 import com.adamixeraiop.android.eclipsehome.core.DeviceSearchEngineHelper
 import com.adamixeraiop.android.eclipsehome.core.EclipseAccessibilityService
 import com.adamixeraiop.android.eclipsehome.core.EclipseLiveCoordinator
@@ -132,6 +136,7 @@ import com.adamixeraiop.android.eclipsehome.data.model.AiSvgStylePreset
 import com.adamixeraiop.android.eclipsehome.data.model.AttachedAiFile
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel
 import com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
+import com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseThinkingLevel
 import com.adamixeraiop.android.eclipsehome.data.model.SmartDevice
 import com.adamixeraiop.android.eclipsehome.data.model.WalletUiState
@@ -194,6 +199,7 @@ fun AiAssistantScreen(
     onSendLiveTurn: (String, Bitmap?, Bitmap?, (String) -> Unit) -> Unit,
     onSetGeneratedLogoBadge: (Bitmap) -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
+    onOpenUpgradePlanForTier: (EclipseSubscriptionTier?) -> Unit = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
     onOpenRecentChatsDrawer: () -> Unit = { onOpenStudioSection(StudioSheetSection.HISTORY) },
     onOpenSettings: () -> Unit = {},
     onOpenVideoEditor: (VideoEditorApp) -> Unit = {},
@@ -346,7 +352,7 @@ fun AiAssistantScreen(
             showAllFilesBrowserDialog = true
         } else {
             pendingGateReason = EclipseAiModel.LIGHT_3_5 to
-                "Access to All Files (full storage permission and multi-file browser across any AI model) is included with EclipseHome Premium-Lite or Full Premium."
+                "Access to All Files (full storage permission and multi-file browser across any AI model) is included with EclipseHome Lite or higher."
         }
     }
 
@@ -415,6 +421,8 @@ fun AiAssistantScreen(
         walletState.wave37TokensUsed,
         walletState.portal39TokensUsed,
         walletState.omnimater47TokensUsed,
+        walletState.hps45TokensUsed,
+        walletState.energy49TokensUsed,
         walletState.tier
     ) {
         walletState.formatResetCountdownFor(selectedModel)
@@ -549,30 +557,28 @@ fun AiAssistantScreen(
                                     (modelRem ?: 0L) <= 0L
                                 val capacityText = when {
                                     walletState.isFullPremium -> {
-                                        if (model.displayEngineBadge.isNotBlank()) "Unlimited (Premium) • ${model.displayEngineBadge}"
-                                        else "Unlimited (Premium)"
+                                        if (model.displayEngineBadge.isNotBlank()) "Unlimited (Ultra) • ${model.displayEngineBadge}"
+                                        else "Unlimited (Ultra)"
                                     }
-                                    model == EclipseAiModel.CARBON -> model.statedCapacityBadge
+                                    model == EclipseAiModel.CARBON -> model.effectiveCapacityBadge()
                                     !walletState.canAccessModel(model) -> {
-                                        val engineSuffix = if (model.displayEngineBadge.isNotBlank()) " • ${model.displayEngineBadge}" else ""
-                                        if (model.minimumTier == com.adamixeraiop.android.eclipsehome.data.model.EclipseTier.PREMIUM_FULL) {
-                                            "Requires Full Premium"
-                                        } else {
-                                            "Requires Premium-Lite or Pro$engineSuffix"
-                                        }
+                                        val req = EclipsePlanLimits.betaMinimumSubscriptionTierFor(model)
+                                        "Requires ${req.label}"
                                     }
                                     isStoppedByQuota -> {
                                         val capFmt = EclipsePlanLimits.formatCompactTokenCount(modelCap)
-                                        val resetPart = if (modelCountdown.isNotBlank()) "Resets in $modelCountdown" else "Resets in ${windowHours}h"
+                                        val resetLabel = walletState.subscriptionTier.resetLabel
+                                        val resetPart = if (modelCountdown.isNotBlank()) "Resets in $modelCountdown" else "Resets in $resetLabel"
                                         "Stopped • 0 / $capFmt • $resetPart"
                                     }
                                     modelCap != null && modelRem != null -> {
                                         val remFmt = EclipsePlanLimits.formatCompactTokenCount(modelRem)
                                         val capFmt = EclipsePlanLimits.formatCompactTokenCount(modelCap)
-                                        val tierSuffix = if (walletState.hasPremiumLiteOrFull) " • Lite" else ""
-                                        "$remFmt / $capFmt left$tierSuffix (${windowHours}h reset)"
+                                        val tierSuffix = " • ${walletState.subscriptionTier.shortLabel}"
+                                        val resetLabel = walletState.subscriptionTier.resetLabel
+                                        "$remFmt / $capFmt left$tierSuffix ($resetLabel reset)"
                                     }
-                                    else -> model.statedCapacityBadge
+                                    else -> "Unlimited (${walletState.subscriptionTier.shortLabel})"
                                 }
                                 com.adamixeraiop.android.eclipsehome.ui.components.LiquidGlassMenuRow(
                                     selected = isSelected,
@@ -643,7 +649,7 @@ fun AiAssistantScreen(
                                             }
                                         )
                                         Text(
-                                            text = model.subtitle,
+                                            text = model.effectiveSubtitle(),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = palette.inkSecondary,
                                             maxLines = 2,
@@ -679,7 +685,7 @@ fun AiAssistantScreen(
                 // Rounded Blue "Upgrade your plan" button + Settings Shortcut + Profile Logo
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
-                        onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
+                        onClick = { onOpenUpgradePlanForTier(null) },
                         shape = RoundedCornerShape(999.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -899,12 +905,19 @@ fun AiAssistantScreen(
                                 )
                             }
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(starters) { prompt ->
-                                AssistChip(
-                                    onClick = { if (!readOnlyOffline) onSendPrompt(prompt) },
-                                    label = { Text(prompt, maxLines = 1) }
-                                )
+                        val betaSnap by com.adamixeraiop.android.eclipsehome.core.BetaFeaturesStore
+                            .getInstance(context)
+                            .state
+                            .collectAsStateWithLifecycle()
+                        val showStarterSuggestions = betaSnap.notifSuggestions
+                        if (showStarterSuggestions) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(starters) { prompt ->
+                                    AssistChip(
+                                        onClick = { if (!readOnlyOffline) onSendPrompt(prompt) },
+                                        label = { Text(prompt, maxLines = 1) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -939,6 +952,7 @@ fun AiAssistantScreen(
                                 onRetryFailed = if (!retryPrompt.isNullOrBlank() && canRetry) {
                                     { onSendPrompt(retryPrompt) }
                                 } else null,
+                                onOpenAppCheckDiagnostics = onOpenSettings,
                                 isPremium = walletState.isPremium,
                                 isBusy = isBusy,
                                 onOpenVideoEditor = onOpenVideoEditor,
@@ -1060,7 +1074,13 @@ fun AiAssistantScreen(
                         )
                         if (!walletState.isPremium && selectedModel.usesSharedFreePool) {
                             Spacer(modifier = Modifier.width(8.dp))
-                            TextButton(onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) }) {
+                            TextButton(
+                                onClick = {
+                                    onOpenUpgradePlanForTier(
+                                        EclipsePlanLimits.nextTierAbove(walletState.subscriptionTier)
+                                    )
+                                }
+                            ) {
                                 Text("Upgrade", color = palette.glow)
                             }
                         }
@@ -1141,15 +1161,13 @@ fun AiAssistantScreen(
                 }
             }
 
-            if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
-                com.adamixeraiop.android.eclipsehome.ui.components.PinnedPromptsStrip(
-                    prompts = pinnedPrompts,
-                    onRunPrompt = { prompt ->
-                        if (!readOnlyOffline) onRunPinnedPrompt(prompt)
-                    },
-                    onManagePrompts = onOpenManagePinnedPrompts
-                )
-            }
+            com.adamixeraiop.android.eclipsehome.ui.components.PinnedPromptsStrip(
+                prompts = pinnedPrompts,
+                onRunPrompt = { prompt ->
+                    if (!readOnlyOffline) onRunPinnedPrompt(prompt)
+                },
+                onManagePrompts = onOpenManagePinnedPrompts
+            )
 
             // Universal Thinking Level + Skills strip (available on EVERY model)
             Row(
@@ -1159,7 +1177,7 @@ fun AiAssistantScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD && selectedModel == EclipseAiModel.ENERGY_4_9) {
+                if (selectedModel == EclipseAiModel.ENERGY_4_9) {
                     com.adamixeraiop.android.eclipsehome.ui.components.EnergyModelBadgePill(
                         ecoLocalEnabled = ecoModeLocalRoutingEnabled,
                         onOpenEnergyDashboard = onOpenEnergyDashboard
@@ -1319,7 +1337,11 @@ fun AiAssistantScreen(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = if (selectedModel == EclipseAiModel.URANIUM) "Skills" else "Skills ×2",
+                            text = when {
+                                selectedModel == EclipseAiModel.URANIUM -> "Skills"
+                                selectedModel == EclipseAiModel.OMNIMATER_4_7 -> "Skills • Canvas ×1"
+                                else -> "Skills ×2"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
                             color = palette.inkPrimary,
@@ -1443,6 +1465,7 @@ fun AiAssistantScreen(
         UraniumComposerBottomSheet(
             isUraniumSelected = selectedModel == EclipseAiModel.URANIUM,
             showCrossModelSkills = true,
+            selectedModel = selectedModel,
             workMode = workMode,
             onSelectWorkMode = onSelectWorkMode,
             creationMode = if (selectedModel != EclipseAiModel.URANIUM && creationMode == UraniumCreationMode.VEO_VIDEO) null else creationMode,
@@ -1489,7 +1512,12 @@ fun AiAssistantScreen(
             state = quotaInfo,
             onUpgradePlan = {
                 pendingQuotaAlert = null
-                onOpenStudioSection(StudioSheetSection.PLANS_COINS)
+                val target = if (!walletState.canAccessModel(quotaInfo.model)) {
+                    EclipsePlanLimits.betaMinimumSubscriptionTierFor(quotaInfo.model)
+                } else {
+                    EclipsePlanLimits.nextTierAbove(walletState.subscriptionTier)
+                }
+                onOpenUpgradePlanForTier(target)
             },
             onSwitchFallback = { fallback ->
                 pendingQuotaAlert = null
@@ -1546,7 +1574,12 @@ fun AiAssistantScreen(
                         ) {
                             EclipseAccessibilityService.openAccessibilitySettings(context)
                         } else {
-                            onOpenStudioSection(StudioSheetSection.PLANS_COINS)
+                            val target = if (reason.startsWith("Access to All Files")) {
+                                EclipseSubscriptionTier.LITE
+                            } else {
+                                EclipsePlanLimits.betaMinimumSubscriptionTierFor(gatedModel)
+                            }
+                            onOpenUpgradePlanForTier(target)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -1650,6 +1683,7 @@ private fun AiMessageCard(
     onToggleAudio: (String) -> Unit,
     onSetAsLogo: (Bitmap) -> Unit,
     onRetryFailed: (() -> Unit)? = null,
+    onOpenAppCheckDiagnostics: (() -> Unit)? = null,
     isPremium: Boolean,
     isBusy: Boolean = false,
     onOpenVideoEditor: (VideoEditorApp) -> Unit = {},
@@ -1704,6 +1738,9 @@ private fun AiMessageCard(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        val isAppCheckErr = remember(msg.failed, msg.text) {
+            msg.failed && isAppCheckTokenErrorMessage(msg.text)
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1725,7 +1762,7 @@ private fun AiMessageCard(
                 val lowerErr = msg.text.lowercase()
                 val badgeLabel = when {
                     "blaze" in lowerErr || "billing" in lowerErr -> "Blaze Plan Required"
-                    "app check" in lowerErr || "403" in lowerErr -> "App Check 403"
+                    isAppCheckErr -> stringResource(R.string.ai_badge_app_check_token)
                     "quota" in lowerErr || "429" in lowerErr -> "Cloud Quota Limit"
                     "timed out" in lowerErr -> "Timed Out"
                     else -> "Request Error"
@@ -1761,32 +1798,77 @@ private fun AiMessageCard(
             )
         }
 
-            if (msg.failed && onRetryFailed != null) {
+            if (msg.failed && (onRetryFailed != null || (isAppCheckErr && onOpenAppCheckDiagnostics != null))) {
+                val retryScope = rememberCoroutineScope()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
-                        onClick = onRetryFailed,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.testTag("ai_retry_failed_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            tint = palette.glow,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry", color = palette.glow)
+                    if (isAppCheckErr && onOpenAppCheckDiagnostics != null) {
+                        OutlinedButton(
+                            onClick = onOpenAppCheckDiagnostics,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_view_app_check_diagnostics_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = stringResource(R.string.ai_view_app_check_diagnostics),
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.ai_view_app_check_diagnostics), color = palette.inkPrimary)
+                        }
+                    }
+                    if (onRetryFailed != null) {
+                        OutlinedButton(
+                            onClick = {
+                                if (isAppCheckErr) {
+                                    retryScope.launch {
+                                        verifyAppCheckToken(forceRefresh = true)
+                                        onRetryFailed()
+                                    }
+                                } else {
+                                    onRetryFailed()
+                                }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_retry_failed_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = palette.glow,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isAppCheckErr) stringResource(R.string.ai_retry_refresh_token) else "Retry",
+                                color = palette.glow
+                            )
+                        }
                     }
                 }
             }
 
             if (msg.generatedImage != null && msg.svgFilePath == null) {
                 val context = LocalContext.current
+                val betaSnap by com.adamixeraiop.android.eclipsehome.core.BetaFeaturesStore
+                    .getInstance(context)
+                    .state
+                    .collectAsStateWithLifecycle()
+                val wmEnabled = betaSnap.showMediaWatermark
+                val renderedImage = remember(msg.generatedImage, wmEnabled) {
+                    com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                        .applyWatermarkToBitmapIfEnabled(msg.generatedImage, wmEnabled)
+                }
                 Image(
-                    bitmap = msg.generatedImage.asImageBitmap(),
+                    bitmap = renderedImage.asImageBitmap(),
                     contentDescription = "AI Generated Artwork",
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier
@@ -1807,9 +1889,16 @@ private fun AiMessageCard(
                     if (!msg.generatedImageFilePath.isNullOrBlank()) {
                         OutlinedButton(
                             onClick = {
+                                val exportPath = com.adamixeraiop.android.eclipsehome.core.MediaWatermarkHelper
+                                    .exportBitmapFileWithWatermarkIfEnabled(
+                                        context = context,
+                                        sourcePath = msg.generatedImageFilePath,
+                                        enabled = wmEnabled,
+                                        filePrefix = "uranium_img_wm"
+                                    )
                                 shareGeneratedMediaFile(
                                     context = context,
-                                    filePath = msg.generatedImageFilePath,
+                                    filePath = exportPath,
                                     mimeType = "image/png",
                                     shareTitle = "Uranium AI Image"
                                 )
@@ -2200,7 +2289,11 @@ private fun AiComposerSection(
     } else {
         creationMode
     }
-    val skillMultiplier = if (selectedModel != EclipseAiModel.URANIUM && activeComposerMode != null) 2 else 1
+    val skillMultiplier = EclipsePlanLimits.skillTokenMultiplier(
+        model = selectedModel,
+        hasActiveSkill = activeComposerMode != null,
+        isCanvasSkill = activeComposerMode == UraniumCreationMode.AUTO_CHAT
+    )
     val totalMultiplier = skillMultiplier * thinkingLevel.tokenMultiplier
     val typedTokens = remember(draft, attachments.size) {
         EclipsePlanLimits.countLetterTokens(draft, attachments.size)
@@ -2376,7 +2469,7 @@ private fun AiComposerSection(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (skillMultiplier > 1) {
-                                    "${uraniumModeShortLabel(activeComposerMode)} • ×2"
+                                    "${uraniumModeShortLabel(activeComposerMode)} • ×${skillMultiplier}"
                                 } else {
                                     uraniumModeShortLabel(activeComposerMode)
                                 },

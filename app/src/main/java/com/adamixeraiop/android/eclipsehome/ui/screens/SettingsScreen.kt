@@ -100,13 +100,28 @@ import com.adamixeraiop.android.eclipsehome.core.EclipseAccessibilityService
 import com.adamixeraiop.android.eclipsehome.core.EclipseLiveCoordinator
 import com.adamixeraiop.android.eclipsehome.core.LocationPermissionLevel
 import com.adamixeraiop.android.eclipsehome.core.VectorEmblemSpec
-import com.adamixeraiop.android.eclipsehome.core.getAppCheckStatus
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.font.FontFamily
+import kotlinx.coroutines.launch
+import com.adamixeraiop.android.eclipsehome.core.AppCheckProviderMode
+import com.adamixeraiop.android.eclipsehome.core.AppCheckVerificationState
+import com.adamixeraiop.android.eclipsehome.core.appCheckStatusFlow
+import com.adamixeraiop.android.eclipsehome.core.getAppCheckBuildTypeLabel
+import com.adamixeraiop.android.eclipsehome.core.getInstalledAppSigningSha1
+import com.adamixeraiop.android.eclipsehome.core.verifyAppCheckToken
 import com.adamixeraiop.android.eclipsehome.data.model.AiSkill
 import com.adamixeraiop.android.eclipsehome.data.model.AnimationStyleSetting
 import com.adamixeraiop.android.eclipsehome.data.model.CloudSyncUiState
 import com.adamixeraiop.android.eclipsehome.data.model.CustomThemePreset
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel
 import com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
+import com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier
 import com.adamixeraiop.android.eclipsehome.data.model.LauncherLogoPreset
 import com.adamixeraiop.android.eclipsehome.data.model.ThemeModeSetting
 import com.adamixeraiop.android.eclipsehome.data.model.UserPreferencesDoc
@@ -153,6 +168,7 @@ fun SettingsScreen(
     onToggleAiSkill: (AiSkill, Boolean) -> Unit,
     onEnableAllAiSkills: () -> Unit,
     onOpenStudioSection: (StudioSheetSection) -> Unit,
+    onOpenUpgradePlanForTier: (EclipseSubscriptionTier?) -> Unit = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
     onOpenGiftDialog: () -> Unit = {},
     versionInfo: com.adamixeraiop.android.eclipsehome.core.AppVersionInfo = com.adamixeraiop.android.eclipsehome.core.AppVersionInfo(),
     isPublishingVersion: Boolean = false,
@@ -299,7 +315,7 @@ fun SettingsScreen(
                     }
                 }
                 OutlinedButton(
-                    onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
+                    onClick = { onOpenUpgradePlanForTier(null) },
                     modifier = Modifier.testTag("settings_plan_button")
                 ) {
                     Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = palette.glow, modifier = Modifier.size(16.dp))
@@ -534,13 +550,15 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 val towardCoinMin = walletState.activeSecondsTowardCoin / 60L
                 val towardCoinSec = walletState.activeSecondsTowardCoin % 60L
+                val coinWindowMin = 90
+                val coinCopy = "• Active time: ${towardCoinMin}m ${towardCoinSec}s / ${coinWindowMin}m toward next coin (1 coin / 1h 30m)\n" +
+                    "• Today's streak check: ${walletState.todayActiveSeconds}s / 30s active OR ${walletState.todayOpenCount} / 15 opens\n" +
+                    "• 7-day streak bonus: Disabled in 1.1.2\n" +
+                    "• 1-year (${EclipsePlanLimits.YEARLY_STREAK_DAYS}d) streak: 1 free month of Full Premium only ${if (walletState.yearlyStreakRewardClaimed) "(Claimed)" else "(Once per account)"}\n" +
+                    "• Google Sign-In bonus: +5 coins ${if (walletState.googleSignInBonusClaimed) "(Claimed)" else "(Available)"}\n" +
+                    "• Lite 250c • Essential 450c • Plus 550c • Pro 750c • Max 850c • Ultra 3,500c"
                 Text(
-                    text = "• Active time: ${towardCoinMin}m ${towardCoinSec}s / 60m toward next coin (1 coin/hour, no daily cap)\n" +
-                        "• Today's streak check: ${walletState.todayActiveSeconds}s / 30s active OR ${walletState.todayOpenCount} / 15 opens\n" +
-                        "• Every 7-day streak: +${EclipsePlanLimits.WEEKLY_STREAK_BONUS_COINS} bonus coins\n" +
-                        "• 1-year (${EclipsePlanLimits.YEARLY_STREAK_DAYS}d) streak: 1 free month of Premium + ${EclipsePlanLimits.YEARLY_STREAK_BONUS_COINS} coins ${if (walletState.yearlyStreakRewardClaimed) "(Claimed)" else "(Once per account)"}\n" +
-                        "• Google Sign-In bonus: +5 coins ${if (walletState.googleSignInBonusClaimed) "(Claimed)" else "(Available)"}\n" +
-                        "• 250c or ${EclipsePlanLimits.PREMIUM_LITE_STREAK_DAYS}d streak unlocks Premium-Lite • 500c unlocks Full Premium",
+                    text = coinCopy,
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkSecondary
                 )
@@ -557,7 +575,7 @@ fun SettingsScreen(
                         Text("History", color = palette.glow)
                     }
                     OutlinedButton(
-                        onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
+                        onClick = { onOpenUpgradePlanForTier(null) },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.primary)
@@ -583,7 +601,7 @@ fun SettingsScreen(
                         FilterChip(
                             selected = currentTheme == mode,
                             onClick = {
-                                if (locked) onOpenStudioSection(StudioSheetSection.PLANS_COINS)
+                                if (locked) onOpenUpgradePlanForTier(EclipseSubscriptionTier.LITE)
                                 else onSelectThemeMode(mode)
                             },
                             label = {
@@ -610,7 +628,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = currentTheme == ThemeModeSetting.CUSTOM && currentPreset == preset,
                                 onClick = {
-                                    if (presetLocked) onOpenStudioSection(StudioSheetSection.PLANS_COINS)
+                                    if (presetLocked) onOpenUpgradePlanForTier(EclipseSubscriptionTier.ULTRA)
                                     else onSelectCustomPreset(preset)
                                 },
                                 label = { Text(if (presetLocked) "${preset.label} (Pro)" else preset.label) },
@@ -748,11 +766,11 @@ fun SettingsScreen(
                     currentPreset = currentLogoPreset,
                     canUsePresets = hasLiteOrFull,
                     onSelectPreset = onSelectLauncherPreset,
-                    onRequireUpgrade = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) }
+                    onRequireUpgrade = { onOpenUpgradePlanForTier(EclipseSubscriptionTier.LITE) }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 if (!hasLiteOrFull) {
-                    OutlinedButton(onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) }) {
+                    OutlinedButton(onClick = { onOpenUpgradePlanForTier(EclipseSubscriptionTier.LITE) }) {
                         Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Unlock App Icons & Custom Badge (Lite+)")
@@ -793,20 +811,172 @@ fun SettingsScreen(
                             onApplyGeneratedAiSvgLogo = onApplyGeneratedAiSvgLogo
                         )
                     }
-                    val appCheckInfo = remember { getAppCheckStatus() }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Security,
-                            contentDescription = null,
-                            tint = EmeraldSafe,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    val appCheckInfo by appCheckStatusFlow.collectAsStateWithLifecycle()
+                    val diagScope = rememberCoroutineScope()
+                    val diagContext = LocalContext.current
+                    val installedSha1 = remember(diagContext) { getInstalledAppSigningSha1(diagContext) }
+                    val buildTypeLabel = remember { getAppCheckBuildTypeLabel() }
+                    val statusTint = when (appCheckInfo.verificationState) {
+                        AppCheckVerificationState.VERIFIED -> EmeraldSafe
+                        AppCheckVerificationState.FAILED -> CrimsonSos
+                        AppCheckVerificationState.CHECKING,
+                        AppCheckVerificationState.UNKNOWN -> AmberWarning
+                    }
+                    val statusBadgeText = when (appCheckInfo.verificationState) {
+                        AppCheckVerificationState.VERIFIED -> stringResource(R.string.app_check_status_verified)
+                        AppCheckVerificationState.CHECKING -> stringResource(R.string.app_check_status_checking)
+                        AppCheckVerificationState.FAILED -> stringResource(R.string.app_check_status_failed)
+                        AppCheckVerificationState.UNKNOWN -> stringResource(R.string.app_check_status_unknown)
+                    }
+                    val providerLabel = when (appCheckInfo.mode) {
+                        AppCheckProviderMode.RECAPTCHA_ENTERPRISE -> "reCAPTCHA Enterprise"
+                        AppCheckProviderMode.DEBUG_TOKEN_INJECTED -> "Debug Token (Injected)"
+                        AppCheckProviderMode.DEBUG_FALLBACK -> "Debug Fallback"
+                        AppCheckProviderMode.UNINITIALIZED -> "Uninitialized"
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    GlassCard(
+                        highlighted = appCheckInfo.verificationState == AppCheckVerificationState.FAILED,
+                        accentColor = statusTint,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_app_check_diagnostics_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    tint = statusTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.app_check_diag_title),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusTint
+                                )
+                            }
+                            StatusPill(text = statusBadgeText, accentColor = statusTint)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = appCheckInfo.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "${stringResource(R.string.app_check_label_provider)}: $providerLabel",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.inkSecondary
                         )
+                        Text(
+                            text = "${stringResource(R.string.app_check_label_site_key_source)}: ${appCheckInfo.siteKeySource}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkSecondary
+                        )
+                        Text(
+                            text = "${stringResource(R.string.app_check_label_build)}: $buildTypeLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkSecondary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "${stringResource(R.string.app_check_label_sha1)}:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkSecondary
+                        )
+                        Text(
+                            text = installedSha1,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = palette.inkPrimary
+                        )
+                        if (!appCheckInfo.lastError.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = appCheckInfo.lastError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CrimsonSos
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.app_check_remediation_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    diagScope.launch {
+                                        verifyAppCheckToken(forceRefresh = true)
+                                    }
+                                },
+                                enabled = appCheckInfo.verificationState != AppCheckVerificationState.CHECKING,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_app_check_test_button")
+                            ) {
+                                if (appCheckInfo.verificationState == AppCheckVerificationState.CHECKING) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = palette.glow
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = stringResource(R.string.app_check_cd_test_token),
+                                        tint = palette.glow,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.app_check_action_test_token),
+                                    color = palette.glow
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = diagContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("EclipseHome SHA-1", installedSha1))
+                                    Toast.makeText(
+                                        diagContext,
+                                        diagContext.getString(R.string.app_check_sha1_copied),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_app_check_copy_sha1_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = stringResource(R.string.app_check_cd_copy_sha1),
+                                    tint = palette.inkPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.app_check_action_copy_sha1),
+                                    color = palette.inkPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -946,7 +1116,7 @@ fun SettingsScreen(
                                     if (isPremium) {
                                         onToggleAiSkill(skill, it)
                                     } else {
-                                        onOpenStudioSection(StudioSheetSection.PLANS_COINS)
+                                        onOpenUpgradePlanForTier(EclipseSubscriptionTier.ULTRA)
                                     }
                                 },
                                 modifier = Modifier.testTag("skill_switch_${skill.id}")
@@ -957,7 +1127,7 @@ fun SettingsScreen(
                 if (!isPremium) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
-                        onClick = { onOpenStudioSection(StudioSheetSection.PLANS_COINS) },
+                        onClick = { onOpenUpgradePlanForTier(EclipseSubscriptionTier.ULTRA) },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.geminiBlueAction,
                             contentColor = WhitePure
@@ -1196,7 +1366,7 @@ fun SettingsScreen(
             }
         }
 
-        if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+        if (true) {
             item {
                 GlassCard(
                     modifier = Modifier
@@ -1205,7 +1375,7 @@ fun SettingsScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "1.1.2-Beta Safety & Energy",
+                            text = "Safety & Energy",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = palette.inkPrimary

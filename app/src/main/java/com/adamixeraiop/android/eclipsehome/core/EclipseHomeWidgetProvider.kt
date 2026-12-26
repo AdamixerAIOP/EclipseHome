@@ -20,7 +20,6 @@ class EclipseHomeWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        if (!BuildConfig.IS_BETA_BUILD) return
         appWidgetIds.forEach { widgetId ->
             appWidgetManager.updateAppWidget(widgetId, buildRemoteViews(context))
         }
@@ -28,7 +27,6 @@ class EclipseHomeWidgetProvider : AppWidgetProvider() {
 
     companion object {
         fun refreshAll(context: Context) {
-            if (!BuildConfig.IS_BETA_BUILD) return
             val manager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, EclipseHomeWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)

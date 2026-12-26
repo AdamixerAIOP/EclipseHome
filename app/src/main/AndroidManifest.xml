@@ -276,6 +276,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".core.RoutineScheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.adamixeraiop.android.eclipsehome.action.FIRE_SMART_ROUTINE" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -292,7 +300,7 @@
 
         <service
             android:name=".core.EclipseLightsTileService"
-            android:enabled="@bool/is_beta_build"
+            android:enabled="true"
             android:exported="true"
             android:icon="@drawable/ic_qs_lights"
             android:label="@string/qs_tile_lights_label"
@@ -304,7 +312,7 @@
 
         <service
             android:name=".core.EclipseLockTileService"
-            android:enabled="@bool/is_beta_build"
+            android:enabled="true"
             android:exported="true"
             android:icon="@drawable/ic_qs_lock"
             android:label="@string/qs_tile_lock_label"
@@ -316,7 +324,7 @@
 
         <service
             android:name=".core.EclipseAskAiTileService"
-            android:enabled="@bool/is_beta_build"
+            android:enabled="true"
             android:exported="true"
             android:icon="@drawable/ic_qs_ai"
             android:label="@string/qs_tile_ai_label"
@@ -328,7 +336,7 @@
 
         <receiver
             android:name=".core.EclipseHomeWidgetProvider"
-            android:enabled="@bool/is_beta_build"
+            android:enabled="true"
             android:exported="true"
             android:label="@string/widget_eclipse_title">
             <intent-filter>

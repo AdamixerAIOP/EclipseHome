@@ -174,7 +174,7 @@ fun onGoogleSignInClicked(
         } catch (e: CancellationException) {
             throw e
         } catch (e: NoCredentialException) {
-            Log.e(TAG, "No Google credentials available", e)
+            Log.w(TAG, "No Google credentials available on device: ${e.message}")
             onAuthError("No Google account found on this device. Add a Google account in Android Settings or use Email & Password.")
         } catch (e: GetCredentialProviderConfigurationException) {
             Log.e(TAG, "Credential provider configuration error", e)

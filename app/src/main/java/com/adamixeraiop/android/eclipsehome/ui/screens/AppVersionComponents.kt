@@ -1,11 +1,13 @@
 package com.adamixeraiop.android.eclipsehome.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -142,8 +145,16 @@ fun AppVersionStatusCard(
                         color = if (versionInfo.isBelowMinimumSupported) CrimsonSos else AmberWarning
                     )
                     if (versionInfo.isBelowMinimumSupported) {
+                        val minCopy = if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD &&
+                            !versionInfo.betaCountsAsLatest &&
+                            !versionInfo.latestVersionName.contains("beta", ignoreCase = true)
+                        ) {
+                            "A stable Release (v${versionInfo.latestVersionName}) is now live. Please install the Release build."
+                        } else {
+                            "This version is below the minimum supported build (${versionInfo.minSupportedVersionCode})."
+                        }
                         Text(
-                            text = "This version is below the minimum supported build (${versionInfo.minSupportedVersionCode}).",
+                            text = minCopy,
                             style = MaterialTheme.typography.labelSmall,
                             color = CrimsonSos
                         )
@@ -164,8 +175,11 @@ fun AppVersionStatusCard(
                     )
                 }
                 versionInfo.isUpToDate -> {
+                    val notesPrefix = if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD && versionInfo.betaCountsAsLatest) {
+                        "Beta build recognized as latest. "
+                    } else ""
                     Text(
-                        text = versionInfo.releaseNotes,
+                        text = notesPrefix + versionInfo.releaseNotes,
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary
                     )
@@ -305,15 +319,19 @@ fun PublishCloudReleaseDialog(
     var updateUrl by remember(versionInfo.updateUrl) {
         mutableStateOf(if (versionInfo.hasValidUpdateUrl) versionInfo.updateUrl else "")
     }
+    var betaCountsAsLatest by remember(versionInfo.betaCountsAsLatest) {
+        mutableStateOf(versionInfo.betaCountsAsLatest)
+    }
     var didAttemptSubmit by remember { mutableStateOf(false) }
 
-    val validation = remember(versionName, versionCode, minSupportedBuild, releaseNotes, updateUrl) {
+    val validation = remember(versionName, versionCode, minSupportedBuild, releaseNotes, updateUrl, betaCountsAsLatest) {
         AppVersionChecker.validatePublishForm(
             versionNameInput = versionName,
             versionCodeInput = versionCode,
             minSupportedInput = minSupportedBuild,
             releaseNotesInput = releaseNotes,
-            updateUrlInput = updateUrl
+            updateUrlInput = updateUrl,
+            betaCountsAsLatest = betaCountsAsLatest
         )
     }
 
@@ -357,7 +375,7 @@ fun PublishCloudReleaseDialog(
                         onClearError()
                     },
                     label = { Text("Version Name") },
-                    placeholder = { Text("1.1.1") },
+                    placeholder = { Text("1.1.2") },
                     singleLine = true,
                     enabled = !isPublishing,
                     isError = didAttemptSubmit && validation.versionNameError != null,
@@ -454,6 +472,47 @@ fun PublishCloudReleaseDialog(
                         .fillMaxWidth()
                         .testTag("publish_update_url_input")
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(enabled = !isPublishing) {
+                            betaCountsAsLatest = !betaCountsAsLatest
+                            onClearError()
+                        }
+                        .padding(vertical = 4.dp)
+                        .testTag("publish_beta_counts_as_latest_row"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = betaCountsAsLatest,
+                        onCheckedChange = { checked ->
+                            betaCountsAsLatest = checked
+                            onClearError()
+                        },
+                        enabled = !isPublishing,
+                        modifier = Modifier.testTag("publish_beta_counts_as_latest_checkbox")
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Let Beta versions also be latest",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            text = if (betaCountsAsLatest) {
+                                "Beta testers will see their Beta build as up to date."
+                            } else {
+                                "Beta users will be required to install the published Release."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
 
                 if (!errorMessage.isNullOrBlank()) {
                     Text(

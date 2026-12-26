@@ -36,7 +36,11 @@ class AiUiPlanGuardAndModelsTest {
         val store = AppExperiencePrefsStore(prefs)
 
         val catalog = EclipseAiModel.entries.map { it.id }
-        // First time: H.P.S 4.5 is unannounced relative to legacy baseline
+        // First time: newest added unannounced model (energy_4_9) is queued first
+        assertEquals("energy_4_9", store.nextUnannouncedModelId(catalog))
+        store.markModelAnnounced("energy_4_9")
+        assertEquals("omnimater_4_7", store.nextUnannouncedModelId(catalog))
+        store.markModelAnnounced("omnimater_4_7")
         assertEquals("hps_4_5", store.nextUnannouncedModelId(catalog))
 
         store.markModelAnnounced("hps_4_5")

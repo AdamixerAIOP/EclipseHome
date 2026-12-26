@@ -313,6 +313,12 @@ fun GiftSubscriptionDialog(
     isOnline: Boolean = true,
     senderDisplayName: String = "",
     isFullPremium: Boolean = senderTier == EclipseTier.PREMIUM_FULL,
+    senderSubscriptionTier: com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier? =
+        com.adamixeraiop.android.eclipsehome.data.model.EclipseSubscriptionTier.fromLegacy(
+            rawSubscriptionId = null,
+            isFullPremium = isFullPremium,
+            hasLiteAccess = senderTier != EclipseTier.FREE
+        ),
     isSending: Boolean,
     errorMessage: String?,
     onClearError: () -> Unit,
@@ -325,18 +331,30 @@ fun GiftSubscriptionDialog(
     val ctaTextColor = if (palette.isDark) ObsidianVoid else WhitePure
     val activePillTextColor = if (palette.isDark) ObsidianVoid else WhitePure
     val aiModelLabel = if (isFullPremium) "Eclipse AI 5 Uranium" else "Eclipse AI 4 Radium"
+    val availableGiftTypes = remember { GiftType.availableForBuild() }
 
     val isFreeOwner = remember(senderEmail) { EclipsePlanLimits.isOwnerEmail(senderEmail) }
     var targetEmail by remember { mutableStateOf("") }
-    var selectedGiftType by remember { mutableStateOf(GiftType.PREMIUM_LITE) }
+    var selectedGiftType by remember {
+        mutableStateOf(availableGiftTypes.firstOrNull() ?: GiftType.PREMIUM_LITE)
+    }
     var hideSenderName by remember { mutableStateOf(false) }
     var durationInput by remember { mutableStateOf("1 year") }
     var freeGiftCreditInput by remember { mutableStateOf("1") }
     var freeGiftPermanent by remember { mutableStateOf(false) }
 
     val effectiveFreePassApplies = hasFreeGiftingPass && selectedGiftType != GiftType.FREE_GIFTING
-    val discountPercent = remember(senderEmail, senderTier, hasFreeGiftingPass, selectedGiftType) {
-        EclipsePlanLimits.giftingDiscountPercent(senderEmail, senderTier, hasFreeGiftingPass, selectedGiftType)
+    val discountPercent = remember(senderEmail, senderTier, senderSubscriptionTier, hasFreeGiftingPass, selectedGiftType) {
+        if (senderSubscriptionTier != null) {
+            EclipsePlanLimits.giftingDiscountPercentForSubscription(
+                senderEmail = senderEmail,
+                subscriptionTier = senderSubscriptionTier,
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                giftType = selectedGiftType
+            )
+        } else {
+            EclipsePlanLimits.giftingDiscountPercent(senderEmail, senderTier, hasFreeGiftingPass, selectedGiftType)
+        }
     }
     val isFreeGiftActive = discountPercent >= 100
     val willConsumeCredit = !isFreeOwner && !isPermanentFreeGifting && effectiveFreePassApplies && freeGiftingCredits > 0
@@ -348,11 +366,12 @@ fun GiftSubscriptionDialog(
         mutableStateOf(
             EclipsePlanLimits.parseDurationTextFallback(
                 rawText = "1 year",
-                giftType = GiftType.PREMIUM_LITE,
+                giftType = availableGiftTypes.firstOrNull() ?: GiftType.PREMIUM_LITE,
                 senderEmail = senderEmail,
                 modelLabel = aiModelLabel,
                 senderTier = senderTier,
-                hasFreeGiftingPass = hasFreeGiftingPass
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                senderSubscriptionTier = senderSubscriptionTier
             )
         )
     }
@@ -375,7 +394,8 @@ fun GiftSubscriptionDialog(
             senderEmail = senderEmail,
             modelLabel = aiModelLabel,
             senderTier = senderTier,
-            hasFreeGiftingPass = hasFreeGiftingPass
+            hasFreeGiftingPass = hasFreeGiftingPass,
+            senderSubscriptionTier = senderSubscriptionTier
         )
         if (quickLocal != null && preferLocalImmediate) {
             activeQuote = quickLocal
@@ -410,7 +430,7 @@ fun GiftSubscriptionDialog(
     }
 
     // Switching gift type, credit count, or discount eligibility updates the displayed quote instantaneously
-    LaunchedEffect(selectedGiftType, senderTier, hasFreeGiftingPass, senderEmail, freeGiftCreditInput, freeGiftPermanent) {
+    LaunchedEffect(selectedGiftType, senderTier, senderSubscriptionTier, hasFreeGiftingPass, senderEmail, freeGiftCreditInput, freeGiftPermanent) {
         if (selectedGiftType == GiftType.FREE_GIFTING) {
             if (freeGiftPermanent) {
                 activeQuote = EclipsePlanLimits.calculateCustomGiftQuote(
@@ -420,7 +440,8 @@ fun GiftSubscriptionDialog(
                     senderEmail = senderEmail,
                     modelLabel = "Credit Rate",
                     senderTier = senderTier,
-                    hasFreeGiftingPass = hasFreeGiftingPass
+                    hasFreeGiftingPass = hasFreeGiftingPass,
+                    senderSubscriptionTier = senderSubscriptionTier
                 )
             } else {
                 val parsedCount = freeGiftCreditInput.trim().toIntOrNull()
@@ -432,7 +453,8 @@ fun GiftSubscriptionDialog(
                         senderEmail = senderEmail,
                         modelLabel = "Credit Rate",
                         senderTier = senderTier,
-                        hasFreeGiftingPass = hasFreeGiftingPass
+                        hasFreeGiftingPass = hasFreeGiftingPass,
+                        senderSubscriptionTier = senderSubscriptionTier
                     )
                 } else {
                     null
@@ -445,7 +467,8 @@ fun GiftSubscriptionDialog(
                 senderEmail = senderEmail,
                 modelLabel = aiModelLabel,
                 senderTier = senderTier,
-                hasFreeGiftingPass = hasFreeGiftingPass
+                hasFreeGiftingPass = hasFreeGiftingPass,
+                senderSubscriptionTier = senderSubscriptionTier
             )
             if (quick != null) activeQuote = quick
         } else {
@@ -523,58 +546,118 @@ fun GiftSubscriptionDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.inkSecondary
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GiftType.entries.forEach { giftType ->
-                        val selected = selectedGiftType == giftType
-                        val tag = when (giftType) {
-                            GiftType.PREMIUM_LITE -> "gift_tier_premium_lite"
-                            GiftType.PREMIUM_FULL -> "gift_tier_premium_full"
-                            GiftType.FREE_GIFTING -> "gift_tier_free_gifting"
-                        }
-                        val subHint = when (giftType) {
-                            GiftType.PREMIUM_LITE -> "300c/1y"
-                            GiftType.PREMIUM_FULL -> "600c/1y"
-                            GiftType.FREE_GIFTING -> "950c/ea"
-                        }
-                        Surface(
-                            onClick = { selectedGiftType = giftType },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) palette.primary else palette.cardColor,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) palette.primary else palette.hairline
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 54.dp)
-                                .testTag(tag)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
+                if (availableGiftTypes.size > 3) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gift_beta_tier_row")
+                    ) {
+                        items(availableGiftTypes) { giftType ->
+                            val selected = selectedGiftType == giftType
+                            val tag = "gift_tier_${giftType.id.lowercase()}"
+                            val subHint = if (giftType == GiftType.FREE_GIFTING) {
+                                "950c/ea"
+                            } else {
+                                val sub = giftType.subscriptionTierOrNull
+                                if (sub != null) "${EclipsePlanLimits.betaPermanentGiftCostCoins(sub)}c perm" else ""
+                            }
+                            Surface(
+                                onClick = { selectedGiftType = giftType },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) palette.primary else palette.cardColor,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) palette.primary else palette.hairline
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 56.dp)
+                                    .testTag(tag)
                             ) {
-                                Text(
-                                    text = when (giftType) {
-                                        GiftType.PREMIUM_LITE -> "Lite"
-                                        GiftType.PREMIUM_FULL -> "Premium"
-                                        GiftType.FREE_GIFTING -> "Free Gift"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) activePillTextColor else palette.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = subHint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) activePillTextColor.copy(alpha = 0.82f) else palette.inkSecondary,
-                                    maxLines = 1
-                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = giftType.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) activePillTextColor else palette.inkPrimary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = subHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) activePillTextColor.copy(alpha = 0.85f) else palette.inkSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Permanent tier gifts cost 3× the tier price; shorter durations scale proportionally.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkSecondary
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableGiftTypes.forEach { giftType ->
+                            val selected = selectedGiftType == giftType
+                            val tag = when (giftType) {
+                                GiftType.PREMIUM_LITE -> "gift_tier_premium_lite"
+                                GiftType.PREMIUM_FULL -> "gift_tier_premium_full"
+                                GiftType.FREE_GIFTING -> "gift_tier_free_gifting"
+                                else -> "gift_tier_${giftType.id.lowercase()}"
+                            }
+                            val subHint = when (giftType) {
+                                GiftType.PREMIUM_LITE -> "300c/1y"
+                                GiftType.PREMIUM_FULL -> "600c/1y"
+                                GiftType.FREE_GIFTING -> "950c/ea"
+                                else -> ""
+                            }
+                            Surface(
+                                onClick = { selectedGiftType = giftType },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) palette.primary else palette.cardColor,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) palette.primary else palette.hairline
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .testTag(tag)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = when (giftType) {
+                                            GiftType.PREMIUM_LITE -> "Lite"
+                                            GiftType.PREMIUM_FULL -> "Premium"
+                                            GiftType.FREE_GIFTING -> "Free Gift"
+                                            else -> giftType.shortLabel
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) activePillTextColor else palette.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = subHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) activePillTextColor.copy(alpha = 0.82f) else palette.inkSecondary,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -784,8 +867,11 @@ fun GiftSubscriptionDialog(
                     isFreeOwner -> "OWNER PASS · FREE"
                     effectiveFreePassApplies && willConsumeCredit -> "FREE GIFTING · $freeGiftingCredits CREDIT${if (freeGiftingCredits == 1) "" else "S"}"
                     effectiveFreePassApplies -> "FREE GIFTING · 100% OFF"
+                    senderSubscriptionTier != null && discountPercent > 0 ->
+                        "${senderSubscriptionTier.shortLabel.uppercase()} · $discountPercent% OFF"
                     discountPercent == EclipsePlanLimits.GIFT_PREMIUM_DISCOUNT_PERCENT -> "PREMIUM · 75% OFF"
                     discountPercent == EclipsePlanLimits.GIFT_LITE_DISCOUNT_PERCENT -> "PREMIUM-LITE · 25% OFF"
+                    discountPercent > 0 -> "$discountPercent% OFF"
                     else -> null
                 }
 
@@ -929,7 +1015,8 @@ fun GiftSubscriptionDialog(
                                 senderEmail = senderEmail,
                                 modelLabel = aiModelLabel,
                                 senderTier = senderTier,
-                                hasFreeGiftingPass = hasFreeGiftingPass
+                                hasFreeGiftingPass = hasFreeGiftingPass,
+                                senderSubscriptionTier = senderSubscriptionTier
                             )
                             if (resolved == null) {
                                 localError = "Tap Calculate Cost or enter e.g. \"30 days\", \"3 months\", \"1 year\", or \"Permanent\"."
@@ -1045,20 +1132,29 @@ fun GiftReceivedPopupDialog(
     val ctaTextColor = if (palette.isDark) ObsidianVoid else WhitePure
     val accentColor = when (notification.giftType) {
         GiftType.FREE_GIFTING -> EmeraldSafe
-        GiftType.PREMIUM_FULL -> palette.primary
-        GiftType.PREMIUM_LITE -> palette.accent
+        GiftType.PREMIUM_FULL, GiftType.TIER_ULTRA -> palette.primary
+        GiftType.PREMIUM_LITE, GiftType.TIER_LITE, GiftType.TIER_ESSENTIAL,
+        GiftType.TIER_PLUS, GiftType.TIER_PRO, GiftType.TIER_MAX -> palette.accent
     }
     val giftTitle = when (notification.giftType) {
         GiftType.PREMIUM_LITE -> "EclipseHome Premium-Lite"
         GiftType.PREMIUM_FULL -> "EclipseHome Premium"
         GiftType.FREE_GIFTING -> "Free Gifting Pass"
+        else -> notification.giftType.label
     }
     val perks = remember(notification.giftType, notification.durationLabel) {
-        when (notification.giftType) {
+        val sub = notification.giftType.subscriptionTierOrNull
+        if (sub != null) {
+            listOf(
+                sub.unlockSummary,
+                "Active duration: ${notification.durationLabel}",
+                "Limits & token reset updated automatically"
+            )
+        } else when (notification.giftType) {
             GiftType.PREMIUM_LITE -> listOf(
-                "AI 3.5 Light, 3.7 Wave & 3.9 Portal unlocked",
+                "AI 3.9 Portal unlocked (Wave: Essential+, Light: Pro+)",
                 "25% off all plan gifts",
-                "3D Virtual House Map & 3× AI limits (8h reset)"
+                "3D Virtual House Map & 2× AI limits (8h reset)"
             )
             GiftType.PREMIUM_FULL -> listOf(
                 "Eclipse AI 5 Uranium + unlimited AI tokens",
@@ -1066,10 +1162,11 @@ fun GiftReceivedPopupDialog(
                 "Uranium Studio, Custom Themes & File Studio"
             )
             GiftType.FREE_GIFTING -> listOf(
-                "Send Premium-Lite or Premium gifts for 0 coins",
+                "Send tier gifts for 0 coins",
                 "Unlocked: ${notification.durationLabel}",
                 "Coins are still required when gifting Free Gifting"
             )
+            else -> emptyList()
         }
     }
     val senderLine = if (notification.hideSenderName) {

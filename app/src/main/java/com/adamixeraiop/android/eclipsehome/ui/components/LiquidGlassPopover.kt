@@ -56,8 +56,10 @@ fun LiquidGlassPopover(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = EclipseTheme.palette
-    val outerShape = RoundedCornerShape(cornerRadius)
+    val outerShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val shadowBaseColor = if (palette.isDark) Color(0xFF000000) else Color(0xFF1F2A44)
+    val shadowAmbientColor = remember(shadowBaseColor) { shadowBaseColor.copy(alpha = 0.44f) }
+    val shadowSpotColor = remember(shadowBaseColor) { shadowBaseColor.copy(alpha = 0.54f) }
     val shellBorderBrush = remember(palette.isDark, palette.hairline) {
         Brush.linearGradient(
             colors = if (palette.isDark) {
@@ -76,11 +78,12 @@ fun LiquidGlassPopover(
         )
     }
     // Slight frost lift over the nav bar gradient so text stays ultra-legible over chat messages.
-    val shellFillColors = remember(palette.navShellColors, palette.isDark) {
-        palette.navShellColors.map { c ->
+    val shellFillBrush = remember(palette.navShellColors, palette.isDark) {
+        val fillColors = palette.navShellColors.map { c ->
             val targetAlpha = if (palette.isDark) maxOf(c.alpha, 0.92f) else maxOf(c.alpha, 0.95f)
             c.copy(alpha = targetAlpha)
         }
+        Brush.verticalGradient(colors = fillColors)
     }
 
     DropdownMenu(
@@ -99,13 +102,13 @@ fun LiquidGlassPopover(
                 .width(popoverWidth)
                 .heightIn(max = maxHeight)
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = 12.dp,
                     shape = outerShape,
-                    ambientColor = shadowBaseColor.copy(alpha = 0.50f),
-                    spotColor = shadowBaseColor.copy(alpha = 0.60f)
+                    ambientColor = shadowAmbientColor,
+                    spotColor = shadowSpotColor
                 )
                 .clip(outerShape)
-                .background(brush = Brush.verticalGradient(colors = shellFillColors))
+                .background(brush = shellFillBrush)
                 .border(width = 1.dp, brush = shellBorderBrush, shape = outerShape)
                 .drawWithCache {
                     val cr = cornerRadius.toPx()
