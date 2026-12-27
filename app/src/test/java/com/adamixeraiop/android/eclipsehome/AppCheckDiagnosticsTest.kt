@@ -76,4 +76,32 @@ class AppCheckDiagnosticsTest {
         assertTrue(guidance.contains("App Check Diagnostics"))
         assertTrue(guidance.contains("HTTP 403: Firebase token check is invalid"))
     }
+
+    @Test
+    fun `hasPersistedInjectedDebugToken requires both flag and non-blank secret`() {
+        assertTrue(
+            com.adamixeraiop.android.eclipsehome.core.hasPersistedInjectedDebugToken(
+                hasInjectedFlag = true,
+                savedSecret = "11111111-2222-3333-4444-555555555555"
+            )
+        )
+        assertFalse(
+            com.adamixeraiop.android.eclipsehome.core.hasPersistedInjectedDebugToken(
+                hasInjectedFlag = false,
+                savedSecret = "11111111-2222-3333-4444-555555555555"
+            )
+        )
+        assertFalse(
+            com.adamixeraiop.android.eclipsehome.core.hasPersistedInjectedDebugToken(
+                hasInjectedFlag = true,
+                savedSecret = "   "
+            )
+        )
+        assertFalse(
+            com.adamixeraiop.android.eclipsehome.core.hasPersistedInjectedDebugToken(
+                hasInjectedFlag = true,
+                savedSecret = null
+            )
+        )
+    }
 }

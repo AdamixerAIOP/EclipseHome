@@ -37,11 +37,12 @@ class WavePortalAndLogosTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `all 11 AI models have unique valid logo resources and correct Wave and Portal metadata`() {
-        assertEquals(11, EclipseAiModel.entries.size)
+    fun `all 12 AI models have unique valid logo resources and correct Wave and Portal metadata`() {
+        assertEquals(12, EclipseAiModel.entries.size)
         val logoIds = EclipseAiModel.entries.map { it.logoRes }.toSet()
-        assertEquals("Every AI model must have a distinct logo drawable", 11, logoIds.size)
+        assertEquals("Every AI model must have a distinct logo drawable", 12, logoIds.size)
         assertTrue(logoIds.all { it != 0 })
+        assertEquals(11, EclipseAiModel.availableForBuild(isBetaBuild = true, includeLiveBeta = false).size)
 
         assertEquals(EclipseTier.PREMIUM_LITE, EclipseAiModel.WAVE_3_7.minimumTier)
         assertEquals("", EclipseAiModel.WAVE_3_7.displayEngineBadge)

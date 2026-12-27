@@ -6,11 +6,13 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.adamixeraiop.android.eclipsehome.BuildConfig
 import com.adamixeraiop.android.eclipsehome.R
 import com.adamixeraiop.android.eclipsehome.data.ai.SmartHomeAiAssistant
 import com.adamixeraiop.android.eclipsehome.data.local.EclipseCacheDatabase
 import com.adamixeraiop.android.eclipsehome.data.model.AttachedAiFile
 import com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel
+import com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits
 import com.adamixeraiop.android.eclipsehome.data.remote.SmartHomeRepository
 import com.adamixeraiop.android.eclipsehome.ui.viewmodel.AiChatMessage
 import com.adamixeraiop.android.eclipsehome.ui.viewmodel.AiInputState
@@ -93,6 +95,55 @@ object EclipseLiveCoordinator {
     private val _disabledSkills = MutableStateFlow<Set<String>>(emptySet())
     val disabledSkills: StateFlow<Set<String>> = _disabledSkills.asStateFlow()
 
+    private val _liveModelConfig = MutableStateFlow(EclipseLive55ModelConfig())
+    val liveModelConfig: StateFlow<EclipseLive55ModelConfig> = _liveModelConfig.asStateFlow()
+
+    private val _live55State = MutableStateFlow<EclipseLive55State>(EclipseLive55State.Idle)
+    val live55State: StateFlow<EclipseLive55State> = _live55State.asStateFlow()
+
+    private val _liveAmplitude = MutableStateFlow(0f)
+    val liveAmplitude: StateFlow<Float> = _liveAmplitude.asStateFlow()
+
+    private val _livePartialTranscript = MutableStateFlow("")
+    val livePartialTranscript: StateFlow<String> = _livePartialTranscript.asStateFlow()
+
+    fun switchLiveReasoningModel(modelId: String) {
+        _liveModelConfig.value = _liveModelConfig.value.copy(reasoningModel = modelId)
+        if (_live55State.value is EclipseLive55State.Error) {
+            _live55State.value = EclipseLive55State.Idle
+            _statusBanner.value = "Switched Live reasoning endpoint to $modelId. Tap retry."
+        }
+    }
+
+    fun switchLiveTtsModel(modelId: String) {
+        _liveModelConfig.value = _liveModelConfig.value.copy(ttsModel = modelId)
+        if (_live55State.value is EclipseLive55State.Error) {
+            _live55State.value = EclipseLive55State.Idle
+            _statusBanner.value = "Switched voice output endpoint to $modelId. Tap retry."
+        }
+    }
+
+    fun setLive55State(state: EclipseLive55State) {
+        _live55State.value = state
+    }
+
+    fun setLiveAmplitude(amp: Float) {
+        _liveAmplitude.value = amp.coerceIn(0f, 1f)
+    }
+
+    fun setLivePartialTranscript(text: String) {
+        _livePartialTranscript.value = text
+    }
+
+    fun isLive55ActiveFor(isFullPremium: Boolean, isBetaBuild: Boolean = BuildConfig.IS_BETA_BUILD): Boolean =
+        isBetaBuild && isFullPremium
+
+    fun resolveLiveModel(isFullPremium: Boolean, isBetaBuild: Boolean = BuildConfig.IS_BETA_BUILD): EclipseAiModel = when {
+        isLive55ActiveFor(isFullPremium, isBetaBuild) -> EclipseAiModel.LIVE_5_5
+        isFullPremium -> EclipseAiModel.URANIUM
+        else -> EclipseAiModel.RADIUM
+    }
+
     fun updateUserContext(firstName: String, disabledSkills: Set<String>) {
         if (firstName.isNotBlank()) {
             _userFirstName.value = firstName.trim().substringBefore(" ")
@@ -147,6 +198,9 @@ object EclipseLiveCoordinator {
         _attachedPhoto.value = null
         _temporarilyHiddenForDialog.value = false
         _statusBanner.value = null
+        _live55State.value = EclipseLive55State.Idle
+        _liveAmplitude.value = 0f
+        _livePartialTranscript.value = ""
         if (EclipseLiveScreenService.isScreenShareActive.value) {
             EclipseLiveScreenService.stop(context)
         }
@@ -334,7 +388,10 @@ object EclipseLiveCoordinator {
                     }.orEmpty()
                 }
                 val wallet = walletStore.loadForUser(uid, resolvedEmail, user?.isEmailVerified ?: false)
-                val activeModel = if (wallet.isFullPremium) EclipseAiModel.URANIUM else EclipseAiModel.RADIUM
+                val activeModel = resolveLiveModel(wallet.isFullPremium)
+                if (activeModel == EclipseAiModel.LIVE_5_5) {
+                    _live55State.value = EclipseLive55State.Thinking()
+                }
 
                 val res = assistant.sendUserMessage(
                     aiModel = activeModel,
@@ -352,6 +409,9 @@ object EclipseLiveCoordinator {
                     onStreamingText = { partial ->
                         if (partial.isNotBlank()) {
                             _inputState.value = AiInputState.Streaming(partial)
+                            if (activeModel == EclipseAiModel.LIVE_5_5) {
+                                _live55State.value = EclipseLive55State.Thinking(partial)
+                            }
                         }
                     }
                 )
@@ -363,16 +423,28 @@ object EclipseLiveCoordinator {
                     executedActions = res.executedActions
                 )
                 _inputState.value = AiInputState.Idle
+                if (activeModel == EclipseAiModel.LIVE_5_5) {
+                    _live55State.value = EclipseLive55State.Idle
+                }
                 onReplyReady(res.replyText)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val msg = e.localizedMessage ?: "Eclipse AI Live request failed."
+                val currentModelId = _liveModelConfig.value.reasoningModel
+                val suggested = if (EclipseLiveAudioCodec.isModelUnavailableError(msg)) {
+                    EclipseLiveAudioCodec.suggestedFallbackFor(currentModelId)
+                } else null
+                _live55State.value = EclipseLive55State.Error(
+                    message = msg,
+                    modelId = currentModelId,
+                    suggestedFallbackModel = suggested
+                )
                 _liveMessages.value = _liveMessages.value + AiChatMessage(
                     id = "live_e_${System.currentTimeMillis()}",
                     fromUser = false,
                     text = msg,
-                    modelId = EclipseAiModel.URANIUM.id,
+                    modelId = resolveLiveModel(true).id,
                     failed = true
                 )
                 _inputState.value = AiInputState.Error(msg)

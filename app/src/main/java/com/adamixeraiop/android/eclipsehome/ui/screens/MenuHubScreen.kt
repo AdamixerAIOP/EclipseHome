@@ -167,32 +167,30 @@ fun MenuHubScreen(
                             Text("Find", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
                         }
                     }
-                    Surface(
-                        onClick = { onOpenUpgradePlanForTier(null) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.lavenderWash
+                    val menuBadgeSpec = remember(
+                        walletState.isLifetimeOwner,
+                        walletState.subscriptionTierId,
+                        walletState.isPremium,
+                        walletState.isPremiumLite,
+                        walletState.streakDays,
+                        walletState.giftedTierId,
+                        walletState.giftedTierUntilMs,
+                        walletState.giftedTierPermanent,
+                        currentUserEmail
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, tint = palette.glow, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            val isOwnerPass = walletState.isLifetimeOwner ||
-                                com.adamixeraiop.android.eclipsehome.data.model.EclipsePlanLimits.isOwnerEmail(currentUserEmail)
-                            Text(
-                                text = when {
-                                    isOwnerPass -> "OWNER"
-                                    walletState.isFullPremium -> "PRO"
-                                    walletState.isPremiumLite -> "LITE"
-                                    else -> "${walletState.coins}c"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.glow
-                            )
-                        }
+                        com.adamixeraiop.android.eclipsehome.ui.components.resolveSubscriptionBadgeSpec(
+                            walletState = walletState,
+                            currentUserEmail = currentUserEmail
+                        )
                     }
+                    com.adamixeraiop.android.eclipsehome.ui.components.SubscriptionTierBadge(
+                        spec = menuBadgeSpec,
+                        onClick = { onOpenUpgradePlanForTier(null) },
+                        iconSize = 15.dp,
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 6.dp,
+                        tag = "menu_tier_badge_button"
+                    )
                     Surface(
                         onClick = onOpenSosSheet,
                         shape = RoundedCornerShape(999.dp),

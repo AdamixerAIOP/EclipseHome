@@ -236,7 +236,7 @@ class SmartHomeAiAssistant(
         aiModel: EclipseAiModel,
         disabledSkills: Set<String>
     ): List<Tool>? {
-        val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM) disabledSkills else emptySet()
+        val effectiveDisabled = if (aiModel == EclipseAiModel.URANIUM || aiModel == EclipseAiModel.LIVE_5_5) disabledSkills else emptySet()
         val decls = mutableListOf<FunctionDeclaration>()
         if (AiSkill.SMART_HOME_CONTROL.id !in effectiveDisabled) {
             decls += getHomeSnapshotTool
@@ -249,7 +249,7 @@ class SmartHomeAiAssistant(
             decls += scanSuspiciousContentTool
             decls += setSecurityModeTool
         }
-        if ((aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM) &&
+        if ((aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM || aiModel == EclipseAiModel.LIVE_5_5) &&
             AiSkill.VOICE_ACCESS_PHONE.id !in effectiveDisabled
         ) {
             decls += inspectPhoneScreenTool
@@ -387,6 +387,12 @@ class SmartHomeAiAssistant(
                     - Clearly distinguish live smart-plug readings from estimated device-type wattage whenever quoting watts or kWh.
                     - Be concise and token-efficient, and use real smart-home tools before claiming a device was turned off or scheduled.$disabledNotice$depthCue
                 """.trimIndent()
+
+                EclipseAiModel.LIVE_5_5 -> """
+                    You are Eclipse AI 5.5 Live (EclipseHome Ultra · 1.1.3-Beta), the real-time conversational voice assistant powered by gemini-live-1 with neural speech (gemini-3.8-flash-tts) and live microphone transcription (gemini-transcribe-live-1).
+                    Respond naturally in crisp, spoken-friendly sentences without cluttered markdown unless the user asks for code or lists.
+                    Help immediately with smart-home device control, routines, Voice Access phone actions, live camera/screen analysis, and general questions. Always invoke real tools before claiming an action succeeded.$disabledNotice
+                """.trimIndent()
             } + depthCue + com.adamixeraiop.android.eclipsehome.core.AppLanguageManager.currentReplyLanguageInstruction().let {
                 if (it.isNotBlank()) "\n\nLANGUAGE REQUIREMENT: $it" else ""
             }
@@ -464,8 +470,13 @@ class SmartHomeAiAssistant(
         block: suspend (GenerativeModel, Boolean) -> T
     ): Pair<T, Boolean> {
         com.adamixeraiop.android.eclipsehome.core.configureAppCheck(context, null)
-        val primaryName = if (preferLiteOnly) "gemini-3.5-flash-lite" else aiModel.backendModelName
-        val primaryLevel = resolveSdkThinkingLevel(primaryName, userThinkingLevel)
+        val isLive55 = aiModel == EclipseAiModel.LIVE_5_5
+        val primaryName = when {
+            preferLiteOnly -> "gemini-3.5-flash-lite"
+            isLive55 -> com.adamixeraiop.android.eclipsehome.core.EclipseLiveCoordinator.liveModelConfig.value.reasoningModel
+            else -> aiModel.backendModelName
+        }
+        val primaryLevel = if (isLive55) null else resolveSdkThinkingLevel(primaryName, userThinkingLevel)
         val primaryTimeoutMs = maxOf(PRIMARY_TIMEOUT_MS, userThinkingLevel.timeoutMs)
         val fallbackTimeoutMs = maxOf(FALLBACK_TIMEOUT_MS, userThinkingLevel.timeoutMs)
         val primary = buildGenerativeModel(
@@ -481,6 +492,7 @@ class SmartHomeAiAssistant(
             return withTimeout(primaryTimeoutMs) { block(primary, preferLiteOnly) } to preferLiteOnly
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
+            if (isLive55) throw e
             Log.w(TAG, "${aiModel.displayName} ($primaryName) timed out; failing over", e)
         } catch (e: CancellationException) {
             throw e
@@ -502,7 +514,7 @@ class SmartHomeAiAssistant(
                                 retryErr
                             )
                         }
-                        if (!isFailoverEligible(retryErr) || preferLiteOnly) throw retryErr
+                        if (isLive55 || !isFailoverEligible(retryErr) || preferLiteOnly) throw retryErr
                         Log.w(TAG, "${aiModel.displayName} ($primaryName) error after token refresh; failing over: ${retryErr.message}", retryErr)
                     }
                 } else {
@@ -516,7 +528,7 @@ class SmartHomeAiAssistant(
                     )
                 }
             } else {
-                if (!isFailoverEligible(e) || preferLiteOnly) throw e
+                if (isLive55 || !isFailoverEligible(e) || preferLiteOnly) throw e
                 Log.w(TAG, "${aiModel.displayName} ($primaryName) error; failing over: ${e.message}", e)
             }
         }
@@ -544,15 +556,21 @@ class SmartHomeAiAssistant(
             }
         }
 
+        val fallbackModelName = if (primaryName == "gemini-3.5-flash-lite") {
+            "gemini-4-hydrogen"
+        } else {
+            "gemini-3.5-flash-lite"
+        }
+        val fallbackIsLite = fallbackModelName == "gemini-3.5-flash-lite"
         val fallback = buildGenerativeModel(
             aiModel = aiModel,
-            modelName = "gemini-3.5-flash-lite",
-            level = resolveSdkThinkingLevel("gemini-3.5-flash-lite", userThinkingLevel),
+            modelName = fallbackModelName,
+            level = resolveSdkThinkingLevel(fallbackModelName, userThinkingLevel),
             userThinkingLevel = userThinkingLevel,
             attachTools = attachTools,
             disabledSkills = disabledSkills
         )
-        return withTimeout(fallbackTimeoutMs) { block(fallback, true) } to true
+        return withTimeout(fallbackTimeoutMs) { block(fallback, fallbackIsLite) } to fallbackIsLite
     }
 
     suspend fun synthesizeVideoBlueprint(prompt: String): Result<com.adamixeraiop.android.eclipsehome.data.model.VideoEditorBlueprint> = withContext(Dispatchers.IO) {
@@ -1506,7 +1524,7 @@ class SmartHomeAiAssistant(
                 e
             )
         } catch (e: Exception) {
-            Log.e(TAG, "${aiModel.displayName} failed", e)
+            Log.e(TAG, "${aiModel.displayName} failed: ${e::class.java.simpleName}: ${e.message.orEmpty()}", e)
             val msg = e.message.orEmpty().lowercase()
             if (com.adamixeraiop.android.eclipsehome.core.isAppCheckTokenError(e)) {
                 val raw = e.message?.trim().orEmpty().ifBlank { e::class.java.simpleName }
@@ -1548,7 +1566,7 @@ class SmartHomeAiAssistant(
         liveCameraBitmap: Bitmap?,
         liveScreenBitmap: Bitmap?
     ): Content = content("user") {
-        val accSummary = if ((aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM) &&
+        val accSummary = if ((aiModel == EclipseAiModel.RADIUM || aiModel == EclipseAiModel.URANIUM || aiModel == EclipseAiModel.LIVE_5_5) &&
             AiSkill.VOICE_ACCESS_PHONE.id !in disabledSkills
         ) {
             EclipseAccessibilityService.currentInstance()?.inspectVisibleScreenSummary()
@@ -1921,8 +1939,8 @@ class SmartHomeAiAssistant(
                 if (AiSkill.VOICE_ACCESS_PHONE.id in disabledSkills) {
                     return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Voice Access skill is disabled in Settings.")))
                 }
-                if (aiModel != EclipseAiModel.RADIUM && aiModel != EclipseAiModel.URANIUM) {
-                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Accessibility screen inspection requires Radium or Uranium.")))
+                if (aiModel != EclipseAiModel.RADIUM && aiModel != EclipseAiModel.URANIUM && aiModel != EclipseAiModel.LIVE_5_5) {
+                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Accessibility screen inspection requires Radium, Uranium, or 5.5 Live.")))
                 }
                 val svc = EclipseAccessibilityService.currentInstance()
                     ?: return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Accessibility permission is not enabled for EclipseHome.")))
@@ -1933,8 +1951,8 @@ class SmartHomeAiAssistant(
                 if (AiSkill.VOICE_ACCESS_PHONE.id in disabledSkills) {
                     return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Voice Access skill is disabled in Settings.")))
                 }
-                if (aiModel != EclipseAiModel.RADIUM && aiModel != EclipseAiModel.URANIUM) {
-                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Phone control requires Eclipse AI 4 Radium or 5 Uranium.")))
+                if (aiModel != EclipseAiModel.RADIUM && aiModel != EclipseAiModel.URANIUM && aiModel != EclipseAiModel.LIVE_5_5) {
+                    return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Phone control requires Eclipse AI 4 Radium, 5 Uranium, or 5.5 Live.")))
                 }
                 val svc = EclipseAccessibilityService.currentInstance()
                     ?: return JsonObject(mapOf("ok" to JsonPrimitive(false), "error" to JsonPrimitive("Accessibility permission is not enabled.")))

@@ -163,10 +163,18 @@ fun EclipseAiLiveDialog(
         EclipseLiveCoordinator.setMicListening(false)
     }
 
+    val useLive55 = com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD
+    val live55Manager = remember(context) {
+        com.adamixeraiop.android.eclipsehome.core.EclipseLive55SessionManager(context.applicationContext)
+    }
+    val live55State by EclipseLiveCoordinator.live55State.collectAsStateWithLifecycle()
+    val liveModelConfig by EclipseLiveCoordinator.liveModelConfig.collectAsStateWithLifecycle()
+
     DisposableEffect(Unit) {
         EclipseLiveCoordinator.setLivePaused(false)
         SafeSpeechRecognizerFactory.resetFailedCandidates()
         onDispose {
+            live55Manager.releaseAll()
             tts.stop()
             tts.shutdown()
             releaseActiveRecognizer()
@@ -193,10 +201,41 @@ fun EclipseAiLiveDialog(
                 scrBmp
             ) { reply ->
                 if (!EclipseLiveCoordinator.speakerMuted.value && !EclipseLiveCoordinator.livePaused.value) {
-                    val spoken = reply.replace("*", "").replace("#", "").take(480)
-                    val res = tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "live_tts")
-                    if (res != TextToSpeech.SUCCESS) {
-                        voiceCycleTick++
+                    if (useLive55) {
+                        scope.launch {
+                            live55Manager.updateConfig { EclipseLiveCoordinator.liveModelConfig.value }
+                            val ttsRes = live55Manager.speakReply(
+                                replyText = reply,
+                                onStart = { EclipseLiveCoordinator.setAiSpeaking(true) },
+                                onComplete = {
+                                    EclipseLiveCoordinator.setAiSpeaking(false)
+                                    voiceCycleTick++
+                                }
+                            )
+                            ttsRes.onFailure { err ->
+                                val msg = err.localizedMessage ?: "Voice output failed."
+                                val ttsId = EclipseLiveCoordinator.liveModelConfig.value.ttsModel
+                                val suggested = if (com.adamixeraiop.android.eclipsehome.core.EclipseLiveAudioCodec.isModelUnavailableError(msg)) {
+                                    com.adamixeraiop.android.eclipsehome.core.EclipseLiveAudioCodec.suggestedFallbackFor(ttsId)
+                                } else null
+                                EclipseLiveCoordinator.setLive55State(
+                                    com.adamixeraiop.android.eclipsehome.core.EclipseLive55State.Error(
+                                        message = msg,
+                                        modelId = ttsId,
+                                        suggestedFallbackModel = suggested
+                                    )
+                                )
+                                EclipseLiveCoordinator.setStatusBanner(msg)
+                                EclipseLiveCoordinator.setAiSpeaking(false)
+                                voiceCycleTick++
+                            }
+                        }
+                    } else {
+                        val spoken = reply.replace("*", "").replace("#", "").take(480)
+                        val res = tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "live_tts")
+                        if (res != TextToSpeech.SUCCESS) {
+                            voiceCycleTick++
+                        }
                     }
                 } else {
                     voiceCycleTick++
@@ -451,6 +490,25 @@ fun EclipseAiLiveDialog(
                 }
             }
 
+            if (useLive55) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF141822).copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .testTag("live_55_dialog_badge")
+                ) {
+                    Text(
+                        text = "5.5 Live · Beta (${liveModelConfig.reasoningModel})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF7DD3FC),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             // Top-right floating 2-button cluster [Captions] [Speaker]
             EclipseLiveTopRightCluster(
                 captionsVisible = captionsVisible,
@@ -459,6 +517,7 @@ fun EclipseAiLiveDialog(
                 onToggleSpeaker = {
                     EclipseLiveCoordinator.toggleSpeakerMuted()
                     if (EclipseLiveCoordinator.speakerMuted.value) {
+                        live55Manager.interruptSpeaking()
                         tts.stop()
                         EclipseLiveCoordinator.setAiSpeaking(false)
                     }
@@ -487,6 +546,36 @@ fun EclipseAiLiveDialog(
                     .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val liveErr = live55State as? com.adamixeraiop.android.eclipsehome.core.EclipseLive55State.Error
+                if (useLive55 && liveErr?.suggestedFallbackModel != null) {
+                    Surface(
+                        onClick = {
+                            val fallback = liveErr.suggestedFallbackModel
+                            if (liveErr.modelId == liveModelConfig.ttsModel) {
+                                EclipseLiveCoordinator.switchLiveTtsModel(fallback)
+                                live55Manager.switchTtsModel(fallback)
+                            } else {
+                                EclipseLiveCoordinator.switchLiveReasoningModel(fallback)
+                                live55Manager.switchReasoningModel(fallback)
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFF7F1D1D).copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, Color(0xFFFCA5A5).copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .testTag("live_dialog_switch_endpoint_btn")
+                    ) {
+                        Text(
+                            text = "Model unavailable — switch to ${liveErr.suggestedFallbackModel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
                 if (liveVoiceFeedback is com.adamixeraiop.android.eclipsehome.core.VoiceCaptureState.Error ||
                     liveVoiceFeedback is com.adamixeraiop.android.eclipsehome.core.VoiceCaptureState.PermissionDenied
                 ) {
@@ -586,6 +675,7 @@ fun EclipseAiLiveDialog(
                     },
                     onToggleCenterPillPause = {
                         if (!EclipseLiveCoordinator.livePaused.value) {
+                            live55Manager.interruptSpeaking()
                             tts.stop()
                             EclipseLiveCoordinator.setAiSpeaking(false)
                         }
@@ -610,6 +700,7 @@ fun EclipseAiLiveDialog(
                         }
                     },
                     onClose = {
+                        live55Manager.releaseAll()
                         tts.stop()
                         releaseActiveRecognizer()
                         EclipseLiveCoordinator.setAiSpeaking(false)

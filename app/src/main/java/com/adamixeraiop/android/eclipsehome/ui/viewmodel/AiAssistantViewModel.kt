@@ -1161,7 +1161,7 @@ class AiAssistantViewModel(
                     if (_quotaReachedEvent.value?.model == model) _quotaReachedEvent.value = null
                     onTokensConsumed()
                 }
-                Log.e(TAG, "AI generation failed", e)
+                Log.e(TAG, "AI generation failed (${model.displayName}): ${e::class.java.simpleName}: ${e.message.orEmpty()}", e)
                 val errText = e.localizedMessage ?: "AI Assistant request failed."
                 _messages.value = _messages.value + AiChatMessage(
                     id = "e_${System.currentTimeMillis()}",
@@ -1195,11 +1195,16 @@ class AiAssistantViewModel(
                 else -> "Assist me live."
             }
         }
+        val liveModel = if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+            com.adamixeraiop.android.eclipsehome.data.model.EclipseAiModel.LIVE_5_5
+        } else {
+            EclipseAiModel.URANIUM
+        }
         val userEntry = AiChatMessage(
             id = "live_u_${System.currentTimeMillis()}",
             fromUser = true,
             text = clean,
-            modelId = EclipseAiModel.URANIUM.id,
+            modelId = liveModel.id,
             attachmentLabels = listOfNotNull(
                 if (cameraBitmap != null) "Camera Frame" else null,
                 if (screenBitmap != null) "Shared Screen" else null
@@ -1211,7 +1216,7 @@ class AiAssistantViewModel(
         viewModelScope.launch {
             try {
                 val res = assistant.sendUserMessage(
-                    aiModel = EclipseAiModel.URANIUM,
+                    aiModel = liveModel,
                     userMessage = clean,
                     creationMode = null,
                     disabledSkills = disabledSkills,
@@ -1232,7 +1237,7 @@ class AiAssistantViewModel(
                     id = "live_a_${System.currentTimeMillis()}",
                     fromUser = false,
                     text = res.replyText,
-                    modelId = EclipseAiModel.URANIUM.id,
+                    modelId = liveModel.id,
                     executedActions = res.executedActions
                 )
                 _liveReplies.value = _liveReplies.value + reply
@@ -1246,7 +1251,7 @@ class AiAssistantViewModel(
                     id = "live_e_${System.currentTimeMillis()}",
                     fromUser = false,
                     text = msg,
-                    modelId = EclipseAiModel.URANIUM.id,
+                    modelId = liveModel.id,
                     failed = true
                 )
                 _inputState.value = AiInputState.Error(msg)

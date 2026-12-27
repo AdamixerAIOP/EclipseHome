@@ -170,6 +170,7 @@ import java.util.Locale
 @Composable
 fun AiAssistantScreen(
     userDisplayName: String,
+    currentUserEmail: String = "",
     customBadgeBase64: String,
     selectedModel: EclipseAiModel,
     creationMode: UraniumCreationMode?,
@@ -302,6 +303,31 @@ fun AiAssistantScreen(
     var playingAudioPath by remember { mutableStateOf<String?>(null) }
     var isAudioPlaying by remember { mutableStateOf(false) }
 
+    val live55Manager = remember(context) {
+        com.adamixeraiop.android.eclipsehome.core.EclipseLive55SessionManager(context.applicationContext)
+    }
+    val live55State by live55Manager.state.collectAsStateWithLifecycle()
+    val live55MicRecording by live55Manager.micTranscriber.isRecording.collectAsStateWithLifecycle()
+    val live55Amplitude by live55Manager.micTranscriber.amplitude.collectAsStateWithLifecycle()
+    val live55TtsSpeaking by live55Manager.ttsPlayer.isSpeaking.collectAsStateWithLifecycle()
+    val live55Config by EclipseLiveCoordinator.liveModelConfig.collectAsStateWithLifecycle()
+
+    val live55MicPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            live55Manager.micTranscriber.startCapture(
+                onAmplitude = { EclipseLiveCoordinator.setLiveAmplitude(it) },
+                onError = { err ->
+                    live55Manager.releaseAll()
+                    onShowFileNotice(err)
+                }
+            )
+        } else {
+            onShowFileNotice("Microphone permission is required for gemini-transcribe-live-1 voice input.")
+        }
+    }
+
     val voiceController = com.adamixeraiop.android.eclipsehome.core.rememberInlineVoiceDictationController(
         onTranscriptReady = { spoken ->
             draftState.value = com.adamixeraiop.android.eclipsehome.core.SafeSpeechRecognizerFactory.mergeDictationIntoDraft(
@@ -314,6 +340,7 @@ fun AiAssistantScreen(
     DisposableEffect(Unit) {
         onDispose {
             wavPlayer.stop()
+            live55Manager.releaseAll()
         }
     }
 
@@ -638,16 +665,36 @@ fun AiAssistantScreen(
                                     }
                                 ) {
                                     Column(modifier = Modifier.padding(vertical = 2.dp)) {
-                                        Text(
-                                            text = model.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                            color = when {
-                                                isSelected -> palette.navSelectedTint
-                                                locked -> palette.inkSecondary
-                                                else -> palette.inkPrimary
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = model.displayName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                color = when {
+                                                    isSelected -> palette.navSelectedTint
+                                                    locked -> palette.inkSecondary
+                                                    else -> palette.inkPrimary
+                                                }
+                                            )
+                                            if (model == EclipseAiModel.LIVE_5_5) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = palette.geminiBlueAction.copy(alpha = 0.18f),
+                                                    border = BorderStroke(0.8.dp, palette.geminiBlueAction.copy(alpha = 0.55f))
+                                                ) {
+                                                    Text(
+                                                        text = "BETA",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = palette.geminiBlueAction,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
                                             }
-                                        )
+                                        }
                                         Text(
                                             text = model.effectiveSubtitle(),
                                             style = MaterialTheme.typography.bodySmall,
@@ -684,25 +731,52 @@ fun AiAssistantScreen(
 
                 // Rounded Blue "Upgrade your plan" button + Settings Shortcut + Profile Logo
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = { onOpenUpgradePlanForTier(null) },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.geminiBlueAction,
-                            contentColor = WhitePure
-                        ),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("upgrade_plan_button")
+                    val aiBadgeSpec = remember(
+                        walletState.isLifetimeOwner,
+                        walletState.subscriptionTierId,
+                        walletState.isPremium,
+                        walletState.isPremiumLite,
+                        walletState.streakDays,
+                        walletState.giftedTierId,
+                        walletState.giftedTierUntilMs,
+                        walletState.giftedTierPermanent,
+                        currentUserEmail
                     ) {
-                        Text(
-                            text = if (walletState.isPremium) "${walletState.coins} ★ Pro"
-                            else stringResource(R.string.upgrade_your_plan),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                        com.adamixeraiop.android.eclipsehome.ui.components.resolveSubscriptionBadgeSpec(
+                            walletState = walletState,
+                            currentUserEmail = currentUserEmail
                         )
+                    }
+                    if (aiBadgeSpec.isOwner || aiBadgeSpec.resolvedTier != EclipseSubscriptionTier.FREE) {
+                        com.adamixeraiop.android.eclipsehome.ui.components.SubscriptionTierBadge(
+                            spec = aiBadgeSpec,
+                            onClick = { onOpenUpgradePlanForTier(null) },
+                            textOverride = "${walletState.coins} ★ ${aiBadgeSpec.displayTitle}",
+                            showLeadingIcon = false,
+                            horizontalPadding = 12.dp,
+                            verticalPadding = 6.dp,
+                            tag = "upgrade_plan_button"
+                        )
+                    } else {
+                        Button(
+                            onClick = { onOpenUpgradePlanForTier(null) },
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.geminiBlueAction,
+                                contentColor = WhitePure
+                            ),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("upgrade_plan_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.upgrade_your_plan),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onOpenSettings,
@@ -902,6 +976,11 @@ fun AiAssistantScreen(
                                     "Add a custom function to a device",
                                     "Run Deep Research on Matter smart bulbs",
                                     "Launch a Guided Learning automation lesson"
+                                )
+                                EclipseAiModel.LIVE_5_5 -> listOf(
+                                    "Start a live voice check of my smart home",
+                                    "Turn off unused lights and speak the summary",
+                                    "Guide me through setting up a bedtime routine"
                                 )
                             }
                         }
@@ -1416,6 +1495,129 @@ fun AiAssistantScreen(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
 
+            if (selectedModel == EclipseAiModel.LIVE_5_5) {
+                val lastAssistantMsg = messages.lastOrNull { !it.fromUser && !it.failed && it.text.isNotBlank() }
+                val liveErr = live55State as? com.adamixeraiop.android.eclipsehome.core.EclipseLive55State.Error
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (liveErr != null) {
+                        CrimsonSos.copy(alpha = if (palette.isDark) 0.16f else 0.1f)
+                    } else {
+                        palette.cardColor
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (liveErr != null) CrimsonSos.copy(alpha = 0.5f) else palette.hairline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("live_55_status_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        live55MicRecording -> Icons.Rounded.Mic
+                                        live55TtsSpeaking -> Icons.Rounded.GraphicEq
+                                        else -> Icons.Rounded.GraphicEq
+                                    },
+                                    contentDescription = null,
+                                    tint = when {
+                                        liveErr != null -> CrimsonSos
+                                        live55MicRecording -> CrimsonSos
+                                        live55TtsSpeaking -> EmeraldSafe
+                                        else -> palette.geminiBlueAction
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        liveErr != null -> liveErr.message
+                                        live55MicRecording -> "Listening via ${live55Config.transcribeModel}… tap mic to finish"
+                                        live55State is com.adamixeraiop.android.eclipsehome.core.EclipseLive55State.Transcribing ->
+                                            "Transcribing with ${live55Config.transcribeModel}…"
+                                        live55TtsSpeaking -> "Speaking via ${live55Config.ttsModel}…"
+                                        else -> "5.5 Live Beta • ${live55Config.reasoningModel} · ${live55Config.ttsModel}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (liveErr != null) CrimsonSos else palette.inkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (live55TtsSpeaking) {
+                                TextButton(
+                                    onClick = { live55Manager.interruptSpeaking() },
+                                    modifier = Modifier.testTag("live_55_stop_speaking_btn")
+                                ) {
+                                    Text("Stop")
+                                }
+                            } else if (lastAssistantMsg != null && liveErr == null && !live55MicRecording) {
+                                TextButton(
+                                    onClick = {
+                                        uiScope.launch {
+                                            live55Manager.updateConfig {
+                                                EclipseLiveCoordinator.liveModelConfig.value
+                                            }
+                                            val res = live55Manager.speakReply(lastAssistantMsg.text)
+                                            res.onFailure { err ->
+                                                onShowFileNotice(err.localizedMessage ?: "Speech output failed.")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("live_55_speak_reply_btn")
+                                ) {
+                                    Text("Speak")
+                                }
+                            }
+                        }
+                        if (live55MicRecording) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { live55Amplitude.coerceIn(0.05f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (liveErr?.suggestedFallbackModel != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val fallback = liveErr.suggestedFallbackModel
+                                OutlinedButton(
+                                    onClick = {
+                                        if (liveErr.modelId == live55Config.ttsModel) {
+                                            EclipseLiveCoordinator.switchLiveTtsModel(fallback)
+                                            live55Manager.switchTtsModel(fallback)
+                                        } else {
+                                            EclipseLiveCoordinator.switchLiveReasoningModel(fallback)
+                                            live55Manager.switchReasoningModel(fallback)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("live_55_switch_endpoint_btn")
+                                ) {
+                                    Text("Switch to $fallback")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             AiComposerSection(
                 draftState = draftState,
                 devices = devices,
@@ -1430,7 +1632,7 @@ fun AiAssistantScreen(
                 defaultSearchEngineName = defaultSearchEngineName,
                 readOnlyOffline = readOnlyOffline,
                 isBusy = isBusy,
-                micListening = voiceController.isActive,
+                micListening = if (selectedModel == EclipseAiModel.LIVE_5_5) live55MicRecording else voiceController.isActive,
                 lockReasonFor = lockReasonFor,
                 onRemoveAttachment = onRemoveAttachment,
                 onPreviewAttachment = { file ->
@@ -1442,15 +1644,58 @@ fun AiAssistantScreen(
                 onSelectCreationMode = onSelectCreationMode,
                 onOpenPlusSheet = { showPlusSheet = true },
                 onRequestMic = {
-                    voiceController.toggleOrStart("Speak your prompt for ${selectedModel.displayName}")
+                    if (selectedModel == EclipseAiModel.LIVE_5_5) {
+                        if (live55MicRecording) {
+                            uiScope.launch {
+                                live55Manager.updateConfig { EclipseLiveCoordinator.liveModelConfig.value }
+                                val res = live55Manager.micTranscriber.stopAndTranscribe(
+                                    modelName = EclipseLiveCoordinator.liveModelConfig.value.transcribeModel
+                                )
+                                res.onSuccess { transcript ->
+                                    draftState.value = com.adamixeraiop.android.eclipsehome.core.SafeSpeechRecognizerFactory.mergeDictationIntoDraft(
+                                        existingDraft = draftState.value,
+                                        spokenText = transcript
+                                    )
+                                }.onFailure { err ->
+                                    val msg = err.localizedMessage ?: "Live transcription failed."
+                                    live55Manager.releaseAll()
+                                    EclipseLiveCoordinator.setLive55State(
+                                        com.adamixeraiop.android.eclipsehome.core.EclipseLive55State.Error(
+                                            message = msg,
+                                            modelId = EclipseLiveCoordinator.liveModelConfig.value.transcribeModel
+                                        )
+                                    )
+                                    onShowFileNotice(msg)
+                                }
+                            }
+                        } else if (!live55Manager.micTranscriber.hasMicPermission()) {
+                            live55MicPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            live55Manager.micTranscriber.startCapture(
+                                onAmplitude = { EclipseLiveCoordinator.setLiveAmplitude(it) },
+                                onError = { err -> onShowFileNotice(err) }
+                            )
+                        }
+                    } else {
+                        voiceController.toggleOrStart("Speak your prompt for ${selectedModel.displayName}")
+                    }
                 },
                 onSendPrompt = onSendPrompt,
                 onShowGateReason = { model, reason -> pendingGateReason = model to reason },
                 onShowQuotaAlert = { alert -> pendingQuotaAlert = alert },
                 onLaunchLive = {
                     if (!walletState.isFullPremium) {
-                        pendingGateReason = EclipseAiModel.URANIUM to
-                            "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
+                        val gateModel = if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+                            EclipseAiModel.LIVE_5_5
+                        } else {
+                            EclipseAiModel.URANIUM
+                        }
+                        pendingGateReason = gateModel to
+                            if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+                                "Eclipse AI 5.5 Live (gemini-live-1, gemini-3.8-flash-tts & gemini-transcribe-live-1) requires EclipseHome Ultra."
+                            } else {
+                                "Eclipse AI Live (Camera, Screen Share, Mic & File Import) is included in EclipseHome Premium."
+                            }
                     } else if (EclipseLiveCoordinator.canDrawOverlays(context)) {
                         EclipseLiveCoordinator.showFullOverlay(context)
                     } else {

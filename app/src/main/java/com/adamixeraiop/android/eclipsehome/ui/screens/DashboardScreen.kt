@@ -90,6 +90,7 @@ fun DashboardScreen(
     isDeviceOnlyMode: Boolean = false,
     customBadgeBase64: String = "",
     walletState: WalletUiState? = null,
+    currentUserEmail: String = "",
     onOpenStudio: () -> Unit = {},
     onSelectRoom: (String) -> Unit,
     onToggleDevice: (SmartDevice) -> Unit,
@@ -174,25 +175,31 @@ fun DashboardScreen(
                                 }
                             )
                             if (walletState != null) {
-                                val badgeLabel = when {
-                                    walletState.isFullPremium -> "PRO • ${walletState.coins}c"
-                                    walletState.isPremiumLite -> "LITE • ${walletState.coins}c"
-                                    else -> "${walletState.coins}c"
-                                }
-                                Surface(
-                                    onClick = onOpenStudio,
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = EclipseTheme.palette.lavenderWash,
-                                    border = BorderStroke(1.dp, EclipseTheme.palette.primary.copy(alpha = 0.28f)),
-                                    modifier = Modifier.testTag("home_plan_coins_chip")
+                                val badgeSpec = remember(
+                                    walletState.isLifetimeOwner,
+                                    walletState.subscriptionTierId,
+                                    walletState.isPremium,
+                                    walletState.isPremiumLite,
+                                    walletState.streakDays,
+                                    walletState.giftedTierId,
+                                    walletState.giftedTierUntilMs,
+                                    walletState.giftedTierPermanent,
+                                    currentUserEmail
                                 ) {
-                                    Text(
-                                        text = badgeLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = EclipseTheme.palette.glow,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    com.adamixeraiop.android.eclipsehome.ui.components.resolveSubscriptionBadgeSpec(
+                                        walletState = walletState,
+                                        currentUserEmail = currentUserEmail
                                     )
                                 }
+                                com.adamixeraiop.android.eclipsehome.ui.components.SubscriptionTierBadge(
+                                    spec = badgeSpec,
+                                    onClick = onOpenStudio,
+                                    textOverride = "${badgeSpec.label} • ${walletState.coins}c",
+                                    showLeadingIcon = false,
+                                    horizontalPadding = 8.dp,
+                                    verticalPadding = 4.dp,
+                                    tag = "home_plan_coins_chip"
+                                )
                             }
                         }
                     }

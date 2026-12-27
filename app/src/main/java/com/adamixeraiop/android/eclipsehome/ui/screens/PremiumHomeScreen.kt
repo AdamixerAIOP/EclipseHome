@@ -126,6 +126,7 @@ fun PremiumHomeScreen(
     routines: List<HomeRoutine>,
     alerts: List<EmergencyAlert>,
     walletState: WalletUiState,
+    currentUserEmail: String = "",
     customBadgeBase64: String,
     readOnlyOffline: Boolean,
     aiOffline: Boolean = readOnlyOffline,
@@ -355,40 +356,32 @@ fun PremiumHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        val goldCrown = Color(0xFFFBBF24)
-                        val goldBorder = Color(0xFFF59E0B)
-                        Surface(
-                            onClick = onOpenStudio,
-                            shape = RoundedCornerShape(999.dp),
-                            color = goldCrown.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, goldBorder.copy(alpha = 0.72f)),
-                            modifier = Modifier
-                                .padding(vertical = 2.dp)
-                                .testTag("premium_header_badge_button")
+                        val headerBadgeSpec = remember(
+                            walletState.isLifetimeOwner,
+                            walletState.subscriptionTierId,
+                            walletState.isPremium,
+                            walletState.isPremiumLite,
+                            walletState.streakDays,
+                            walletState.giftedTierId,
+                            walletState.giftedTierUntilMs,
+                            walletState.giftedTierPermanent,
+                            currentUserEmail
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                            ) {
-                                if (customBadgeBase64.isNotBlank()) {
-                                    EclipseBadgeOrb(size = 20.dp, customBadgeBase64 = customBadgeBase64)
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WorkspacePremium,
-                                        contentDescription = "EclipseHome PRO Studio",
-                                        tint = goldCrown,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "PRO",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = goldCrown
-                                )
-                            }
+                            com.adamixeraiop.android.eclipsehome.ui.components.resolveSubscriptionBadgeSpec(
+                                walletState = walletState,
+                                currentUserEmail = currentUserEmail
+                            )
                         }
+                        com.adamixeraiop.android.eclipsehome.ui.components.SubscriptionTierBadge(
+                            spec = headerBadgeSpec,
+                            onClick = onOpenStudio,
+                            customBadgeBase64 = customBadgeBase64,
+                            iconSize = 18.dp,
+                            horizontalPadding = 10.dp,
+                            verticalPadding = 7.dp,
+                            tag = "premium_header_badge_button",
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Box {
                             Row(
@@ -419,7 +412,7 @@ fun PremiumHomeScreen(
                                 onDismissRequest = { showHouseholdDropdown = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("PRO • ${walletState.coins} coins") },
+                                    text = { Text("${headerBadgeSpec.label} • ${walletState.coins} coins") },
                                     onClick = {
                                         showHouseholdDropdown = false
                                         onOpenStudio()

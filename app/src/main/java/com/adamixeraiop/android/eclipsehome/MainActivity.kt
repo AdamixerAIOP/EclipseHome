@@ -1193,6 +1193,7 @@ private fun EclipseHomeShell(
                                                         routines = routines,
                                                         alerts = alerts,
                                                         walletState = walletState,
+                                                        currentUserEmail = effectiveUserEmail,
                                                         customBadgeBase64 = preferences.customBadgeBase64,
                                                         readOnlyOffline = readOnlyOffline,
                                                         aiOffline = aiOffline,
@@ -1232,6 +1233,7 @@ private fun EclipseHomeShell(
                                                         isDeviceOnlyMode = isDeviceOnlyMode,
                                                         customBadgeBase64 = preferences.customBadgeBase64,
                                                         walletState = walletState,
+                                                        currentUserEmail = effectiveUserEmail,
                                                         onOpenStudio = { openUpgradePlans(null) },
                                                         onSelectRoom = smartHomeVm::selectRoom,
                                                         onToggleDevice = smartHomeVm::toggleDevice,
@@ -1335,6 +1337,7 @@ private fun EclipseHomeShell(
 
                                             AppTab.AI -> AiAssistantScreen(
                                                 userDisplayName = currentUserName,
+                                                currentUserEmail = effectiveUserEmail,
                                                 customBadgeBase64 = preferences.customBadgeBase64,
                                                 selectedModel = selectedAiModel,
                                                 creationMode = creationMode,

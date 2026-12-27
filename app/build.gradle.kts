@@ -86,8 +86,8 @@ android {
 androidComponents {
   onVariants(selector().withBuildType("beta")) { variant ->
     variant.outputs.forEach { output ->
-      output.versionName.set("1.1.2-beta")
-      output.versionCode.set(5)
+      output.versionName.set("1.1.3-Beta")
+      output.versionCode.set(7)
     }
   }
 }

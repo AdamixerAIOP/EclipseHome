@@ -101,6 +101,11 @@ internal fun resolveConfiguredSiteKey(
     return "" to "None"
 }
 
+internal fun hasPersistedInjectedDebugToken(
+    hasInjectedFlag: Boolean,
+    savedSecret: String?
+): Boolean = hasInjectedFlag && !savedSecret.isNullOrBlank()
+
 private fun readBuildConfigRecaptchaOverride(): String? {
     return try {
         val field = BuildConfig::class.java.getDeclaredField("RECAPTCHA_SITE_KEY")
@@ -306,15 +311,15 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
         val metaPrefs = appCtx.getSharedPreferences(INTERNAL_PREFS, Context.MODE_PRIVATE)
         val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        val debugPrefs = appCtx.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX$persistenceKey",
+            Context.MODE_PRIVATE
+        )
 
         if (!debugToken.isNullOrEmpty()) {
             // Explicit debug token passed via launch intent (AI Studio emulator or test runner)
-            val persistenceKey = FirebaseApp.getInstance().persistenceKey
-            val prefs = appCtx.getSharedPreferences(
-                "$DEBUG_STORE_PREFIX$persistenceKey",
-                Context.MODE_PRIVATE
-            )
-            prefs.edit()
+            debugPrefs.edit()
                 .putString(DEBUG_SECRET_KEY, debugToken)
                 .commit()
             metaPrefs.edit().putBoolean(KEY_INJECTED_DEBUG_TOKEN, true).commit()
@@ -338,6 +343,29 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
         // If factory is already installed and no new debug token was passed, keep existing factory
         if (appCheckFactoryInstalled) {
+            return
+        }
+
+        // Preserve a previously injected emulator/test debug token across cold restarts without intent extras
+        val savedDebugSecret = debugPrefs.getString(DEBUG_SECRET_KEY, null)?.trim()
+        if (hasPersistedInjectedDebugToken(
+                hasInjectedFlag = metaPrefs.getBoolean(KEY_INJECTED_DEBUG_TOKEN, false),
+                savedSecret = savedDebugSecret
+            )
+        ) {
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                DebugAppCheckProviderFactory.getInstance()
+            )
+            appCheckFactoryInstalled = true
+            activeMode = AppCheckProviderMode.DEBUG_TOKEN_INJECTED
+            activeSiteKeySource = "Injected Debug Token (Persisted)"
+            publishStatus(
+                mode = activeMode,
+                siteKeySource = activeSiteKeySource,
+                verificationState = AppCheckVerificationState.UNKNOWN,
+                lastError = null
+            )
+            Log.d(TAG, "DebugAppCheckProviderFactory restored from persisted injected token.")
             return
         }
 

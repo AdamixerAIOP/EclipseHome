@@ -363,6 +363,12 @@ object EclipsePlanLimits {
     const val BETA_HPS_BASE_CAP = 1_500L
     const val BETA_ENERGY_BASE_CAP = 500L
 
+    const val LIVE_5_5_REASONING_MODEL = "gemini-live-1"
+    const val LIVE_5_5_TTS_MODEL = "gemini-3.8-flash-tts"
+    const val LIVE_5_5_TRANSCRIBE_MODEL = "gemini-transcribe-live-1"
+    const val LIVE_5_5_PREVIEW_FALLBACK_REASONING_MODEL = "gemini-4-live"
+    const val LIVE_5_5_PREVIEW_FALLBACK_TTS_MODEL = "gemini-3.1-flash-tts-preview"
+
     fun betaBaseTokenCapFor(model: EclipseAiModel): Long? = when (model) {
         EclipseAiModel.CARBON -> null
         EclipseAiModel.HELIUM -> BETA_HELIUM_BASE_CAP
@@ -374,7 +380,8 @@ object EclipsePlanLimits {
         EclipseAiModel.OMNIMATER_4_7 -> BETA_OMNIMATER_BASE_CAP
         EclipseAiModel.ENERGY_4_9 -> BETA_ENERGY_BASE_CAP
         EclipseAiModel.HPS_4_5 -> BETA_HPS_BASE_CAP
-        EclipseAiModel.URANIUM -> null
+        EclipseAiModel.URANIUM,
+        EclipseAiModel.LIVE_5_5 -> null
     }
 
     /**
@@ -410,7 +417,8 @@ object EclipsePlanLimits {
         EclipseAiModel.OMNIMATER_4_7,
         EclipseAiModel.LIGHT_3_5 -> EclipseSubscriptionTier.PRO
         EclipseAiModel.HPS_4_5 -> EclipseSubscriptionTier.MAX
-        EclipseAiModel.URANIUM -> EclipseSubscriptionTier.ULTRA
+        EclipseAiModel.URANIUM,
+        EclipseAiModel.LIVE_5_5 -> EclipseSubscriptionTier.ULTRA
     }
 
     fun canAccessModel(
@@ -446,7 +454,10 @@ object EclipsePlanLimits {
         EclipseTier.PREMIUM_FULL -> null
         EclipseTier.PREMIUM_LITE -> when (model) {
             EclipseAiModel.CARBON -> null
-            EclipseAiModel.URANIUM, EclipseAiModel.HPS_4_5, EclipseAiModel.ENERGY_4_9 -> 0L
+            EclipseAiModel.URANIUM,
+            EclipseAiModel.LIVE_5_5,
+            EclipseAiModel.HPS_4_5,
+            EclipseAiModel.ENERGY_4_9 -> 0L
             EclipseAiModel.LIGHT_3_5 -> LITE_LIGHT_3_5_TOKEN_CAP
             EclipseAiModel.WAVE_3_7 -> LITE_WAVE_3_7_TOKEN_CAP
             EclipseAiModel.PORTAL_3_9 -> LITE_PORTAL_3_9_TOKEN_CAP
@@ -461,7 +472,8 @@ object EclipsePlanLimits {
             EclipseAiModel.PORTAL_3_9,
             EclipseAiModel.HPS_4_5,
             EclipseAiModel.ENERGY_4_9,
-            EclipseAiModel.URANIUM -> 0L
+            EclipseAiModel.URANIUM,
+            EclipseAiModel.LIVE_5_5 -> 0L
             EclipseAiModel.OMNIMATER_4_7 -> 10_000L
             EclipseAiModel.HELIUM,
             EclipseAiModel.HYDROGEN,
@@ -1079,6 +1091,20 @@ enum class EclipseAiModel(
         requiresAccessibility = false,
         minimumTier = EclipseTier.PREMIUM_FULL,
         logoRes = com.adamixeraiop.android.eclipsehome.R.drawable.img_ai_logo_uranium
+    ),
+    LIVE_5_5(
+        id = "live_5_5",
+        displayName = "Eclipse AI 5.5 Live",
+        shortTitle = "5.5 Live",
+        subtitle = "Real-time voice, live mic transcription & neural speech (1.1.3-Beta)",
+        statedCapacityBadge = "Unlimited (Ultra) • Beta",
+        maxCurrencyTokens = null,
+        backendModelName = EclipsePlanLimits.LIVE_5_5_REASONING_MODEL,
+        usesSharedFreePool = false,
+        requiresAccessibility = false,
+        minimumTier = EclipseTier.PREMIUM_FULL,
+        logoRes = com.adamixeraiop.android.eclipsehome.R.drawable.img_ai_logo_live,
+        displayEngineBadge = "Beta · Live"
     );
 
     val requiresPremium: Boolean
@@ -1090,6 +1116,12 @@ enum class EclipseAiModel(
     val isBetaOnlyModel: Boolean
         get() = this == OMNIMATER_4_7 || this == ENERGY_4_9
 
+    /**
+     * Strictly gated to the 1.1.3-Beta build variant without hiding graduated 1.1.2 models.
+     */
+    val isLiveBetaVariantOnly: Boolean
+        get() = this == LIVE_5_5
+
     fun effectiveSubtitle(
         isBetaBuild: Boolean = true
     ): String {
@@ -1099,6 +1131,7 @@ enum class EclipseAiModel(
             HPS_4_5 -> "All-purpose assistant • Recommended for security & privacy (1,500 base)"
             OMNIMATER_4_7 -> "All-purpose assistant • Recommended for coding (Canvas ×1)"
             ENERGY_4_9 -> "All-purpose assistant • Recommended for viewing energy (500 base)"
+            LIVE_5_5 -> "Real-time voice (gemini-live-1), TTS (gemini-3.8-flash-tts) & mic (gemini-transcribe-live-1)"
             else -> subtitle
         }
     }
@@ -1111,13 +1144,19 @@ enum class EclipseAiModel(
             HPS_4_5 -> "1,500 base • Scales with tier • Unlimited Ultra"
             ENERGY_4_9 -> "500 base • Scales with tier • Unlimited Ultra"
             OMNIMATER_4_7 -> "1,000 base • Canvas ×1 • Unlimited Ultra"
+            LIVE_5_5 -> "Unlimited (Ultra) • Beta · Live"
             else -> statedCapacityBadge
         }
     }
 
     companion object {
-        fun availableForBuild(isBetaBuild: Boolean = true): List<EclipseAiModel> =
-            if (isBetaBuild) entries else entries.filterNot { it.isBetaOnlyModel }
+        fun availableForBuild(
+            isBetaBuild: Boolean = true,
+            includeLiveBeta: Boolean = com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD
+        ): List<EclipseAiModel> = entries.filter { model ->
+            (isBetaBuild || !model.isBetaOnlyModel) &&
+                (includeLiveBeta || !model.isLiveBetaVariantOnly)
+        }
 
         fun fromId(raw: String?): EclipseAiModel {
             if (raw.equals("light_5_5", ignoreCase = true)) return LIGHT_3_5

@@ -96,6 +96,9 @@ class EclipseLiveOverlayService : Service() {
     private var savedOrbY: Int = Int.MIN_VALUE
 
     private var tts: TextToSpeech? = null
+    private val live55Manager: EclipseLive55SessionManager by lazy {
+        EclipseLive55SessionManager(applicationContext)
+    }
     private var speechRecognizer: SpeechRecognizer? = null
     private var activeCandidate: RecognizerCandidate? = null
     private val attemptedCandidateKeys = mutableSetOf<String>()
@@ -380,6 +383,9 @@ class EclipseLiveOverlayService : Service() {
                 onToggleSpeaker = {
                     EclipseLiveCoordinator.toggleSpeakerMuted()
                     if (EclipseLiveCoordinator.speakerMuted.value) {
+                        if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+                            runCatching { live55Manager.interruptSpeaking() }
+                        }
                         runCatching { tts?.stop() }
                     }
                 }
@@ -431,6 +437,9 @@ class EclipseLiveOverlayService : Service() {
                 onToggleScreenShare = { handleScreenShareToggle() },
                 onToggleCenterPillPause = {
                     if (!EclipseLiveCoordinator.livePaused.value) {
+                        if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+                            runCatching { live55Manager.interruptSpeaking() }
+                        }
                         runCatching { tts?.stop() }
                         EclipseLiveCoordinator.setAiSpeaking(false)
                     }
@@ -438,6 +447,9 @@ class EclipseLiveOverlayService : Service() {
                 },
                 onToggleMicMuted = { handleMicToggle() },
                 onClose = {
+                    if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+                        runCatching { live55Manager.releaseAll() }
+                    }
                     runCatching { tts?.stop() }
                     stopVoiceRecognition()
                     EclipseLiveCoordinator.closeOverlay(this@EclipseLiveOverlayService)
@@ -764,6 +776,9 @@ class EclipseLiveOverlayService : Service() {
         stopVoiceRecognition()
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
+        if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+            runCatching { live55Manager.releaseAll() }
+        }
         runCatching { tts?.stop() }
         detachFullLiveWindows()
         detachReducedOrb()
@@ -833,10 +848,41 @@ class EclipseLiveOverlayService : Service() {
                 screenBitmap = scrBmp
             ) { reply ->
                 if (!EclipseLiveCoordinator.speakerMuted.value && !EclipseLiveCoordinator.livePaused.value) {
-                    val spoken = reply.replace("*", "").replace("#", "").take(480)
-                    val result = tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "eclipse_live_tts")
-                    if (result != TextToSpeech.SUCCESS) {
-                        syncContinuousVoiceLoop(delayMs = 400L)
+                    if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+                        serviceScope.launch {
+                            live55Manager.updateConfig { EclipseLiveCoordinator.liveModelConfig.value }
+                            val ttsRes = live55Manager.speakReply(
+                                replyText = reply,
+                                onStart = { EclipseLiveCoordinator.setAiSpeaking(true) },
+                                onComplete = {
+                                    EclipseLiveCoordinator.setAiSpeaking(false)
+                                    syncContinuousVoiceLoop(delayMs = 400L)
+                                }
+                            )
+                            ttsRes.onFailure { err ->
+                                val msg = err.localizedMessage ?: "Voice output failed."
+                                val ttsId = EclipseLiveCoordinator.liveModelConfig.value.ttsModel
+                                val suggested = if (EclipseLiveAudioCodec.isModelUnavailableError(msg)) {
+                                    EclipseLiveAudioCodec.suggestedFallbackFor(ttsId)
+                                } else null
+                                EclipseLiveCoordinator.setLive55State(
+                                    EclipseLive55State.Error(
+                                        message = msg,
+                                        modelId = ttsId,
+                                        suggestedFallbackModel = suggested
+                                    )
+                                )
+                                EclipseLiveCoordinator.setStatusBanner(msg)
+                                EclipseLiveCoordinator.setAiSpeaking(false)
+                                syncContinuousVoiceLoop(delayMs = 400L)
+                            }
+                        }
+                    } else {
+                        val spoken = reply.replace("*", "").replace("#", "").take(480)
+                        val result = tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "eclipse_live_tts")
+                        if (result != TextToSpeech.SUCCESS) {
+                            syncContinuousVoiceLoop(delayMs = 400L)
+                        }
                     }
                 } else {
                     syncContinuousVoiceLoop(delayMs = 400L)
@@ -1019,6 +1065,9 @@ class EclipseLiveOverlayService : Service() {
 
     override fun onDestroy() {
         teardownAllWindowsAndVoice()
+        if (com.adamixeraiop.android.eclipsehome.BuildConfig.IS_BETA_BUILD) {
+            runCatching { live55Manager.releaseAll() }
+        }
         runCatching { tts?.shutdown() }
         tts = null
         serviceScope.cancel()
